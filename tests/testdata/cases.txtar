@@ -21,4 +21,4 @@ conflicting values
 -- kindconflict.cue --
 a: "x" & int
 -- kindconflict.error --
-does not conform
+conflicting values

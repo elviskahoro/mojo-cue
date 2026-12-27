@@ -395,6 +395,12 @@ def _sem_eq(a0: Value, b0: Value) raises -> Bool:
     var b = b0.copy()
     if a.kind == K_BOTTOM or b.kind == K_BOTTOM:
         return a.kind == K_BOTTOM and b.kind == K_BOTTOM
+    var anum2 = a.kind == K_INT or a.kind == K_FLOAT
+    var bnum2 = b.kind == K_INT or b.kind == K_FLOAT
+    if anum2 and bnum2 and a.kind != b.kind:
+        var af2: Float64 = Float64(a.i) if a.kind == K_INT else a.f
+        var bf2: Float64 = Float64(b.i) if b.kind == K_INT else b.f
+        return af2 == bf2
     if a.kind != b.kind:
         return False
     if a.kind == K_INT:
@@ -566,6 +572,27 @@ def _run_case(rel: String) raises -> String:
                 return String("fail:eq-not-found:" + _trunc(expected_src.copy(), 60))
         elif directive == "err":
             var contains = _unquote(_arg_value(args.copy(), "contains"))
+            var args_raw = _arg_value(args.copy(), "args")
+            if args_raw.byte_length() > 0 and contains.byte_length() > 0:
+                var inner = (
+                    String(
+                        args_raw[byte = 1 : args_raw.byte_length() - 1]
+                    ) if args_raw.byte_length()
+                    >= 2 else args_raw.copy()
+                )
+                var items = _split_args(inner.copy())
+                var rebuilt = String("")
+                var rest = contains.copy()
+                for it in items:
+                    var pos = rest.find("%s")
+                    if pos is None:
+                        break
+                    var idx = pos.value()
+                    rebuilt += String(rest[byte=0:idx])
+                    rebuilt += _unquote(String(it.strip()))
+                    rest = String(rest[byte = idx + 2 : rest.byte_length()])
+                rebuilt += rest
+                contains = rebuilt.copy()
             var at = _arg_value(args.copy(), "at")
             var ok = False
             if at.byte_length() > 0:

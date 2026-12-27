@@ -398,7 +398,16 @@ struct Parser(Copyable, Movable):
             return expr_int(_parse_int(t.text))
         if t.kind == T_FLOAT:
             _ = self.advance()
-            return expr_float(_parse_float(t.text))
+            var fv = _parse_float(t.text)
+            var spf2 = _split_suffix(_strip_underscores(t.text.copy()))
+            if (
+                spf2[1] != 1.0
+                and fv == Float64(Int(fv))
+                and fv < 9.0e15
+                and fv > -9.0e15
+            ):
+                return expr_int(Int(fv))
+            return expr_float(fv)
         if t.kind == T_STRING:
             _ = self.advance()
             return self._mk_string_expr(t.text)

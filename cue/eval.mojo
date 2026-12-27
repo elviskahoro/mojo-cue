@@ -15,7 +15,13 @@ from .value import v_null, v_bool, v_int, v_float, v_string, v_bytes, v_list
 from .value import v_struct, v_bottom, v_kind, v_top, v_disj, unify, v_bound
 from .value import struct_has, struct_get, struct_set, struct_add_optional
 from .value import struct_add_required, describe, is_concrete, to_cue, kind_name
-from .value import struct_add_pattern, apply_patterns, set_tail
+from .value import (
+    struct_add_pattern,
+    apply_patterns,
+    set_tail,
+    tail_value,
+    is_hidden_name,
+)
 from .parser import parse_source
 
 
@@ -192,15 +198,15 @@ def _eval_unary(e: Expr, env: Env) raises -> Value:
             return v_int(-x.i)
         if x.kind == K_FLOAT:
             return v_float(-x.f)
-        return v_bottom("unary '-' on " + describe(x))
+        return v_bottom("invalid operation " + op + describe(x.copy()))
     if op == "+":
         if x.kind == K_INT or x.kind == K_FLOAT:
             return x.copy()
-        return v_bottom("unary '+' on " + describe(x))
+        return v_bottom("invalid operation " + op + describe(x.copy()))
     if op == "!":
         if x.kind == K_BOOL:
             return v_bool(not x.b)
-        return v_bottom("unary '!' on " + describe(x))
+        return v_bottom("invalid operand " + op + describe(x.copy()))
     return v_bottom("unsupported unary operator " + op)
 
 
@@ -333,13 +339,13 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
         if op == "/":
             if rf == 0.0:
                 if lf == 0.0:
-                    return v_bottom("division undefined")
-                return v_bottom("division by zero")
+                    return v_bottom("failed arithmetic: division undefined")
+                return v_bottom("failed arithmetic: division by zero")
             return _num_result(lf / rf, False)
         # %
         if r.kind == K_INT:
             if r.i == 0:
-                return v_bottom("division by zero")
+                return v_bottom("failed arithmetic: division by zero")
             return v_int(l.i % r.i)
         return v_bottom("modulo requires int operands")
     if (
@@ -362,6 +368,134 @@ def _num_result(x: Float64, prefer_int: Bool) -> Value:
     return v_float(x)
 
 
+def _incomplete_reason(v: Value) raises -> String:
+    # "" if concrete-enough for ==; else Go-ish reason ("incomplete value X",
+    # "field is required but not present"), or the bottom error text prefixed
+    # with "bottom:" when a nested bottom exists.
+    if v.kind == K_BOTTOM:
+        return "bottom:" + v.err
+    if v.kind == K_KIND or v.kind == K_TOP or v.kind == K_BOUND:
+        return "incomplete value " + describe(v.copy())
+    if v.kind == K_DISJ:
+        if v.default_idx >= 0 and v.default_idx < len(v.items):
+            return _incomplete_reason(v.items[v.default_idx].copy())
+        return "incomplete value " + describe(v.copy())
+    if v.kind == K_STRUCT:
+        for req in v.required:
+            var present = False
+            if struct_has(v, req):
+                var child = v.vals[req].copy()
+                present = (
+                    child.kind != K_KIND
+                    and child.kind != K_TOP
+                    and child.kind != K_BOUND
+                    and child.kind != K_BOTTOM
+                )
+            if not present:
+                return "field is required but not present"
+        for nm in v.names:
+            var r = _incomplete_reason(v.vals[nm].copy())
+            if r.byte_length() > 0:
+                return r.copy()
+        return String("")
+    if v.kind == K_LIST:
+        for it in v.items:
+            var r2 = _incomplete_reason(it.copy())
+            if r2.byte_length() > 0:
+                return r2.copy()
+        return String("")
+    return String("")
+
+
+def _values_equal(a0: Value, b0: Value) raises -> Bool:
+    var a = a0.copy()
+    var b = b0.copy()
+    if a.kind == K_BOTTOM or b.kind == K_BOTTOM:
+        return a.kind == K_BOTTOM and b.kind == K_BOTTOM
+    var anum = a.kind == K_INT or a.kind == K_FLOAT
+    var bnum = b.kind == K_INT or b.kind == K_FLOAT
+    if anum and bnum:
+        return _float_of(a.copy()) == _float_of(b.copy())
+    if a.kind != b.kind:
+        return False
+    if a.kind == K_STRING or a.kind == K_BYTES:
+        return a.s == b.s
+    if a.kind == K_BOOL:
+        return a.b == b.b
+    if a.kind == K_NULL:
+        return True
+    if a.kind == K_KIND:
+        return a.s == b.s
+    if a.kind == K_TOP:
+        return True
+    if a.kind == K_BOUND:
+        if a.s != b.s or len(a.items) != len(b.items):
+            return False
+        for i in range(len(a.items)):
+            if not _values_equal(a.items[i].copy(), b.items[i].copy()):
+                return False
+        return True
+    if a.kind == K_DISJ:
+        if len(a.items) != len(b.items):
+            return False
+        for bo in b.items:
+            var found = False
+            for ao in a.items:
+                if _values_equal(ao.copy(), bo.copy()):
+                    found = True
+                    break
+            if not found:
+                return False
+        if b.default_idx >= 0:
+            if a.default_idx < 0 or a.default_idx >= len(a.items):
+                return False
+            return _values_equal(
+                a.items[a.default_idx].copy(), b.items[b.default_idx].copy()
+            )
+        return a.default_idx < 0
+    if a.kind == K_LIST:
+        var min_len = len(a.items) if len(a.items) < len(b.items) else len(b.items)
+        for i in range(min_len):
+            if not _values_equal(a.items[i].copy(), b.items[i].copy()):
+                return False
+        if len(a.items) == len(b.items):
+            return True
+        var shorter_open = a.open_tail if len(a.items) < len(b.items) else b.open_tail
+        if not shorter_open:
+            return False
+        var longer = a.copy() if len(a.items) > len(b.items) else b.copy()
+        var tail = tail_value(a.copy()) if len(a.items) < len(b.items) else tail_value(
+            b.copy()
+        )
+        for i in range(min_len, len(longer.items)):
+            var u = unify(longer.items[i].copy(), tail.copy())
+            if u.kind == K_BOTTOM:
+                return False
+        return True
+    if a.kind == K_STRUCT:
+        if len(a.required) != len(b.required) or len(a.optional) != len(b.optional):
+            return False
+        var na = 0
+        var nb = 0
+        for nm in a.names:
+            if not is_hidden_name(nm):
+                na += 1
+        for nm in b.names:
+            if not is_hidden_name(nm):
+                nb += 1
+        if na != nb:
+            return False
+        for nm in b.names:
+            if is_hidden_name(nm):
+                continue
+            if not struct_has(a, nm):
+                return False
+            if not _values_equal(a.vals[nm].copy(), b.vals[nm].copy()):
+                return False
+        return True
+    return False
+
+
 def _eval_cmp(op: String, l: Value, r: Value) raises -> Value:
     if op == "=~" or op == "!~":
         var lok = l.kind == K_STRING or l.kind == K_BYTES
@@ -373,6 +507,53 @@ def _eval_cmp(op: String, l: Value, r: Value) raises -> Value:
             var m = re.search(l.s.copy())
             return v_bool(m if op == "=~" else not m)
         return v_bottom("regex match on non-string operands")
+    if op == "==" or op == "!=":
+        var lr = _incomplete_reason(l.copy())
+        if lr.byte_length() > 0:
+            if String(lr[byte=0:7]) == "bottom:":
+                return v_bottom(
+                    "invalid left-hand value to '"
+                    + op
+                    + "' (type "
+                    + kind_name(l.kind)
+                    + "): "
+                    + String(lr[byte = 7 : lr.byte_length()])
+                )
+            return v_bottom(
+                "invalid left-hand value to '"
+                + op
+                + "' (type "
+                + kind_name(l.kind)
+                + "): "
+                + lr.copy()
+            )
+        var rr = _incomplete_reason(r.copy())
+        if rr.byte_length() > 0:
+            if String(rr[byte=0:7]) == "bottom:":
+                return v_bottom(
+                    "invalid right-hand value to '"
+                    + op
+                    + "' (type "
+                    + kind_name(r.kind)
+                    + "): "
+                    + String(rr[byte = 7 : rr.byte_length()])
+                )
+            return v_bottom(
+                "invalid right-hand value to '"
+                + op
+                + "' (type "
+                + kind_name(r.kind)
+                + "): "
+                + rr.copy()
+            )
+        if l.kind == K_STRUCT and r.kind == K_STRUCT:
+            var req_diff = len(l.required) != len(r.required) or len(l.optional) != len(
+                r.optional
+            )
+            if req_diff:
+                return v_bottom("field is required but not present")
+        var eq = _values_equal(l.copy(), r.copy())
+        return v_bool(eq if op == "==" else not eq)
     var ln = l.kind == K_INT or l.kind == K_FLOAT
     var rn = r.kind == K_INT or r.kind == K_FLOAT
     if ln and rn:
@@ -414,7 +595,7 @@ def _select(base: Value, name: String) raises -> Value:
     if base.kind == K_STRUCT:
         if struct_has(base, name):
             return struct_get(base, name)
-        return v_bottom("field '" + name + "' not found")
+        return v_bottom("undefined field: " + name)
     return v_bottom("undefined field: " + name)
 
 
@@ -463,19 +644,47 @@ def _regex_search(pattern: String, text: String) -> Bool:
     return re.search(text.copy())
 
 
+def _collect_errs(v: Value, mut out: List[Value]) raises:
+    out.append(v.copy())
+    if v.kind == K_STRUCT:
+        for nm in v.names:
+            _collect_errs(v.vals[nm].copy(), out)
+    elif v.kind == K_LIST or v.kind == K_DISJ:
+        for it in v.items:
+            _collect_errs(it.copy(), out)
+
+
+def _barg(e: Expr, idx: Int, env: Env) raises -> Value:
+    var v = eval_expr(e.args[idx].copy(), env.copy())
+    if v.kind == K_DISJ and v.default_idx >= 0 and v.default_idx < len(v.items):
+        return _barg_from(v.items[v.default_idx].copy())
+    return v.copy()
+
+
+def _barg_from(v: Value) -> Value:
+    if v.kind == K_DISJ and v.default_idx >= 0 and v.default_idx < len(v.items):
+        return _barg_from(v.items[v.default_idx].copy())
+    return v.copy()
+
+
 def _eval_call(e: Expr, env: Env) raises -> Value:
     var name = e.sval
     if name == "close":
         if len(e.args) != 1:
             return v_bottom("close expects 1 argument")
-        var cv = eval_expr(e.args[0].copy(), env.copy())
-        if cv.kind == K_BOTTOM:
-            return cv.copy()
-        return _close_deep(cv.copy())
+        var cv_raw = eval_expr(e.args[0].copy(), env.copy())
+        if cv_raw.kind == K_BOTTOM:
+            return cv_raw.copy()
+        if cv_raw.kind == K_DISJ:
+            var opts = List[Value]()
+            for o in cv_raw.items:
+                opts.append(_close_deep(o.copy()))
+            return v_disj(opts.copy(), cv_raw.default_idx)
+        return _close_deep(cv_raw.copy())
     if name == "and":
         if len(e.args) != 1:
             return v_bottom("and expects 1 argument")
-        var lv = eval_expr(e.args[0].copy(), env.copy())
+        var lv = _barg(e.copy(), 0, env.copy())
         if lv.kind != K_LIST:
             return v_bottom("and expects a list")
         var acc = v_top()
@@ -489,25 +698,34 @@ def _eval_call(e: Expr, env: Env) raises -> Value:
     if name == "or":
         if len(e.args) != 1:
             return v_bottom("or expects 1 argument")
-        var lv2 = eval_expr(e.args[0].copy(), env.copy())
+        var lv2 = _barg(e.copy(), 0, env.copy())
         if lv2.kind != K_LIST or len(lv2.items) == 0:
             return v_bottom("or expects a non-empty list")
-        var acc2 = lv2.items[0].copy()
-        for i in range(1, len(lv2.items)):
-            acc2 = _merge_disj(acc2.copy(), lv2.items[i].copy())
+        var uniq = List[Value]()
+        for item in lv2.items:
+            var dup = False
+            for u in uniq:
+                if to_cue(u.copy()) == to_cue(item.copy()):
+                    dup = True
+                    break
+            if not dup:
+                uniq.append(item.copy())
+        var acc2 = uniq[0].copy()
+        for i in range(1, len(uniq)):
+            acc2 = _merge_disj(acc2.copy(), uniq[i].copy())
         return acc2.copy()
     if name == "not":
         if len(e.args) != 1:
             return v_bottom("not expects 1 argument")
-        var nv = eval_expr(e.args[0].copy(), env.copy())
+        var nv = _barg(e.copy(), 0, env.copy())
         if nv.kind == K_BOOL:
             return v_bool(not nv.b)
         return v_bottom("not expects a bool, got " + describe(nv.copy()))
     if name == "div" or name == "mod" or name == "quo" or name == "rem":
         if len(e.args) != 2:
             return v_bottom(name + " expects 2 arguments")
-        var a = eval_expr(e.args[0].copy(), env.copy())
-        var b = eval_expr(e.args[1].copy(), env.copy())
+        var a = _barg(e.copy(), 0, env.copy())
+        var b = _barg(e.copy(), 1, env.copy())
         if a.kind == K_BOTTOM:
             return a.copy()
         if b.kind == K_BOTTOM:
@@ -533,12 +751,20 @@ def _eval_call(e: Expr, env: Env) raises -> Value:
                 )
             if b.i == 0:
                 return v_bottom("division by zero")
-            var q = a.i // b.i
+            var qt = a.i // b.i
             if a.i % b.i != 0 and ((a.i < 0) != (b.i < 0)):
-                q += 1
-            if name == "div" or name == "quo":
-                return v_int(q)
-            return v_int(a.i - q * b.i)
+                qt += 1
+            if name == "quo":
+                return v_int(qt)
+            if name == "rem":
+                return v_int(a.i - qt * b.i)
+            var qe = qt
+            var re_ = a.i - qe * b.i
+            if re_ < 0:
+                qe = qe - 1 if b.i > 0 else qe + 1
+            if name == "div":
+                return v_int(qe)
+            return v_int(a.i - qe * b.i)
         var anum = a.kind == K_INT or a.kind == K_FLOAT
         var bnum = b.kind == K_INT or b.kind == K_FLOAT
         if not anum or not bnum:
@@ -559,10 +785,22 @@ def _eval_call(e: Expr, env: Env) raises -> Value:
         if name == "quo":
             return v_float(Float64(iq))
         return v_float(af2 - Float64(iq) * bf)
+    if name == "isConcrete":
+        if len(e.args) != 1:
+            return v_bottom("isConcrete expects 1 argument")
+        var iv = eval_expr(e.args[0].copy(), env.copy())
+        if iv.kind == K_BOTTOM:
+            return iv.copy()
+        var sub = List[Value]()
+        _collect_errs(iv.copy(), sub)
+        for sv in sub:
+            if sv.kind == K_BOTTOM:
+                return sv.copy()
+        return v_bool(is_concrete(iv.copy()))
     if name == "len":
         if len(e.args) != 1:
             return v_bottom("len expects 1 argument")
-        var v = eval_expr(e.args[0].copy(), env.copy())
+        var v = _barg(e.copy(), 0, env.copy())
         if v.kind == K_LIST:
             return v_int(len(v.items))
         if v.kind == K_STRING or v.kind == K_BYTES:

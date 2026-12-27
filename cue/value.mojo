@@ -406,6 +406,11 @@ def describe(v: Value) -> String:
     if v.kind == K_KIND or v.kind == K_TOP:
         return v.s if v.kind == K_KIND else "_"
     if v.kind == K_BOUND:
+        if len(v.items) > 0 and v.items[0].kind == K_BOUND:
+            var bparts2 = List[String]()
+            for p2 in v.items:
+                bparts2.append(describe(p2.copy()))
+            return _join(bparts2.copy(), " & ")
         if len(v.items) > 0:
             return v.s + describe(v.items[0].copy())
         return v.s + "_"
@@ -553,11 +558,29 @@ def _unify_bound(a: Value, b: Value) raises -> Value:
         if _bound_satisfied(bound.copy(), other.copy()):
             return other.copy()
         return v_bottom(
-            describe(other.copy()) + " out of bound " + describe(bound.copy())
+            "invalid value "
+            + describe(other.copy())
+            + ": out of bound "
+            + describe(bound.copy())
         )
     return v_bottom(
         "conflicting values " + describe(a.copy()) + " and " + describe(b.copy())
     )
+
+
+def _base_type_name(name: String) -> String:
+    var code = _kind_name_code(name)
+    if code == 20:
+        return "number"
+    return kind_name(code)
+
+
+def _type_name(v: Value) -> String:
+    if v.kind == K_KIND:
+        return _base_type_name(v.s)
+    if v.kind == K_BOUND:
+        return "number"
+    return kind_name(v.kind)
 
 
 def _unify_kind(a: Value, b: Value) raises -> Value:
@@ -592,12 +615,32 @@ def _unify_kind(a: Value, b: Value) raises -> Value:
             if other.s == "int":
                 ob = 1000
             return v_kind(want if wb <= ob else other.s)
-        return v_bottom("conflicting types " + want + " and " + other.s)
+        return v_bottom(
+            "conflicting values "
+            + want
+            + " and "
+            + other.s
+            + " (mismatched types "
+            + _base_type_name(want)
+            + " and "
+            + _base_type_name(other.s)
+            + ")"
+        )
     if _kind_matches(want, other):
         return other.copy()
     if other.kind == K_TOP:
         return v_kind(want)
-    return v_bottom(describe(other) + " does not conform to " + want)
+    return v_bottom(
+        "conflicting values "
+        + describe(other.copy())
+        + " and "
+        + want
+        + " (mismatched types "
+        + kind_name(other.kind)
+        + " and "
+        + _base_type_name(want)
+        + ")"
+    )
 
 
 def tail_value(v: Value) -> Value:
@@ -715,18 +758,25 @@ def unify(a_in: Value, b_in: Value) raises -> Value:
             bo.append(b.copy())
         var results = List[Value]()
         var def_idx = -1
+        var def_a = -1
+        var def_b = -1
         for i in range(len(ao)):
             for j in range(len(bo)):
                 var u = unify(ao[i].copy(), bo[j].copy())
                 if u.kind != K_BOTTOM:
-                    if def_idx < 0 and (
-                        (a.kind == K_DISJ and a.default_idx == i)
-                        or (b.kind == K_DISJ and b.default_idx == j)
-                        or ao[i].is_default
-                        or bo[j].is_default
-                    ):
-                        def_idx = len(results)
+                    if (a.kind == K_DISJ and a.default_idx == i) or ao[i].is_default:
+                        if def_a < 0:
+                            def_a = len(results)
+                    if (b.kind == K_DISJ and b.default_idx == j) or bo[j].is_default:
+                        if def_b < 0:
+                            def_b = len(results)
                     results.append(u.copy())
+        if def_a >= 0 and def_b >= 0 and def_a != def_b:
+            def_idx = -1
+        elif def_a >= 0:
+            def_idx = def_a
+        else:
+            def_idx = def_b
         if len(results) == 0:
             return v_bottom("conflicting values " + describe(a) + " and " + describe(b))
         if len(results) == 1 and def_idx < 0:
@@ -812,7 +862,17 @@ def unify(a_in: Value, b_in: Value) raises -> Value:
             return a.copy()
         if a.kind == K_NULL:
             return a.copy()
-    return v_bottom("conflicting values " + describe(a) + " and " + describe(b))
+    return v_bottom(
+        "conflicting values "
+        + describe(a)
+        + " and "
+        + describe(b)
+        + " (mismatched types "
+        + _type_name(a.copy())
+        + " and "
+        + _type_name(b.copy())
+        + ")"
+    )
 
 
 def value_errors(v: Value, path: String) raises -> List[String]:
