@@ -52,6 +52,7 @@ struct Value(Copyable, Movable):
     var tail_vals: List[Value]
     var embed_vals: List[Value]  # embedded scalar conjuncts (structs)
     var embed_exprs: List[Expr]  # embedded scalar exprs, re-evaled per fixpoint
+    var closed_names: List[String]  # fields allowed by closed embeds (origins)
 
     def __init__(out self, kind: Int):
         self.kind = kind
@@ -82,6 +83,7 @@ struct Value(Copyable, Movable):
         self.tail_vals = List[Value]()  # empty means top; see tail_value()
         self.embed_vals = List[Value]()
         self.embed_exprs = List[Expr]()
+        self.closed_names = List[String]()
 
     # --- cue-py Value API mirror ---
     def unify(self, other: Value) raises -> Value:
@@ -820,6 +822,10 @@ def struct_add_pattern(
 def _closed_allows(st: Value, name: String) -> Bool:
     if st.open_tail:
         return True
+    if name.byte_length() > 0 and String(name[byte=0:1]) == "#":
+        return True
+    if name in st.closed_names:
+        return True
     if len(st.pat_labels) == 0:
         return False
     # Group patterns by origin struct (pat_groups). A field is allowed iff
@@ -857,7 +863,7 @@ def _closed_allows(st: Value, name: String) -> Bool:
     return any_match
 
 
-def _unify_structs(a: Value, b: Value) raises -> Value:
+def _unify_structs(a: Value, b: Value, partial: Bool = False) raises -> Value:
     var out = v_struct()
     out.closed = a.closed or b.closed
     out.open_tail = a.open_tail or b.open_tail
@@ -878,6 +884,12 @@ def _unify_structs(a: Value, b: Value) raises -> Value:
         out.embed_exprs.append(ee.copy())
     for ee in b.embed_exprs:
         out.embed_exprs.append(ee.copy())
+    for cn in a.closed_names:
+        if cn not in out.closed_names:
+            out.closed_names.append(cn.copy())
+    for cn in b.closed_names:
+        if cn not in out.closed_names:
+            out.closed_names.append(cn.copy())
     for n in a.optional:
         struct_add_optional(out, n)
     for n in b.optional:
@@ -896,15 +908,24 @@ def _unify_structs(a: Value, b: Value) raises -> Value:
         if _name_in(b.names, name):
             var u = unify(a.vals[name].copy(), b.vals[name].copy())
             if u.kind == K_BOTTOM:
+                if partial:
+                    struct_set(out, name, v_bottom("field '" + name + "': " + u.err))
+                    continue
                 return v_bottom("field '" + name + "': " + u.err)
             struct_set(out, name, u)
         else:
             if b.closed and not a.closed and not _closed_allows(b.copy(), name):
+                if partial:
+                    struct_set(out, name, v_bottom(name + ": field not allowed"))
+                    continue
                 return v_bottom(name + ": field not allowed")
             struct_set(out, name, a.vals[name].copy())
     for name in b.names:
         if not _name_in(a.names, name):
             if a.closed and not b.closed and not _closed_allows(a.copy(), name):
+                if partial:
+                    struct_set(out, name, v_bottom(name + ": field not allowed"))
+                    continue
                 return v_bottom(name + ": field not allowed")
             struct_set(out, name, b.vals[name].copy())
     var max_group = -1
@@ -936,9 +957,10 @@ def _unify_structs(a: Value, b: Value) raises -> Value:
         )
         out.pat_closed[idx2] = b.pat_closed[pi]
     _ = apply_patterns(out)
-    for name in out.names:
-        if out.vals[name].kind == K_BOTTOM:
-            return out.vals[name].copy()
+    if not partial:
+        for name in out.names:
+            if out.vals[name].kind == K_BOTTOM:
+                return out.vals[name].copy()
     return out.copy()
 
 

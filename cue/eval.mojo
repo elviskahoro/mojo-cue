@@ -24,6 +24,7 @@ from .regex import Regex
 from .stdlib import stdlib_package, eval_stdlib_func
 from .value import K_FUNC
 from .value import _scalar_of
+from .value import _unify_structs
 from .ast import F_PATTERN, F_IMPORT, F_PACKAGE
 from .value import Value, K_NULL, K_BOOL, K_INT, K_FLOAT, K_STRING, K_BYTES
 from .value import K_LIST, K_STRUCT, K_DISJ, K_BOTTOM, K_KIND, K_TOP, K_BOUND
@@ -1629,6 +1630,7 @@ def _copy_struct_fields(mut dest: Value, src: Value):
     dest.open_tail = src.open_tail
     dest.embed_vals = src.embed_vals.copy()
     dest.embed_exprs = src.embed_exprs.copy()
+    dest.closed_names = src.closed_names.copy()
     dest.present_fields = src.present_fields.copy()
     dest.pat_labels = src.pat_labels.copy()
     dest.pat_vals = src.pat_vals.copy()
@@ -1731,7 +1733,10 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
                 return False
             struct_set(st, "_", v_bottom("embedded predicate is false"))
             return True
-        var scalar_kind = val.kind != K_STRUCT and val.kind != K_FUNC
+        var conj_expr = f.value.kind == E_BINARY and (
+            f.value.sval == "&" or f.value.sval == "|"
+        )
+        var scalar_kind = val.kind != K_STRUCT and val.kind != K_FUNC and not conj_expr
         if scalar_kind:
             st.embed_exprs.append(f.value.copy())
             return True
@@ -1739,6 +1744,10 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
         var embed_val = val.copy()
         if was_closed:
             embed_val = _open_deep(val.copy())
+        if was_closed:
+            for en in embed_val.names:
+                if en not in st.closed_names:
+                    st.closed_names.append(en.copy())
         var u = unify(st.copy(), embed_val)
         if u.kind == K_STRUCT:
             var before = to_cue(st)
@@ -1747,6 +1756,20 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
                 st.closed = True
             return to_cue(st) != before
         if u.kind == K_BOTTOM:
+            if conj_expr and st.kind == K_STRUCT:
+                var lhs = eval_expr(f.value.children[0].copy(), env.copy())
+                var rhs = eval_expr(f.value.children[1].copy(), env.copy())
+                if lhs.kind == K_STRUCT and rhs.kind == K_STRUCT:
+                    var before4 = to_cue(st)
+                    var pm2 = _unify_structs(st.copy(), lhs.copy(), True)
+                    var pm3 = _unify_structs(pm2.copy(), rhs.copy(), True)
+                    _copy_struct_fields(st, pm3)
+                    return to_cue(st) != before4
+            if st.kind == K_STRUCT and embed_val.kind == K_STRUCT:
+                var before3 = to_cue(st)
+                var pm = _unify_structs(st.copy(), embed_val.copy(), True)
+                _copy_struct_fields(st, pm)
+                return to_cue(st) != before3
             _copy_struct_fields(st, v_struct())
             struct_set(st, "_", u)
             return True

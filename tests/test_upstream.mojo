@@ -663,6 +663,8 @@ def _run_case(rel: String) raises -> String:
             raw += secs[name] + "\n"
     if not has_input:
         return String("skip:no-input")
+    if text.find("#inlinetest:exclude") is not None:
+        return String("skip:inlinetest-exclude")
     var skip_r = _skip_reason(raw.copy())
     if skip_r.byte_length() > 0:
         return skip_r.copy()
