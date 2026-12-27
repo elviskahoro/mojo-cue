@@ -1023,12 +1023,45 @@ def _eval_call(e: Expr, env: Env) raises -> Value:
     return v_bottom("unsupported call " + name)
 
 
+
+def _node_count_over(v: Value, budget: Int) raises -> Bool:
+    # True if the value tree has more than `budget` nodes (bounded walk).
+    # Structural cycles (a: a) double the snapshot size every fixpoint
+    # iteration; callers replace such values with a bottom.
+    var stack = List[Value]()
+    stack.append(v.copy())
+    var count = 0
+    while len(stack) > 0:
+        var cur = stack[len(stack) - 1].copy()
+        _ = stack.pop()
+        count += 1
+        if count > budget:
+            return True
+        if cur.kind == K_STRUCT:
+            for nm in cur.names:
+                stack.append(cur.vals[nm].copy())
+            for pv in cur.pat_vals:
+                stack.append(pv.copy())
+        elif cur.kind == K_LIST or cur.kind == K_DISJ:
+            for it in cur.items:
+                stack.append(it.copy())
+            if cur.kind == K_LIST and cur.open_tail:
+                stack.append(tail_value(cur.copy()))
+    return False
+
 def _struct_scope(st: Value, lets: Dict[String, Value]) raises -> Dict[String, Value]:
     var scope = Dict[String, Value]()
     if st.kind == K_STRUCT:
-        scope["self"] = st.copy()
+        if _node_count_over(st.copy(), 1000):
+            scope["self"] = v_bottom("structural cycle detected")
+        else:
+            scope["self"] = st.copy()
         for name in st.names:
-            scope[name] = st.vals[name].copy()
+            var fv = st.vals[name].copy()
+            if _node_count_over(fv.copy(), 1000):
+                scope[name] = v_bottom("structural cycle detected")
+            else:
+                scope[name] = fv.copy()
     for name in lets:
         scope[name] = lets[name].copy()
     return scope.copy()
@@ -1191,6 +1224,8 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
     if f.kind == F_PATTERN:
         var label = eval_expr(f.label_expr.copy(), env.copy())
         var pval = eval_expr(f.value.copy(), env.copy())
+        if _node_count_over(pval.copy(), 60):
+            pval = v_bottom("structural cycle detected")
         if label.kind == K_BOTTOM:
             struct_set(st, "_", label.copy())
             return True
@@ -1334,13 +1369,83 @@ def _resolve_undefined(v: Value, known: List[String]) raises -> Value:
     return out.copy()
 
 
+
+def _fingerprint(v: Value) raises -> String:
+    # Structural serialization for fixpoint convergence. Pattern snapshot
+    # lists are excluded: recursive pattern defs (#nesting) grow their
+    # stored snapshot by one level per iteration without changing the
+    # field structure, which would otherwise never converge.
+    if v.kind == K_STRUCT:
+        var parts = List[String]()
+        for nm in v.names:
+            parts.append(nm.copy() + "=" + _fingerprint(v.vals[nm].copy()))
+        var joined = String("")
+        for pi in range(len(parts)):
+            if pi > 0:
+                joined += ","
+            joined += parts[pi]
+        var extra = String("")
+        if v.closed:
+            extra += "C"
+        for onm in v.optional:
+            extra += "?" + onm.copy()
+        for rnm in v.required:
+            extra += "!" + rnm.copy()
+        return "{" + extra.copy() + joined.copy() + "}"
+    if v.kind == K_LIST:
+        var parts2 = List[String]()
+        for it in v.items:
+            parts2.append(_fingerprint(it.copy()))
+        var joined2 = String("")
+        for pi2 in range(len(parts2)):
+            if pi2 > 0:
+                joined2 += ","
+            joined2 += parts2[pi2]
+        var tail_s = _fingerprint(tail_value(v.copy())) if v.open_tail else String("")
+        return "[" + joined2.copy() + ";..." + tail_s.copy() + "]"
+    if v.kind == K_DISJ:
+        var parts3 = List[String]()
+        for it3 in v.items:
+            parts3.append(_fingerprint(it3.copy()))
+        var joined3 = String("")
+        for pi3 in range(len(parts3)):
+            if pi3 > 0:
+                joined3 += "|"
+            joined3 += parts3[pi3]
+        return "(" + joined3.copy() + "#" + String(v.default_idx) + ")"
+    if v.kind == K_BOTTOM:
+        return "_|_(" + v.err.copy() + ")"
+    if v.kind == K_BOUND:
+        var parts4 = List[String]()
+        for it4 in v.items:
+            parts4.append(_fingerprint(it4.copy()))
+        var joined4 = String("")
+        for pi4 in range(len(parts4)):
+            if pi4 > 0:
+                joined4 += "&"
+            joined4 += parts4[pi4]
+        return v.s.copy() + "<" + joined4.copy() + ">"
+    if v.kind == K_INT:
+        return "i" + String(v.i)
+    if v.kind == K_FLOAT:
+        return "f" + String(v.f)
+    if v.kind == K_STRING:
+        return "s" + v.s.copy()
+    if v.kind == K_BYTES:
+        return "b" + v.s.copy()
+    if v.kind == K_BOOL:
+        return "t" if v.b else "F"
+    if v.kind == K_NULL:
+        return "n"
+    return "k" + v.s.copy() + ":" + String(v.kind)
+
 def eval_struct(fields: List[Field], env: Env) raises -> Value:
     # Fresh struct per iteration: a bottom produced by an early iteration
     # (e.g. a forward reference not yet in scope) must not stick via
     # unification with the value the next iteration computes.
     var st = v_struct()
     var lets = Dict[String, Value]()
-    for _ in range(48):
+    for _ in range(20):
         var scope = _struct_scope(st, lets)
         var local = _env_with(env, scope)
         var next_st = v_struct()
@@ -1353,7 +1458,7 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
                 next_lets[f.name] = nv.copy()
             else:
                 _ = _apply_field(next_st, f.copy(), local.copy())
-        var same_st = to_cue(next_st.copy()) == to_cue(st.copy())
+        var same_st = _fingerprint(next_st.copy()) == _fingerprint(st.copy())
         var same_lets = len(next_lets) == len(lets)
         if same_lets:
             for name in next_lets:
