@@ -23,6 +23,7 @@ from .ast import (
 from .regex import Regex
 from .stdlib import stdlib_package, eval_stdlib_func
 from .value import K_FUNC
+from .value import _scalar_of
 from .ast import F_PATTERN, F_IMPORT, F_PACKAGE
 from .value import Value, K_NULL, K_BOOL, K_INT, K_FLOAT, K_STRING, K_BYTES
 from .value import K_LIST, K_STRUCT, K_DISJ, K_BOTTOM, K_KIND, K_TOP, K_BOUND
@@ -294,7 +295,7 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
         return _select(base, e.sval)
     if e.kind == E_INDEX:
         var base = eval_expr(e.children[0].copy(), env.copy())
-        var idx = eval_expr(e.children[1].copy(), env.copy())
+        var idx = _scalar_of(eval_expr(e.children[1].copy(), env.copy()))
         var ires = _index(base, idx.copy())
         if (
             ires.kind == K_BOTTOM
@@ -477,6 +478,29 @@ def _merge_disj(lhs: Value, rhs: Value) raises -> Value:
     return v_disj(opts, def_idx)
 
 
+def _scalar_of_env(v_in: Value, env: Env) raises -> Value:
+    var v = v_in.copy()
+    if v.kind == K_STRUCT and len(v.embed_exprs) > 0:
+        var lets0 = Dict[String, Value]()
+        var sc = _struct_scope(v.copy(), lets0.copy())
+        var env2 = _env_with(env.copy(), sc.copy())
+        var acc = v_top()
+        var have = False
+        for ev in v.embed_vals:
+            if ev.kind != K_BOTTOM:
+                acc = unify(acc.copy(), ev.copy())
+                have = True
+        for ee in v.embed_exprs:
+            var rv = eval_expr(ee.copy(), env2.copy())
+            if rv.kind == K_BOTTOM:
+                continue
+            acc = unify(acc.copy(), rv.copy())
+            have = True
+        if have:
+            return acc.copy()
+    return _scalar_of(v.copy())
+
+
 def _eval_binary(e: Expr, env: Env) raises -> Value:
     var op = e.sval
     if op == "&" or op == "|":
@@ -500,6 +524,8 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
         return _merge_disj(l, r)
     if op == "&":
         return unify(l, r)
+    l = _scalar_of_env(l.copy(), env.copy())
+    r = _scalar_of_env(r.copy(), env.copy())
     if op == "==" or op == "!=":
         var lb = l.kind == K_BOTTOM
         var rb = r.kind == K_BOTTOM
@@ -555,6 +581,8 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
                 return v_bytes(acc.copy())
             return v_string(acc.copy())
     if op == "+" or op == "-" or op == "*" or op == "/" or op == "%":
+        if l.kind == K_KIND and r.kind == K_KIND and l.s == r.s:
+            return v_kind(l.s.copy())
         var ln = l.kind == K_INT or l.kind == K_FLOAT
         var rn = r.kind == K_INT or r.kind == K_FLOAT
         if not ln or not rn:
@@ -849,6 +877,9 @@ def _index(mut base: Value, idx: Value) raises -> Value:
         return base.copy()
     if idx.kind == K_BOTTOM:
         return idx.copy()
+    if base.kind == K_STRUCT and idx.kind == K_INT and len(base.embed_vals) == 1:
+        var eb = base.embed_vals[0].copy()
+        return _index(eb, idx.copy())
     if base.kind == K_DISJ:
         var di = base.default_idx
         if di < 0 and len(base.items) > 0:
@@ -1578,6 +1609,8 @@ def _copy_struct_fields(mut dest: Value, src: Value):
     dest.required = src.required.copy()
     dest.closed = src.closed
     dest.open_tail = src.open_tail
+    dest.embed_vals = src.embed_vals.copy()
+    dest.embed_exprs = src.embed_exprs.copy()
     dest.present_fields = src.present_fields.copy()
     dest.pat_labels = src.pat_labels.copy()
     dest.pat_vals = src.pat_vals.copy()
@@ -1679,6 +1712,10 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
             if val.b:
                 return False
             struct_set(st, "_", v_bottom("embedded predicate is false"))
+            return True
+        var scalar_kind = val.kind != K_STRUCT and val.kind != K_FUNC
+        if scalar_kind:
+            st.embed_exprs.append(f.value.copy())
             return True
         var was_closed = val.kind == K_STRUCT and val.closed
         var embed_val = val.copy()
@@ -1871,6 +1908,8 @@ def _fingerprint_rec(v: Value, mut budget: List[Int]) raises -> String:
     # field structure, which would otherwise never converge.
     if v.kind == K_STRUCT:
         var parts = List[String]()
+        for ev in v.embed_vals:
+            parts.append("@=" + _fingerprint_rec(ev.copy(), budget))
         for nm in v.names:
             parts.append(nm.copy() + "=" + _fingerprint_rec(v.vals[nm].copy(), budget))
         var joined = String("")
@@ -1936,6 +1975,37 @@ def _fingerprint_rec(v: Value, mut budget: List[Int]) raises -> String:
     return "k" + v.s.copy() + ":" + String(v.kind)
 
 
+def _refresh_embeds(mut v: Value, env: Env) raises:
+    if v.kind == K_STRUCT:
+        if len(v.embed_exprs) > 0 and len(v.names) + len(v.embed_vals) < 64:
+            var lets0 = Dict[String, Value]()
+            var sc = _struct_scope(v.copy(), lets0.copy())
+            var env2 = _env_with(env.copy(), sc.copy())
+            var acc = v_top()
+            var have = False
+            for ev in v.embed_vals:
+                acc = unify(acc.copy(), ev.copy())
+                have = True
+            for ee in v.embed_exprs:
+                var rv = _scalar_of(eval_expr(ee.copy(), env2.copy()))
+                if rv.kind == K_BOTTOM:
+                    continue
+                acc = unify(acc.copy(), rv.copy())
+                have = True
+            v.embed_vals = List[Value]()
+            if have:
+                v.embed_vals.append(acc.copy())
+        for nm in v.names:
+            var ch = v.vals[nm].copy()
+            _refresh_embeds(ch, env.copy())
+            v.vals[nm] = ch.copy()
+    elif v.kind == K_LIST or v.kind == K_DISJ:
+        for i in range(len(v.items)):
+            var ch2 = v.items[i].copy()
+            _refresh_embeds(ch2, env.copy())
+            v.items[i] = ch2.copy()
+
+
 def eval_struct(fields: List[Field], env: Env) raises -> Value:
     # Fresh struct per iteration: a bottom produced by an early iteration
     # (e.g. a forward reference not yet in scope) must not stick via
@@ -1980,6 +2050,7 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
                         next_lets[f.name.copy()] = next_st.vals[picked3.s].copy()
         if pending_disj.kind != K_TOP:
             next_st = unify(next_st.copy(), pending_disj.copy())
+        _refresh_embeds(next_st, local.copy())
         var same_st = _fingerprint(next_st.copy()) == _fingerprint(st.copy())
         var same_lets = len(next_lets) == len(lets)
         if same_lets:

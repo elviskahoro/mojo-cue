@@ -4,6 +4,7 @@
 # "len<op>N" encoding consumed by _bound_satisfied in value.mojo.
 
 from .value import Value, K_STRING, K_BYTES, K_INT, K_FLOAT, K_LIST, K_STRUCT
+from .value import _scalar_of
 from .value import K_DISJ, K_BOOL, K_BOTTOM, K_NULL
 from .value import v_func, v_struct, v_int, v_float, v_string, v_bytes, v_list
 from .value import (
@@ -309,7 +310,7 @@ def _reflect_pkg() -> Value:
 def _arg(args: List[Value], i: Int, fname: String) -> Value:
     if i < 0 or i >= len(args):
         return v_bottom("wrong number of arguments to " + fname.copy())
-    return args[i].copy()
+    return _scalar_of(args[i].copy())
 
 
 def _sarg(args: List[Value], i: Int, fname: String) -> String:
@@ -631,13 +632,19 @@ def eval_stdlib_func(name: String, args: List[Value]) raises -> Value:
         return v_top()
     if name == "list.Concat":
         var out = List[Value]()
-        for a in args:
+        for a0 in args:
+            var a = _scalar_of(a0.copy())
             if a.kind != K_LIST:
                 return v_bottom("list.Concat expects lists")
-            for it in a.items:
+            for it0 in a.items:
+                var it = _scalar_of(it0.copy())
                 if it.kind == K_BOTTOM:
                     return v_bottom("error in call to list.Concat: " + it.err.copy())
-                out.append(it.copy())
+                if it.kind == K_LIST:
+                    for sub in it.items:
+                        out.append(sub.copy())
+                else:
+                    out.append(it.copy())
         return v_list(out.copy())
     if name == "list.Flatten":
         var lv = _arg(args.copy(), 0, name.copy())
@@ -707,7 +714,7 @@ def eval_stdlib_func(name: String, args: List[Value]) raises -> Value:
             return v_bottom("strings.Join expects (list, string)")
         var out = String("")
         for i in range(len(lv.items)):
-            var it = lv.items[i].copy()
+            var it = _scalar_of(lv.items[i].copy())
             if i > 0:
                 out += sep
             if it.kind == K_STRING:

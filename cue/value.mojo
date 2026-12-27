@@ -50,6 +50,8 @@ struct Value(Copyable, Movable):
     var open_tail: Bool
     var validators: List[String]
     var tail_vals: List[Value]
+    var embed_vals: List[Value]  # embedded scalar conjuncts (structs)
+    var embed_exprs: List[Expr]  # embedded scalar exprs, re-evaled per fixpoint
 
     def __init__(out self, kind: Int):
         self.kind = kind
@@ -78,6 +80,8 @@ struct Value(Copyable, Movable):
         self.open_tail = False
         self.validators = List[String]()
         self.tail_vals = List[Value]()  # empty means top; see tail_value()
+        self.embed_vals = List[Value]()
+        self.embed_exprs = List[Expr]()
 
     # --- cue-py Value API mirror ---
     def unify(self, other: Value) raises -> Value:
@@ -857,6 +861,23 @@ def _unify_structs(a: Value, b: Value) raises -> Value:
     var out = v_struct()
     out.closed = a.closed or b.closed
     out.open_tail = a.open_tail or b.open_tail
+    var emb = v_top()
+    for ev in a.embed_vals:
+        var eu = unify(emb.copy(), ev.copy())
+        if eu.kind == K_BOTTOM:
+            return eu.copy()
+        emb = eu.copy()
+    for ev in b.embed_vals:
+        var eu2 = unify(emb.copy(), ev.copy())
+        if eu2.kind == K_BOTTOM:
+            return eu2.copy()
+        emb = eu2.copy()
+    if len(a.embed_vals) + len(b.embed_vals) > 0:
+        out.embed_vals.append(emb.copy())
+    for ee in a.embed_exprs:
+        out.embed_exprs.append(ee.copy())
+    for ee in b.embed_exprs:
+        out.embed_exprs.append(ee.copy())
     for n in a.optional:
         struct_add_optional(out, n)
     for n in b.optional:
@@ -1207,6 +1228,13 @@ def _is_temporal_bottom(v: Value) -> Bool:
     return False
 
 
+def _scalar_of(v_in: Value) -> Value:
+    var v = v_in.copy()
+    if v.kind == K_STRUCT and len(v.embed_vals) == 1:
+        return v.embed_vals[0].copy()
+    return v.copy()
+
+
 def _unify_main(a_in: Value, b_in: Value) raises -> Value:
     var a = a_in.copy()
     var b = b_in.copy()
@@ -1222,6 +1250,22 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
         return b.copy()
     if b.kind == K_TOP:
         return a.copy()
+    if a.kind == K_STRUCT and len(a.embed_vals) == 1 and b.kind != K_STRUCT:
+        var eu3 = unify(a.embed_vals[0].copy(), b.copy())
+        if eu3.kind == K_BOTTOM:
+            return eu3.copy()
+        var sout = a.copy()
+        sout.embed_vals = List[Value]()
+        sout.embed_vals.append(eu3.copy())
+        return sout.copy()
+    if b.kind == K_STRUCT and len(b.embed_vals) == 1 and a.kind != K_STRUCT:
+        var eu4 = unify(b.embed_vals[0].copy(), a.copy())
+        if eu4.kind == K_BOTTOM:
+            return eu4.copy()
+        var sout2 = b.copy()
+        sout2.embed_vals = List[Value]()
+        sout2.embed_vals.append(eu4.copy())
+        return sout2.copy()
     if a.kind == K_FUNC or b.kind == K_FUNC:
         if a.kind == K_FUNC and b.kind == K_FUNC:
             if a.s == b.s:
@@ -1668,6 +1712,8 @@ def to_json(v_in: Value) raises -> String:
         return "[" + _join(parts, ",") + "]"
     # struct
     var parts = List[String]()
+    for ev in v.embed_vals:
+        parts.append("  " + to_cue(ev.copy()))
     for name in v.names:
         if is_hidden_name(name):
             continue
@@ -1753,6 +1799,8 @@ def to_cue(v_in: Value) raises -> String:
             parts.append("..." + to_cue(tail_value(v.copy())))
         return "[" + _join(parts, ", ") + "]"
     var parts = List[String]()
+    for ev in v.embed_vals:
+        parts.append("  " + to_cue(ev.copy()))
     for name in v.names:
         var lbl = _cue_label(name)
         if _name_in(v.required, name):

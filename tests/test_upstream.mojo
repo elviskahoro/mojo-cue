@@ -488,6 +488,41 @@ def _trunc(s: String, n: Int) -> String:
     return String(s[byte=0:m]).copy()
 
 
+def _strip_at_test(src: String) raises -> String:
+    # Remove @test(...) annotations (balanced parens, string-aware).
+    var out = String("")
+    var bs = src.as_bytes()
+    var i = 0
+    while i < len(bs):
+        if (
+            Int(bs[i]) == 64
+            and i + 5 < len(bs)
+            and String(src[byte = i + 1 : i + 6]) == "test("
+        ):
+            var depth = 0
+            var j = i + 5
+            while j < len(bs):
+                var c = Int(bs[j])
+                if c == 34:
+                    j += 1
+                    while j < len(bs) and Int(bs[j]) != 34:
+                        if Int(bs[j]) == 92:
+                            j += 1
+                        j += 1
+                elif c == 40:
+                    depth += 1
+                elif c == 41:
+                    depth -= 1
+                    if depth == 0:
+                        break
+                j += 1
+            i = j + 1
+            continue
+        out += String(src[byte = i : i + 1])
+        i += 1
+    return out.copy()
+
+
 def _sem_eq(a0: Value, b0: Value) raises -> Bool:
     var a = a0.copy()
     var b = b0.copy()
@@ -663,7 +698,7 @@ def _run_case(rel: String) raises -> String:
         if directive == "eq":
             if len(args) < 2:
                 continue
-            var expected_src = String(args[1].strip())
+            var expected_src = _strip_at_test(String(args[1].strip()))
             if expected_src == "_|_":
                 if _err_matches(vals.copy(), String("")):
                     continue
