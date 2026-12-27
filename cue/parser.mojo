@@ -339,7 +339,13 @@ struct Parser(Copyable, Movable):
     def parse_postfix(mut self) raises -> Expr:
         var e = self.parse_primary()
         while True:
-            if self.at(T_DOT):
+            # Postfix ./[ must be on the same line as the preceding token:
+            # a '[' starting a new line begins a new declaration (pattern).
+            var same_line = (
+                self.pos > 0
+                and self.toks[self.pos].line == self.toks[self.pos - 1].line
+            )
+            if same_line and self.at(T_DOT):
                 _ = self.advance()
                 var name = self.advance()
                 if name.kind != T_IDENT and name.kind != T_STRING:
@@ -347,7 +353,7 @@ struct Parser(Copyable, Movable):
                         "expected field name after '.' at line " + String(name.line)
                     )
                 e = expr_select(e, name.text)
-            elif self.at(T_LBRACK):
+            elif same_line and self.at(T_LBRACK):
                 _ = self.advance()
                 var idx = self.parse_expr()
                 self.expect(T_RBRACK, "']' after index")

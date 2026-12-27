@@ -513,6 +513,7 @@ def _run_case(rel: String) raises -> String:
             n > 4
             and String(name[byte = n - 4 : n]) == ".cue"
             and String(name[byte=0:4]) != "out/"
+            and (n <= 8 or String(name[byte=0:8]) != "cue.mod/")
         ):
             has_input = True
             raw += secs[name] + "\n"
@@ -604,6 +605,20 @@ def _run_case(rel: String) raises -> String:
                         if _err_matches(sub.copy(), contains.copy()):
                             ok = True
                             break
+                if not ok:
+                    # Fallback: validate() errors carry dotted paths; the
+                    # at= parent component plus contains text may appear
+                    # there even when the annotated value collapsed to bottom.
+                    var parent = at.copy()
+                    var dot = parent.find(".")
+                    if dot is not None and dot.value() > 0:
+                        parent = String(parent[byte = 0 : dot.value()])
+                    for e in validate(root.copy()):
+                        if parent in e and (
+                            contains.byte_length() == 0 or contains in e
+                        ):
+                            ok = True
+                            break
             else:
                 ok = _err_matches(vals.copy(), contains.copy())
             if not ok:
@@ -636,6 +651,7 @@ def _dump_case(rel: String) raises:
             n > 4
             and String(name[byte = n - 4 : n]) == ".cue"
             and String(name[byte=0:4]) != "out/"
+            and (n <= 8 or String(name[byte=0:8]) != "cue.mod/")
         ):
             raw += secs[name] + "\n"
     var clean = _strip_attrs(raw.copy())

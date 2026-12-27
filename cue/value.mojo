@@ -38,6 +38,8 @@ struct Value(Copyable, Movable):
     var default_idx: Int
     var pat_labels: List[Value]
     var pat_vals: List[Value]
+    var pat_groups: List[Int]
+    var pat_closed: List[Bool]
     var open_tail: Bool
     var tail_vals: List[Value]
 
@@ -58,6 +60,8 @@ struct Value(Copyable, Movable):
         self.default_idx = -1
         self.pat_labels = List[Value]()
         self.pat_vals = List[Value]()
+        self.pat_groups = List[Int]()
+        self.pat_closed = List[Bool]()
         self.open_tail = False
         self.tail_vals = List[Value]()  # empty means top; see tail_value()
 
@@ -695,6 +699,46 @@ def apply_patterns(mut st: Value) raises -> Bool:
 def struct_add_pattern(mut st: Value, label: Value, val: Value):
     st.pat_labels.append(label.copy())
     st.pat_vals.append(val.copy())
+    st.pat_groups.append(0)
+    st.pat_closed.append(st.closed)
+
+
+def _closed_allows(st: Value, name: String) -> Bool:
+    if len(st.pat_labels) == 0:
+        return False
+    # Group patterns by origin struct (pat_groups). A field is allowed iff
+    # every closed group has a matching pattern, and (if no closed groups)
+    # at least one pattern matches.
+    var groups = List[Int]()
+    for pi in range(len(st.pat_labels)):
+        var g = st.pat_groups[pi]
+        var seen = False
+        for gg in groups:
+            if gg == g:
+                seen = True
+                break
+        if not seen:
+            groups.append(g)
+    var any_closed = False
+    var any_match = False
+    for g in groups:
+        var g_closed = False
+        var g_match = False
+        for pi in range(len(st.pat_labels)):
+            if st.pat_groups[pi] == g:
+                if st.pat_closed[pi]:
+                    g_closed = True
+                if pattern_matches(st.pat_labels[pi].copy(), name):
+                    g_match = True
+        if g_closed:
+            any_closed = True
+            if not g_match:
+                return False
+        if g_match:
+            any_match = True
+    if any_closed:
+        return True
+    return any_match
 
 
 def _unify_structs(a: Value, b: Value) raises -> Value:
@@ -715,18 +759,28 @@ def _unify_structs(a: Value, b: Value) raises -> Value:
                 return v_bottom("field '" + name + "': " + u.err)
             struct_set(out, name, u)
         else:
-            if b.closed and not a.closed:
-                return v_bottom("field '" + name + "' not allowed in closed struct")
+            if b.closed and not a.closed and not _closed_allows(b.copy(), name):
+                return v_bottom(name + ": field not allowed")
             struct_set(out, name, a.vals[name].copy())
     for name in b.names:
         if not _name_in(a.names, name):
-            if a.closed and not b.closed:
-                return v_bottom("field '" + name + "' not allowed in closed struct")
+            if a.closed and not b.closed and not _closed_allows(a.copy(), name):
+                return v_bottom(name + ": field not allowed")
             struct_set(out, name, b.vals[name].copy())
+    var max_group = -1
     for pi in range(len(a.pat_labels)):
         struct_add_pattern(out, a.pat_labels[pi].copy(), a.pat_vals[pi].copy())
+        out.pat_groups[pi] = a.pat_groups[pi]
+        out.pat_closed[pi] = a.pat_closed[pi]
+        if a.pat_groups[pi] > max_group:
+            max_group = a.pat_groups[pi]
     for pi in range(len(b.pat_labels)):
         struct_add_pattern(out, b.pat_labels[pi].copy(), b.pat_vals[pi].copy())
+        var idx2 = len(out.pat_groups) - 1
+        out.pat_groups[idx2] = (
+            b.pat_groups[pi] + max_group + 1 if b.closed else b.pat_groups[pi]
+        )
+        out.pat_closed[idx2] = b.pat_closed[pi]
     _ = apply_patterns(out)
     for name in out.names:
         if out.vals[name].kind == K_BOTTOM:

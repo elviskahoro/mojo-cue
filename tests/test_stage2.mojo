@@ -84,7 +84,7 @@ def test_closed_definition() raises:
         v.value_error().byte_length() > 0,
         "closed def should reject y: " + v.value_error(),
     )
-    assert_true("not allowed in closed struct" in v.value_error(), v.value_error())
+    assert_true("field not allowed" in v.value_error(), v.value_error())
 
 
 def test_closed_definition_ok() raises:

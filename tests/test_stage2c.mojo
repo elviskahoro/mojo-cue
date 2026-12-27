@@ -52,7 +52,7 @@ def test_regex_pattern_label() raises:
 
 def test_builtin_close() raises:
     var v = eval_source("a: close({x: 1}) & {y: 2}")
-    assert_true("not allowed in closed struct" in v.value_error(), v.value_error())
+    assert_true("field not allowed" in v.value_error(), v.value_error())
 
 
 def test_builtin_and_or_not() raises:

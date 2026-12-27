@@ -629,11 +629,30 @@ def _close_deep(v: Value) raises -> Value:
     var out = v.copy()
     if out.kind == K_STRUCT:
         out.closed = True
+        for pi in range(len(out.pat_closed)):
+            out.pat_closed[pi] = True
         for nm in out.names:
             out.vals[nm] = _close_deep(out.vals[nm].copy())
     elif out.kind == K_LIST:
         for i in range(len(out.items)):
             out.items[i] = _close_deep(out.items[i].copy())
+    return out.copy()
+
+
+def _open_deep(v: Value) raises -> Value:
+    var out = v.copy()
+    if out.kind == K_STRUCT:
+        out.closed = False
+        for pi in range(len(out.pat_closed)):
+            out.pat_closed[pi] = False
+        for nm in out.names:
+            out.vals[nm] = _open_deep(out.vals[nm].copy())
+    elif out.kind == K_LIST:
+        for i in range(len(out.items)):
+            out.items[i] = _open_deep(out.items[i].copy())
+    elif out.kind == K_DISJ:
+        for i in range(len(out.items)):
+            out.items[i] = _open_deep(out.items[i].copy())
     return out.copy()
 
 
@@ -923,6 +942,8 @@ def _copy_struct_fields(mut dest: Value, src: Value):
     dest.closed = src.closed
     dest.pat_labels = src.pat_labels.copy()
     dest.pat_vals = src.pat_vals.copy()
+    dest.pat_groups = src.pat_groups.copy()
+    dest.pat_closed = src.pat_closed.copy()
 
 
 def _set_field(mut st: Value, name: String, val: Value) raises -> Bool:
@@ -964,6 +985,12 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
         if f.required:
             struct_add_required(st, fname)
         var val = eval_expr(f.value.copy(), env.copy())
+        if (
+            fname.byte_length() > 0
+            and String(fname[byte=0:1]) == "#"
+            and val.kind == K_STRUCT
+        ):
+            val = _close_deep(val.copy())
         var changed = _set_field(st, fname.copy(), val.copy())
         if fname.byte_length() > 0 and String(fname[byte=0:1]) == "#":
             if struct_has(st, fname):
@@ -975,10 +1002,16 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
         if f.value.kind == E_ELLIPSIS:
             return False  # open marker; structs are open by default
         var val = eval_expr(f.value.copy(), env.copy())
-        var u = unify(st.copy(), val)
+        var was_closed = val.kind == K_STRUCT and val.closed
+        var embed_val = val.copy()
+        if was_closed:
+            embed_val = _open_deep(val.copy())
+        var u = unify(st.copy(), embed_val)
         if u.kind == K_STRUCT:
             var before = to_cue(st)
             _copy_struct_fields(st, u)
+            if was_closed:
+                st.closed = True
             return to_cue(st) != before
         if u.kind == K_BOTTOM:
             _copy_struct_fields(st, v_struct())
