@@ -743,7 +743,7 @@ def _run_case(rel: String) raises -> String:
                         break
                     var idx = pos.value()
                     rebuilt += String(rest[byte=0:idx])
-                    rebuilt += _unquote(String(it.strip()))
+                    rebuilt += String(it.strip())
                     rest = String(rest[byte = idx + 2 : rest.byte_length()])
                 rebuilt += rest
                 contains = rebuilt.copy()

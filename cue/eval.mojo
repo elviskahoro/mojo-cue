@@ -24,6 +24,7 @@ from .regex import Regex
 from .stdlib import stdlib_package, eval_stdlib_func
 from .value import K_FUNC
 from .value import _scalar_of
+from .value import _join
 from .value import _unify_structs
 from .ast import F_PATTERN, F_IMPORT, F_PACKAGE
 from .value import Value, K_NULL, K_BOOL, K_INT, K_FLOAT, K_STRING, K_BYTES
@@ -542,6 +543,20 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
             return l.copy()
         if rb:
             return r.copy()
+    if (
+        op == "=="
+        or op == "!="
+        or op == "<"
+        or op == ">"
+        or op == "<="
+        or op == ">="
+        or op == "&&"
+        or op == "||"
+    ) and ((l.kind == K_KIND) != (r.kind == K_KIND)):
+        var kv = l.copy() if l.kind == K_KIND else r.copy()
+        return v_bottom(
+            "non-concrete value " + describe(kv.copy()) + " in operand to " + op
+        )
     elif l.kind == K_BOTTOM:
         return _cycle_wrap(l.copy(), env.copy())
     elif r.kind == K_BOTTOM:
@@ -1480,6 +1495,60 @@ def _struct_scope(st: Value, lets: Dict[String, Value]) raises -> Dict[String, V
     return scope.copy()
 
 
+def _expr_src_text(e: Expr) raises -> String:
+    if e.kind == E_IDENT:
+        return e.sval.copy()
+    if e.kind == E_INT:
+        return String(e.ival)
+    if e.kind == E_FLOAT:
+        return describe(v_float(e.fval))
+    if e.kind == E_STRING:
+        return '"' + e.sval + '"'
+    if e.kind == E_BYTES:
+        return "'" + e.sval + "'"
+    if e.kind == E_BOOL:
+        return "true" if e.bval else "false"
+    if e.kind == E_NULL:
+        return String("null")
+    if e.kind == E_BOTTOMLIT:
+        return String("_|_")
+    if e.kind == E_BINARY:
+        var lt = _expr_src_text(e.children[0].copy())
+        var rt = _expr_src_text(e.children[1].copy())
+        if e.children[0].kind == E_BINARY:
+            lt = "(" + lt + ")"
+        if e.children[1].kind == E_BINARY:
+            rt = "(" + rt + ")"
+        return lt + " " + e.sval + " " + rt
+    if e.kind == E_UNARY:
+        return e.sval.copy() + _expr_src_text(e.children[0].copy())
+    if e.kind == E_SELECT:
+        return _expr_src_text(e.children[0].copy()) + "." + e.sval
+    if e.kind == E_INDEX:
+        return (
+            _expr_src_text(e.children[0].copy())
+            + "["
+            + _expr_src_text(e.children[1].copy())
+            + "]"
+        )
+    if e.kind == E_CALL:
+        var parts = List[String]()
+        for a in e.args:
+            parts.append(_expr_src_text(a.copy()))
+        return _expr_src_text(e.children[0].copy()) + "(" + _join(parts, ", ") + ")"
+    if e.kind == E_LIST:
+        var parts2 = List[String]()
+        for el in e.elems:
+            parts2.append(_expr_src_text(el.copy()))
+        return "[" + _join(parts2, ", ") + "]"
+    if e.kind == E_BOUND:
+        return (
+            e.sval.copy() + describe(v_float(e.fval)) if e.fval
+            == Float64(Int(e.fval)) else e.sval.copy()
+        )
+    return String("...")
+
+
 def _comp_scopes(
     clause: Field, env: Env
 ) raises -> Tuple[Bool, List[Dict[String, Value]], Value]:
@@ -1534,7 +1603,13 @@ def _comp_scopes(
     return (
         False,
         scopes.copy(),
-        v_bottom("cannot range over " + describe(it.copy()) + " (want list or struct)"),
+        v_bottom(
+            "cannot range over "
+            + _expr_src_text(clause.cond.copy())
+            + " (found "
+            + kind_name(it.kind)
+            + ", want list or struct)"
+        ),
     )
 
 
@@ -1699,6 +1774,9 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
                         v_bottom("non-concrete computed label: " + describe(lv.copy())),
                     )
                     return True
+            elif lv.kind == K_INT:
+                struct_set(st, "_", v_bottom("integer fields not supported"))
+                return True
             else:
                 fname = describe(lv.copy())
         if f.optional:
@@ -1778,6 +1856,9 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
         return True
     if f.kind == F_IF:
         var c = eval_expr(f.cond.copy(), env.copy())
+        if c.kind == K_BOTTOM:
+            struct_set(st, "_", _cycle_wrap(c.copy(), env.copy()))
+            return True
         if c.kind == K_BOOL:
             if not c.b:
                 return False
