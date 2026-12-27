@@ -1414,7 +1414,7 @@ def _fingerprint(v: Value) raises -> String:
             joined3 += parts3[pi3]
         return "(" + joined3.copy() + "#" + String(v.default_idx) + ")"
     if v.kind == K_BOTTOM:
-        return "_|_(" + v.err.copy() + ")"
+        return "_|_"
     if v.kind == K_BOUND:
         var parts4 = List[String]()
         for it4 in v.items:
