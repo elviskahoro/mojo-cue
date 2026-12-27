@@ -493,7 +493,7 @@ def _scalar_of_env(v_in: Value, env: Env) raises -> Value:
                 have = True
         for ee in v.embed_exprs:
             var rv = eval_expr(ee.copy(), env2.copy())
-            if rv.kind == K_BOTTOM:
+            if rv.kind == K_BOTTOM or rv.kind == K_STRUCT:
                 continue
             acc = unify(acc.copy(), rv.copy())
             have = True
@@ -2017,6 +2017,8 @@ def _fingerprint_rec(v: Value, mut budget: List[Int]) raises -> String:
 
 
 def _refresh_embeds(mut v: Value, env: Env) raises:
+    if _node_count_over(v.copy(), 500):
+        return
     if v.kind == K_STRUCT:
         if len(v.embed_exprs) > 0 and len(v.names) + len(v.embed_vals) < 64:
             var lets0 = Dict[String, Value]()
@@ -2029,7 +2031,7 @@ def _refresh_embeds(mut v: Value, env: Env) raises:
                 have = True
             for ee in v.embed_exprs:
                 var rv = _scalar_of(eval_expr(ee.copy(), env2.copy()))
-                if rv.kind == K_BOTTOM:
+                if rv.kind == K_BOTTOM or rv.kind == K_STRUCT:
                     continue
                 acc = unify(rv.copy(), acc.copy())
                 have = True
