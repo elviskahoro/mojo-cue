@@ -313,6 +313,8 @@ def _arg_value(args: List[String], key: String) -> String:
 def _collect(v: Value, mut out: List[Value]) raises:
     out.append(v.copy())
     if v.kind == K_STRUCT:
+        for ev in v.embed_vals:
+            _collect(ev.copy(), out)
         for nm in v.names:
             _collect(v.vals[nm].copy(), out)
     elif v.kind == K_LIST or v.kind == K_DISJ:

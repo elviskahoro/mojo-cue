@@ -2031,7 +2031,7 @@ def _refresh_embeds(mut v: Value, env: Env) raises:
                 var rv = _scalar_of(eval_expr(ee.copy(), env2.copy()))
                 if rv.kind == K_BOTTOM:
                     continue
-                acc = unify(acc.copy(), rv.copy())
+                acc = unify(rv.copy(), acc.copy())
                 have = True
             v.embed_vals = List[Value]()
             if have:
