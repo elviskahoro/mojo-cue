@@ -59,6 +59,8 @@ def _list_pkg() -> Value:
     f.append("list.UniqueItems")
     n.append("NonEmpty")
     f.append("list.NonEmpty")
+    n.append("Range")
+    f.append("list.Range")
     return _pkg(n.copy(), f.copy())
 
 
@@ -658,6 +660,29 @@ def eval_stdlib_func(name: String, args: List[Value]) raises -> Value:
             else:
                 out.append(it.copy())
         return v_list(out.copy())
+    if name == "list.Range":
+        var lo = _arg(args.copy(), 0, name.copy())
+        var hi = _arg(args.copy(), 1, name.copy())
+        var stp = _arg(args.copy(), 2, name.copy())
+        if lo.kind != K_INT or hi.kind != K_INT or stp.kind != K_INT:
+            return v_bottom("error in call to list.Range: expects (int, int, int)")
+        if stp.i == 0:
+            return v_bottom("error in call to list.Range: step must not be zero")
+        var out2 = List[Value]()
+        var cur = lo.i
+        if stp.i > 0:
+            while cur < hi.i:
+                out2.append(v_int(cur))
+                cur += stp.i
+                if len(out2) > 1000000:
+                    break
+        else:
+            while cur > hi.i:
+                out2.append(v_int(cur))
+                cur += stp.i
+                if len(out2) > 1000000:
+                    break
+        return v_list(out2.copy())
     if name == "list.Repeat":
         var lv = _arg(args.copy(), 0, name.copy())
         var nv = _arg(args.copy(), 1, name.copy())

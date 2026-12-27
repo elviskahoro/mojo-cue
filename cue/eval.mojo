@@ -1369,6 +1369,16 @@ def _eval_call(e: Expr, env: Env) raises -> Value:
             + " does not satisfy bound "
             + describe(boundv.copy())
         )
+    if name == "matchIf":
+        if len(e.args) < 2:
+            return v_bottom("matchIf expects at least 2 arguments")
+        var mif = v_func("matchIf")
+        for ai in range(len(e.args)):
+            var av5 = eval_expr(e.args[ai].copy(), env.copy())
+            if av5.kind == K_BOTTOM:
+                return av5.copy()
+            mif.items.append(av5.copy())
+        return mif.copy()
     if name == "matchN":
         if len(e.args) != 2:
             return v_bottom("matchN expects 2 arguments")

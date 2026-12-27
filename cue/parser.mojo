@@ -48,6 +48,7 @@ def _is_builtin_name(name: String) -> Bool:
     builtins.append("exists")
     builtins.append("countN")
     builtins.append("matchN")
+    builtins.append("matchIf")
     for b in builtins:
         if name == b:
             return True

@@ -1305,6 +1305,34 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
         if b.kind == K_FUNC:
             fname = b.s.copy()
             other = a.copy()
+        if fname == "matchIf":
+            var fval2 = a.copy() if a.kind == K_FUNC else b.copy()
+            if len(fval2.items) < 2:
+                return other.copy()
+            var cond = fval2.items[0].copy()
+            var cu = unify(other.copy(), cond.copy())
+            var cmatch = cu.kind != K_BOTTOM
+            if cmatch and cond.kind == K_STRUCT and cu.kind == K_STRUCT:
+                for rn2 in cond.required:
+                    if rn2 not in cu.vals:
+                        cmatch = False
+                        break
+                    var rv2 = cu.vals[rn2].copy()
+                    if rv2.kind == K_KIND or rv2.kind == K_TOP or rv2.kind == K_BOUND:
+                        cmatch = False
+                        break
+            var target = fval2.items[1].copy()
+            if not cmatch and len(fval2.items) > 2:
+                target = fval2.items[2].copy()
+            var tu = unify(target.copy(), other.copy())
+            if tu.kind == K_BOTTOM:
+                return v_bottom(
+                    "invalid value "
+                    + describe(other.copy())
+                    + " (does not satisfy matchIf): "
+                    + tu.err.copy()
+                )
+            return tu.copy()
         if fname == "matchN" or (
             fname.byte_length() > 7 and String(fname[byte=0:7]) == "matchN:"
         ):
