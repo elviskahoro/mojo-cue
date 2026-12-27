@@ -549,6 +549,8 @@ struct Parser(Copyable, Movable):
         var t = self.cur()
         if t.kind == T_INT:
             _ = self.advance()
+            if _int_literal_overflows(t.text.copy()):
+                return expr_float(_parse_float(t.text.copy()))
             return expr_int(_parse_int(t.text))
         if t.kind == T_FLOAT:
             _ = self.advance()
@@ -703,6 +705,29 @@ def _split_suffix(text: String) -> Tuple[String, Float64]:
     else:
         return (text.copy(), 1.0)
     return (String(text[byte=0:start]).copy(), mult)
+
+
+def _int_literal_overflows(text: String) raises -> Bool:
+    var s = _strip_underscores(text)
+    var sp = _split_suffix(s.copy())
+    if sp[1] != 1.0:
+        s = sp[0].copy()
+    if s.byte_length() > 2 and String(s[byte=0:2]) == "0x":
+        return s.byte_length() - 2 > 16
+    var i0 = 0
+    if s.byte_length() > 0 and String(s[byte=0:1]) == "-":
+        i0 = 1
+    var digits = String(s[byte=i0:])
+    # Strip leading zeros for magnitude comparison.
+    var z = 0
+    while z + 1 < digits.byte_length() and String(digits[byte = z : z + 1]) == "0":
+        z += 1
+    digits = String(digits[byte=z:])
+    if digits.byte_length() > 19:
+        return True
+    if digits.byte_length() == 19 and digits > "9223372036854775807":
+        return True
+    return False
 
 
 def _parse_int(text: String) raises -> Int:

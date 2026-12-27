@@ -1067,6 +1067,11 @@ def _eval_call(e: Expr, env: Env) raises -> Value:
             var av = eval_expr(aexpr.copy(), env.copy())
             if av.kind == K_BOTTOM:
                 return _cycle_wrap(av.copy(), env.copy())
+            if av.kind == K_TOP:
+                var anm = "_"
+                if aexpr.kind == E_IDENT:
+                    anm = aexpr.sval.copy()
+                return v_bottom("undefined identifier: " + anm.copy())
             fargs.append(_barg_from(av.copy()))
         return eval_stdlib_func(callee.s.copy(), fargs.copy())
     if name == "error":

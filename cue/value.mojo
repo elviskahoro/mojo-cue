@@ -1187,12 +1187,36 @@ def unify(a_in: Value, b_in: Value) raises -> Value:
     return r.copy()
 
 
+def _is_temporal_bottom(v: Value) -> Bool:
+    # Bottoms from not-yet-resolved references during fixpoint iteration.
+    # Unifying with a concrete conjunct keeps the concrete side; if the
+    # reference never resolves, the fixpoint leaves a temporal bottom in
+    # the referencing field itself (never unified away there).
+    var p1 = "undefined identifier: "
+    var p2 = "cycle with field: "
+    if (
+        v.err.byte_length() > p1.byte_length()
+        and String(v.err[byte = 0 : p1.byte_length()]) == p1
+    ):
+        return True
+    if (
+        v.err.byte_length() > p2.byte_length()
+        and String(v.err[byte = 0 : p2.byte_length()]) == p2
+    ):
+        return True
+    return False
+
+
 def _unify_main(a_in: Value, b_in: Value) raises -> Value:
     var a = a_in.copy()
     var b = b_in.copy()
     if a.kind == K_BOTTOM:
+        if _is_temporal_bottom(a.copy()):
+            return b.copy()
         return a.copy()
     if b.kind == K_BOTTOM:
+        if _is_temporal_bottom(b.copy()):
+            return a.copy()
         return b.copy()
     if a.kind == K_TOP:
         return b.copy()

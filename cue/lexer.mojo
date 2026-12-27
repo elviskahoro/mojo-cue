@@ -298,6 +298,25 @@ struct Lexer(Copyable, Movable):
                 i3 += 1
         return out3.copy()
 
+    def lex_raw(mut self, nhash: Int, quote: Int) raises -> String:
+        # self.pos at first '#'; content raw until quote + nhash '#'.
+        var content_start = self.pos + nhash + 1
+        var i = content_start
+        var b = self.src.as_bytes()
+        while i < len(b):
+            if Int(b[i]) == quote:
+                var ok = True
+                for k in range(nhash):
+                    if i + 1 + k >= len(b) or Int(b[i + 1 + k]) != 35:
+                        ok = False
+                        break
+                if ok:
+                    var content = self.slice_string(content_start, i)
+                    self.pos = i + 1 + nhash
+                    return content.copy()
+            i += 1
+        raise Error("unterminated raw string")
+
     def lex_number(mut self) raises -> Token:
         var start = self.pos
         var is_float = False
@@ -344,6 +363,15 @@ struct Lexer(Copyable, Movable):
             if self.peek_at(1) == 34 and self.peek_at(2) == 34:
                 return Token(T_STRING, self.lex_triple(34), line)
             return Token(T_STRING, self.lex_string(), line)
+        if c == 35 and (self.peek_at(1) == 34 or self.peek_at(1) == 39):
+            # Raw string: #*"..."#* (quote introduces nhash hashes).
+            var nh = 0
+            while self.peek_at(nh) == 35:
+                nh += 1
+            var q = self.peek_at(nh)
+            if q == 34 or q == 39:
+                var content = self.lex_raw(nh, q)
+                return Token(T_STRING if q == 34 else T_BYTES, content, line)
         if c == 39:  # single-quoted bytes literal
             if self.peek_at(1) == 39 and self.peek_at(2) == 39:
                 return Token(T_BYTES, self.lex_triple(39), line)

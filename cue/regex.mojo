@@ -3,7 +3,9 @@
 A small backtracking regex engine (ECMAScript-ish subset) for JSON Schema
 `pattern` / `patternProperties`: literals, `.`, classes, `\\d\\w\\s\\b`, anchors,
 groups (non-capturing semantics), alternation, `* + ? {n,m}` and lazy forms.
-Not supported: backreferences, lookaround, named groups."""
+Not supported: backreferences, lookaround.
+Capture groups incl. named (?P<n>...) / (?<n>...) supported via
+search_caps / group_names; unmatched groups report -1 slots."""
 
 
 comptime _CHAR = 0
@@ -16,6 +18,7 @@ comptime _EOL = 6
 comptime _MATCH = 7
 comptime _WORDB = 8
 comptime _NWORDB = 9
+comptime _SAVE = 10
 
 # AST node kinds
 comptime _N_CHAR = 0
@@ -29,6 +32,7 @@ comptime _N_REP = 7
 comptime _N_WORDB = 8
 comptime _N_NWORDB = 9
 comptime _N_EMPTY = 10
+comptime _N_GROUP = 11
 
 
 struct Regex(Movable):
@@ -39,6 +43,8 @@ struct Regex(Movable):
     var cls_negate: List[Bool]
     var pattern: String
     var error: String  # non-empty when the pattern failed to compile
+    var ngroups: Int
+    var group_names: List[String]  # index 0 = whole match (""), then per group
 
     def __init__(out self, pattern: String):
         self.pattern = pattern
@@ -48,6 +54,8 @@ struct Regex(Movable):
         self.cls_ranges = List[List[Int]]()
         self.cls_negate = List[Bool]()
         self.error = String()
+        self.ngroups = 0
+        self.group_names = List[String]()
         var p = _RParser(pattern)
         var root = p.parse_alt()
         if p.error.byte_length() == 0 and p.i < len(p.s):
@@ -57,7 +65,11 @@ struct Regex(Movable):
             return
         self.cls_ranges = p.cls_ranges.copy()
         self.cls_negate = p.cls_negate.copy()
+        self.ngroups = p.ngroups
+        self.group_names = p.group_names.copy()
+        _ = self._emit(_SAVE, 0, 0)
         self._compile(p, root)
+        _ = self._emit(_SAVE, 1, 0)
         _ = self._emit(_MATCH, 0, 0)
 
     def _emit(mut self, op: Int, a: Int, b: Int) -> Int:
@@ -84,6 +96,11 @@ struct Regex(Movable):
             _ = self._emit(_NWORDB, 0, 0)
         elif k == _N_EMPTY:
             pass
+        elif k == _N_GROUP:
+            _ = self._emit(_SAVE, 2 * p.x[n], 0)
+            for c in p.kids[n]:
+                self._compile(p, c)
+            _ = self._emit(_SAVE, 2 * p.x[n] + 1, 0)
         elif k == _N_CAT:
             for c in p.kids[n]:
                 self._compile(p, c)
@@ -156,6 +173,8 @@ struct Regex(Movable):
                 var o = self.op[pc]
                 if o == _MATCH:
                     return True
+                elif o == _SAVE:
+                    pc += 1
                 elif o == _CHAR:
                     if pos < len(s) and Int(s[pos]) == self.a[pc]:
                         pos += 1
@@ -217,6 +236,113 @@ struct Regex(Movable):
                         break
         return False
 
+    def _match_caps_at(self, s: Span[Byte, _], start: Int, ncaps: Int) -> List[Int]:
+        # Stack entries: [pc, pos, cap0, cap1, ...]; fork copies caps.
+        var stack = List[List[Int]]()
+        var init = List[Int]()
+        init.append(0)
+        init.append(start)
+        for _ in range(ncaps):
+            init.append(-1)
+        stack.append(init.copy())
+        var steps = 0
+        while len(stack) > 0:
+            var st = stack.pop()
+            var pc = st[0]
+            var pos = st[1]
+            var caps = List[Int]()
+            for q in range(2, len(st)):
+                caps.append(st[q])
+            while True:
+                steps += 1
+                if steps > 2000000:
+                    return List[Int]()
+                var o = self.op[pc]
+                if o == _MATCH:
+                    return caps.copy()
+                elif o == _SAVE:
+                    caps[self.a[pc]] = pos
+                    pc += 1
+                elif o == _CHAR:
+                    if pos < len(s) and Int(s[pos]) == self.a[pc]:
+                        pos += 1
+                        pc += 1
+                    else:
+                        break
+                elif o == _ANY or o == _CLASS:
+                    if pos >= len(s):
+                        break
+                    var cp = Int(s[pos])
+                    var w = 1
+                    if cp >= 0xF0 and pos + 3 < len(s):
+                        cp = (
+                            ((cp & 7) << 18)
+                            | ((Int(s[pos + 1]) & 63) << 12)
+                            | ((Int(s[pos + 2]) & 63) << 6)
+                            | (Int(s[pos + 3]) & 63)
+                        )
+                        w = 4
+                    elif cp >= 0xE0 and pos + 2 < len(s):
+                        cp = (
+                            ((cp & 15) << 12)
+                            | ((Int(s[pos + 1]) & 63) << 6)
+                            | (Int(s[pos + 2]) & 63)
+                        )
+                        w = 3
+                    elif cp >= 0xC0 and pos + 1 < len(s):
+                        cp = ((cp & 31) << 6) | (Int(s[pos + 1]) & 63)
+                        w = 2
+                    if o == _ANY:
+                        if cp == 10 or cp == 13:
+                            break
+                    elif not self._class_has(self.a[pc], cp):
+                        break
+                    pos += w
+                    pc += 1
+                elif o == _SPLIT:
+                    var fork = List[Int]()
+                    fork.append(pc + self.b[pc])
+                    fork.append(pos)
+                    for q in range(len(caps)):
+                        fork.append(caps[q])
+                    stack.append(fork.copy())
+                    pc += self.a[pc]
+                elif o == _JMP:
+                    pc += self.a[pc]
+                elif o == _BOL:
+                    if pos == 0:
+                        pc += 1
+                    else:
+                        break
+                elif o == _EOL:
+                    if pos == len(s):
+                        pc += 1
+                    else:
+                        break
+                else:
+                    var before = pos > 0 and _is_word(Int(s[pos - 1]))
+                    var after = pos < len(s) and _is_word(Int(s[pos]))
+                    if (before != after) == (o == _WORDB):
+                        pc += 1
+                    else:
+                        break
+        return List[Int]()
+
+    def search_caps(self, text: String) -> List[Int]:
+        """Capture slots [start0,end0,start1,end1,...] of first match.
+
+        Empty list when no match; -1 for groups that did not participate.
+        """
+        var s = text.as_bytes()
+        var ncaps = 2 * (self.ngroups + 1)
+        for start in range(len(s) + 1):
+            if start < len(s) and (s[start] & 0xC0) == 0x80:
+                continue
+            var caps = self._match_caps_at(s, start, ncaps)
+            if len(caps) > 0:
+                return caps.copy()
+        return List[Int]()
+
     def search(self, text: String) -> Bool:
         """True if the pattern matches anywhere in `text`."""
         var s = text.as_bytes()
@@ -237,6 +363,44 @@ def _is_word(c: Int) -> Bool:
     )
 
 
+def _posix_ranges(name: String) -> List[Int]:
+    var out = List[Int]()
+    if name == "alnum":
+        out = [48, 57, 65, 90, 97, 122]
+    elif name == "alpha":
+        out = [65, 90, 97, 122]
+    elif name == "digit":
+        out = [48, 57]
+    elif name == "lower":
+        out = [97, 122]
+    elif name == "upper":
+        out = [65, 90]
+    elif name == "space":
+        out = [9, 13, 32, 32]
+    elif name == "word":
+        out = [48, 57, 65, 90, 95, 95, 97, 122]
+    elif name == "xdigit":
+        out = [48, 57, 65, 70, 97, 102]
+    elif name == "punct":
+        out = [33, 47, 58, 64, 91, 96, 123, 126]
+    elif name == "cntrl":
+        out = [0, 31, 127, 127]
+    elif name == "graph":
+        out = [33, 126]
+    elif name == "print":
+        out = [32, 126]
+    elif name == "blank":
+        out = [9, 9, 32, 32]
+    return out.copy()
+
+
+def _bytes_to_string(bs: List[UInt8], a: Int, b: Int) -> String:
+    var out = String()
+    for i in range(a, b):
+        out += chr(Int(bs[i]))
+    return out.copy()
+
+
 struct _RParser:
     var s: List[UInt8]
     var i: Int
@@ -248,10 +412,15 @@ struct _RParser:
     var kids: List[List[Int]]
     var cls_ranges: List[List[Int]]
     var cls_negate: List[Bool]
+    var ngroups: Int
+    var group_names: List[String]
 
     def __init__(out self, pattern: String):
         self.s = List[UInt8](pattern.as_bytes())
         self.i = 0
+        self.ngroups = 0
+        self.group_names = List[String]()
+        self.group_names.append(String())
         self.error = String()
         self.kind = List[Int]()
         self.x = List[Int]()
@@ -354,18 +523,52 @@ struct _RParser:
         var c = self.peek()
         self.i += 1
         if c == 40:  # (
+            var capture = True
+            var gname = String()
             if self.peek() == 63:
-                if self.i + 1 < len(self.s) and self.s[self.i + 1] == 58:
+                var n1 = self.s[self.i + 1] if self.i + 1 < len(self.s) else 0
+                if n1 == 58:  # (?: non-capturing
                     self.i += 2
+                    capture = False
+                elif n1 == 80 and self.i + 2 < len(self.s) and self.s[self.i + 2] == 60:
+                    # (?P<name>...)
+                    self.i += 3
+                    var st = self.i
+                    while self.i < len(self.s) and self.s[self.i] != 62:
+                        self.i += 1
+                    if self.i >= len(self.s):
+                        self.error = "Unterminated group name"
+                        return -1
+                    gname = _bytes_to_string(self.s, st, self.i)
+                    self.i += 1
+                elif n1 == 60:  # (?<name>...)
+                    self.i += 2
+                    var st2 = self.i
+                    while self.i < len(self.s) and self.s[self.i] != 62:
+                        self.i += 1
+                    if self.i >= len(self.s):
+                        self.error = "Unterminated group name"
+                        return -1
+                    gname = _bytes_to_string(self.s, st2, self.i)
+                    self.i += 1
                 else:
                     self.error = "Unsupported group syntax"
                     return -1
+            var gidx = 0
+            if capture:
+                self.ngroups += 1
+                gidx = self.ngroups
+                self.group_names.append(gname.copy())
             var n = self.parse_alt()
             if self.peek() != 41:
                 self.error = "Unterminated group"
                 return -1
             self.i += 1
-            return n
+            if not capture:
+                return n
+            var gn = self.node(_N_GROUP, gidx)
+            self.kids[gn].append(n)
+            return gn
         if c == 91:
             return self.parse_class()
         if c == 46:
@@ -442,6 +645,26 @@ struct _RParser:
             first = False
             var lo = self.peek()
             self.i += 1
+            if lo == 91 and self.peek() == 58:
+                # POSIX class [:name:] inside [...]
+                self.i += 1
+                var nm_start = self.i
+                while self.i + 1 < len(self.s) and not (
+                    self.s[self.i] == 58 and self.s[self.i + 1] == 93
+                ):
+                    self.i += 1
+                if self.i + 1 >= len(self.s):
+                    self.error = "Unterminated POSIX class"
+                    return -1
+                var nm = _bytes_to_string(self.s, nm_start, self.i)
+                self.i += 2
+                var pr = _posix_ranges(nm.copy())
+                if len(pr) == 0:
+                    self.error = "Unsupported POSIX class: " + nm.copy()
+                    return -1
+                for r in pr:
+                    ranges.append(r)
+                continue
             if lo == 92:
                 var e = self.peek()
                 self.i += 1

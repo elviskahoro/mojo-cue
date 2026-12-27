@@ -157,6 +157,12 @@ def _regexp_pkg() -> Value:
     f.append("regexp.Match")
     n.append("QuoteMeta")
     f.append("regexp.QuoteMeta")
+    n.append("FindNamedSubmatch")
+    f.append("regexp.FindNamedSubmatch")
+    n.append("FindStringSubmatch")
+    f.append("regexp.FindStringSubmatch")
+    n.append("FindString")
+    f.append("regexp.FindString")
     return _pkg(n.copy(), f.copy())
 
 
@@ -1012,6 +1018,55 @@ def eval_stdlib_func(name: String, args: List[Value]) raises -> Value:
         if re.error.byte_length() > 0:
             return v_bottom("invalid regex: " + re.error.copy())
         return v_bool(re.search(s.copy()))
+    if name == "regexp.FindNamedSubmatch":
+        var pat2 = _sarg(args.copy(), 0, name.copy())
+        var s2 = _sarg(args.copy(), 1, name.copy())
+        var re2 = Regex(pat2.copy())
+        if re2.error.byte_length() > 0:
+            return v_bottom("invalid regex: " + re2.error.copy())
+        var caps2 = re2.search_caps(s2.copy())
+        if len(caps2) == 0:
+            return v_bottom("no match")
+        var out2 = v_struct()
+        for gi in range(1, len(re2.group_names)):
+            var nm2 = re2.group_names[gi].copy()
+            if nm2.byte_length() == 0:
+                continue
+            var a2 = caps2[2 * gi]
+            var b2 = caps2[2 * gi + 1]
+            if a2 < 0:
+                struct_set(out2, nm2.copy(), v_string(String()))
+            else:
+                struct_set(out2, nm2.copy(), v_string(String(s2[byte=a2:b2])))
+        return out2.copy()
+    if name == "regexp.FindStringSubmatch":
+        var pat3 = _sarg(args.copy(), 0, name.copy())
+        var s3 = _sarg(args.copy(), 1, name.copy())
+        var re3 = Regex(pat3.copy())
+        if re3.error.byte_length() > 0:
+            return v_bottom("invalid regex: " + re3.error.copy())
+        var caps3 = re3.search_caps(s3.copy())
+        if len(caps3) == 0:
+            return v_bottom("no match")
+        var items3 = List[Value]()
+        for gi3 in range(len(caps3) // 2):
+            var a3 = caps3[2 * gi3]
+            var b3 = caps3[2 * gi3 + 1]
+            if a3 < 0:
+                items3.append(v_string(String()))
+            else:
+                items3.append(v_string(String(s3[byte=a3:b3])))
+        return v_list(items3.copy())
+    if name == "regexp.FindString":
+        var pat4 = _sarg(args.copy(), 0, name.copy())
+        var s4 = _sarg(args.copy(), 1, name.copy())
+        var re4 = Regex(pat4.copy())
+        if re4.error.byte_length() > 0:
+            return v_bottom("invalid regex: " + re4.error.copy())
+        var caps4 = re4.search_caps(s4.copy())
+        if len(caps4) == 0:
+            return v_string(String())
+        return v_string(String(s4[byte = caps4[0] : caps4[1]]))
     if name == "regexp.QuoteMeta":
         var s = _sarg(args.copy(), 0, name.copy())
         var out = String("")
