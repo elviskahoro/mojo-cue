@@ -1,0 +1,453 @@
+"""Vendored from mojo-kson (src/regex.mojo), same author/repo family.
+
+A small backtracking regex engine (ECMAScript-ish subset) for JSON Schema
+`pattern` / `patternProperties`: literals, `.`, classes, `\\d\\w\\s\\b`, anchors,
+groups (non-capturing semantics), alternation, `* + ? {n,m}` and lazy forms.
+Not supported: backreferences, lookaround, named groups."""
+
+
+comptime _CHAR = 0
+comptime _ANY = 1
+comptime _CLASS = 2
+comptime _SPLIT = 3  # try pc+a first, then pc+b
+comptime _JMP = 4
+comptime _BOL = 5
+comptime _EOL = 6
+comptime _MATCH = 7
+comptime _WORDB = 8
+comptime _NWORDB = 9
+
+# AST node kinds
+comptime _N_CHAR = 0
+comptime _N_ANY = 1
+comptime _N_CLASS = 2
+comptime _N_BOL = 3
+comptime _N_EOL = 4
+comptime _N_CAT = 5
+comptime _N_ALT = 6
+comptime _N_REP = 7
+comptime _N_WORDB = 8
+comptime _N_NWORDB = 9
+comptime _N_EMPTY = 10
+
+
+struct Regex(Movable):
+    var op: List[Int]
+    var a: List[Int]
+    var b: List[Int]
+    var cls_ranges: List[List[Int]]
+    var cls_negate: List[Bool]
+    var pattern: String
+    var error: String  # non-empty when the pattern failed to compile
+
+    def __init__(out self, pattern: String):
+        self.pattern = pattern
+        self.op = List[Int]()
+        self.a = List[Int]()
+        self.b = List[Int]()
+        self.cls_ranges = List[List[Int]]()
+        self.cls_negate = List[Bool]()
+        self.error = String()
+        var p = _RParser(pattern)
+        var root = p.parse_alt()
+        if p.error.byte_length() == 0 and p.i < len(p.s):
+            p.error = "Unmatched ')'"
+        if p.error.byte_length() > 0:
+            self.error = p.error.copy()
+            return
+        self.cls_ranges = p.cls_ranges.copy()
+        self.cls_negate = p.cls_negate.copy()
+        self._compile(p, root)
+        _ = self._emit(_MATCH, 0, 0)
+
+    def _emit(mut self, op: Int, a: Int, b: Int) -> Int:
+        self.op.append(op)
+        self.a.append(a)
+        self.b.append(b)
+        return len(self.op) - 1
+
+    def _compile(mut self, p: _RParser, n: Int):
+        var k = p.kind[n]
+        if k == _N_CHAR:
+            _ = self._emit(_CHAR, p.x[n], 0)
+        elif k == _N_ANY:
+            _ = self._emit(_ANY, 0, 0)
+        elif k == _N_CLASS:
+            _ = self._emit(_CLASS, p.x[n], 0)
+        elif k == _N_BOL:
+            _ = self._emit(_BOL, 0, 0)
+        elif k == _N_EOL:
+            _ = self._emit(_EOL, 0, 0)
+        elif k == _N_WORDB:
+            _ = self._emit(_WORDB, 0, 0)
+        elif k == _N_NWORDB:
+            _ = self._emit(_NWORDB, 0, 0)
+        elif k == _N_EMPTY:
+            pass
+        elif k == _N_CAT:
+            for c in p.kids[n]:
+                self._compile(p, c)
+        elif k == _N_ALT:
+            var kids = p.kids[n].copy()
+            var jumps = List[Int]()
+            for i in range(len(kids)):
+                if i < len(kids) - 1:
+                    var sp = self._emit(_SPLIT, 1, 0)
+                    self._compile(p, kids[i])
+                    jumps.append(self._emit(_JMP, 0, 0))
+                    self.b[sp] = len(self.op) - sp
+                else:
+                    self._compile(p, kids[i])
+            for j in jumps:
+                self.a[j] = len(self.op) - j
+        else:  # repeat
+            var child = p.kids[n][0]
+            var lo = p.x[n]
+            var hi = p.y[n]
+            var greedy = p.z[n] == 1
+            for _ in range(lo):
+                self._compile(p, child)
+            if hi < 0:
+                var sp = self._emit(_SPLIT, 0, 0)
+                self._compile(p, child)
+                var j = self._emit(_JMP, sp - len(self.op), 0)
+                _ = j
+                self._set_split(sp, 1, len(self.op) - sp, greedy)
+            else:
+                var splits = List[Int]()
+                for _ in range(hi - lo):
+                    splits.append(self._emit(_SPLIT, 0, 0))
+                    self._compile(p, child)
+                for s in splits:
+                    self._set_split(s, 1, len(self.op) - s, greedy)
+
+    def _set_split(mut self, sp: Int, body: Int, exit: Int, greedy: Bool):
+        if greedy:
+            self.a[sp] = body
+            self.b[sp] = exit
+        else:
+            self.a[sp] = exit
+            self.b[sp] = body
+
+    def _class_has(self, ci: Int, cp: Int) -> Bool:
+        var found = False
+        var r = self.cls_ranges[ci].copy()
+        var i = 0
+        while i + 1 < len(r):
+            if cp >= r[i] and cp <= r[i + 1]:
+                found = True
+                break
+            i += 2
+        return found != self.cls_negate[ci]
+
+    def _match_at(self, s: Span[Byte, _], start: Int) -> Bool:
+        # explicit backtracking stack of (pc, pos)
+        var stack = List[Int]()
+        stack.append(0)
+        stack.append(start)
+        var steps = 0
+        while len(stack) > 0:
+            var pos = stack.pop()
+            var pc = stack.pop()
+            while True:
+                steps += 1
+                if steps > 2000000:
+                    return False
+                var o = self.op[pc]
+                if o == _MATCH:
+                    return True
+                elif o == _CHAR:
+                    if pos < len(s) and Int(s[pos]) == self.a[pc]:
+                        pos += 1
+                        pc += 1
+                    else:
+                        break
+                elif o == _ANY or o == _CLASS:
+                    if pos >= len(s):
+                        break
+                    var cp = Int(s[pos])
+                    var w = 1
+                    if cp >= 0xF0 and pos + 3 < len(s):
+                        cp = ((cp & 7) << 18) | ((Int(s[pos + 1]) & 63) << 12) | ((Int(s[pos + 2]) & 63) << 6) | (Int(s[pos + 3]) & 63)
+                        w = 4
+                    elif cp >= 0xE0 and pos + 2 < len(s):
+                        cp = ((cp & 15) << 12) | ((Int(s[pos + 1]) & 63) << 6) | (Int(s[pos + 2]) & 63)
+                        w = 3
+                    elif cp >= 0xC0 and pos + 1 < len(s):
+                        cp = ((cp & 31) << 6) | (Int(s[pos + 1]) & 63)
+                        w = 2
+                    if o == _ANY:
+                        if cp == 10 or cp == 13:
+                            break
+                    elif not self._class_has(self.a[pc], cp):
+                        break
+                    pos += w
+                    pc += 1
+                elif o == _SPLIT:
+                    stack.append(pc + self.b[pc])
+                    stack.append(pos)
+                    pc += self.a[pc]
+                elif o == _JMP:
+                    pc += self.a[pc]
+                elif o == _BOL:
+                    if pos == 0:
+                        pc += 1
+                    else:
+                        break
+                elif o == _EOL:
+                    if pos == len(s):
+                        pc += 1
+                    else:
+                        break
+                else:
+                    var before = pos > 0 and _is_word(Int(s[pos - 1]))
+                    var after = pos < len(s) and _is_word(Int(s[pos]))
+                    if (before != after) == (o == _WORDB):
+                        pc += 1
+                    else:
+                        break
+        return False
+
+    def search(self, text: String) -> Bool:
+        """True if the pattern matches anywhere in `text`."""
+        var s = text.as_bytes()
+        for start in range(len(s) + 1):
+            if start < len(s) and (s[start] & 0xC0) == 0x80:
+                continue
+            if self._match_at(s, start):
+                return True
+        return False
+
+
+def _is_word(c: Int) -> Bool:
+    return (c >= 48 and c <= 57) or (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c == 95
+
+
+struct _RParser:
+    var s: List[UInt8]
+    var i: Int
+    var error: String
+    var kind: List[Int]
+    var x: List[Int]
+    var y: List[Int]
+    var z: List[Int]
+    var kids: List[List[Int]]
+    var cls_ranges: List[List[Int]]
+    var cls_negate: List[Bool]
+
+    def __init__(out self, pattern: String):
+        self.s = List[UInt8](pattern.as_bytes())
+        self.i = 0
+        self.error = String()
+        self.kind = List[Int]()
+        self.x = List[Int]()
+        self.y = List[Int]()
+        self.z = List[Int]()
+        self.kids = List[List[Int]]()
+        self.cls_ranges = List[List[Int]]()
+        self.cls_negate = List[Bool]()
+
+    def node(mut self, kind: Int, x: Int = 0, y: Int = 0, z: Int = 0) -> Int:
+        self.kind.append(kind)
+        self.x.append(x)
+        self.y.append(y)
+        self.z.append(z)
+        self.kids.append(List[Int]())
+        return len(self.kind) - 1
+
+    def peek(self) -> Int:
+        return Int(self.s[self.i]) if self.i < len(self.s) else -1
+
+    def parse_alt(mut self) -> Int:
+        var alts = List[Int]()
+        alts.append(self.parse_cat())
+        while self.peek() == 124:
+            self.i += 1
+            alts.append(self.parse_cat())
+        if len(alts) == 1:
+            return alts[0]
+        var n = self.node(_N_ALT)
+        self.kids[n] = alts^
+        return n
+
+    def parse_cat(mut self) -> Int:
+        var items = List[Int]()
+        while self.i < len(self.s) and self.peek() != 124 and self.peek() != 41:
+            if self.error.byte_length() > 0:
+                break
+            var a = self.parse_atom()
+            if a < 0:
+                break
+            items.append(self.parse_quant(a))
+        if len(items) == 0:
+            return self.node(_N_EMPTY)
+        if len(items) == 1:
+            return items[0]
+        var n = self.node(_N_CAT)
+        self.kids[n] = items^
+        return n
+
+    def parse_int(mut self) -> Int:
+        var v = -1
+        while self.peek() >= 48 and self.peek() <= 57:
+            v = (0 if v < 0 else v) * 10 + (self.peek() - 48)
+            self.i += 1
+        return v
+
+    def parse_quant(mut self, atom: Int) -> Int:
+        var c = self.peek()
+        var lo = 0
+        var hi = -1
+        if c == 42:
+            self.i += 1
+        elif c == 43:
+            lo = 1
+            self.i += 1
+        elif c == 63:
+            hi = 1
+            self.i += 1
+        elif c == 123:
+            var save = self.i
+            self.i += 1
+            var a = self.parse_int()
+            if a < 0:
+                self.i = save
+                return atom
+            lo = a
+            hi = a
+            if self.peek() == 44:
+                self.i += 1
+                var b = self.parse_int()
+                hi = b
+            if self.peek() != 125:
+                self.i = save
+                return atom
+            self.i += 1
+            if hi >= 0 and hi < lo:
+                self.error = "numbers out of order in {} quantifier"
+                return atom
+        else:
+            return atom
+        var greedy = 1
+        if self.peek() == 63:
+            self.i += 1
+            greedy = 0
+        var n = self.node(_N_REP, lo, hi, greedy)
+        self.kids[n].append(atom)
+        return n
+
+    def parse_atom(mut self) -> Int:
+        var c = self.peek()
+        self.i += 1
+        if c == 40:  # (
+            if self.peek() == 63:
+                if self.i + 1 < len(self.s) and self.s[self.i + 1] == 58:
+                    self.i += 2
+                else:
+                    self.error = "Unsupported group syntax"
+                    return -1
+            var n = self.parse_alt()
+            if self.peek() != 41:
+                self.error = "Unterminated group"
+                return -1
+            self.i += 1
+            return n
+        if c == 91:
+            return self.parse_class()
+        if c == 46:
+            return self.node(_N_ANY)
+        if c == 94:
+            return self.node(_N_BOL)
+        if c == 36:
+            return self.node(_N_EOL)
+        if c == 92:
+            return self.parse_escape()
+        if c == 42 or c == 43 or c == 63:
+            self.error = "Nothing to repeat"
+            return -1
+        return self.node(_N_CHAR, c)
+
+    def class_of(mut self, ranges: List[Int], negate: Bool) -> Int:
+        self.cls_ranges.append(ranges.copy())
+        self.cls_negate.append(negate)
+        return self.node(_N_CLASS, len(self.cls_ranges) - 1)
+
+    def escape_ranges(self, c: Int) -> List[Int]:
+        """Ranges for \\d \\w \\s (lower) or their complements (upper)."""
+        var base = List[Int]()
+        var lower = c | 32
+        if lower == 100:
+            base = [48, 57]
+        elif lower == 119:
+            base = [48, 57, 65, 90, 95, 95, 97, 122]
+        else:
+            base = [9, 13, 32, 32, 160, 160]
+        if c >= 65 and c <= 90:  # complement
+            var out = List[Int]()
+            var prev = 0
+            var k = 0
+            while k < len(base):
+                if base[k] > prev:
+                    out.append(prev)
+                    out.append(base[k] - 1)
+                prev = base[k + 1] + 1
+                k += 2
+            out.append(prev)
+            out.append(0x10FFFF)
+            return out^
+        return base^
+
+    def parse_escape(mut self) -> Int:
+        var c = self.peek()
+        if c < 0:
+            self.error = "\\\\ at end of pattern"
+            return -1
+        self.i += 1
+        if c == 100 or c == 119 or c == 115 or c == 68 or c == 87 or c == 83:
+            return self.class_of(self.escape_ranges(c), False)
+        if c == 98:
+            return self.node(_N_WORDB)
+        if c == 66:
+            return self.node(_N_NWORDB)
+        if c == 110:
+            return self.node(_N_CHAR, 10)
+        if c == 116:
+            return self.node(_N_CHAR, 9)
+        if c == 114:
+            return self.node(_N_CHAR, 13)
+        return self.node(_N_CHAR, c)
+
+    def parse_class(mut self) -> Int:
+        var negate = False
+        if self.peek() == 94:
+            negate = True
+            self.i += 1
+        var ranges = List[Int]()
+        var first = True
+        while self.i < len(self.s) and (self.peek() != 93 or first):
+            first = False
+            var lo = self.peek()
+            self.i += 1
+            if lo == 92:
+                var e = self.peek()
+                self.i += 1
+                if e == 100 or e == 119 or e == 115 or e == 68 or e == 87 or e == 83:
+                    for r in self.escape_ranges(e):
+                        ranges.append(r)
+                    continue
+                lo = 10 if e == 110 else (9 if e == 116 else (13 if e == 114 else e))
+            var hi = lo
+            if self.peek() == 45 and self.i + 1 < len(self.s) and self.s[self.i + 1] != 93:
+                self.i += 1
+                hi = self.peek()
+                self.i += 1
+                if hi == 92:
+                    hi = self.peek()
+                    self.i += 1
+            ranges.append(lo)
+            ranges.append(hi)
+        if self.peek() != 93:
+            self.error = "Unterminated character class"
+            return -1
+        self.i += 1
+        return self.class_of(ranges, negate)

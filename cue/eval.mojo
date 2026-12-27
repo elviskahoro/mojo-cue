@@ -6,7 +6,8 @@
 from .ast import Expr, Field, E_INT, E_FLOAT, E_STRING, E_BOOL, E_NULL
 from .ast import E_IDENT, E_STRUCT, E_LIST, E_BINARY, E_UNARY, E_SELECT
 from .ast import E_INDEX, E_CALL, E_DEFAULT, F_FIELD, F_EMBED, F_IF, F_FOR
-from .ast import E_BYTES, E_BOUND, E_COMP, E_ELLIPSIS, E_ALIAS
+from .ast import E_BYTES, E_BOUND, E_COMP, E_ELLIPSIS, E_ALIAS, E_INTERP
+from .regex import Regex
 from .ast import F_PATTERN
 from .value import Value, K_NULL, K_BOOL, K_INT, K_FLOAT, K_STRING, K_BYTES
 from .value import K_LIST, K_STRUCT, K_DISJ, K_BOTTOM, K_KIND, K_TOP, K_BOUND
@@ -86,11 +87,30 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
         var operand = eval_expr(e.children[0].copy(), env.copy())
         if operand.kind == K_BOTTOM:
             return operand.copy()
+        if e.sval == "=~":
+            if operand.kind != K_STRING and operand.kind != K_BYTES:
+                return v_bottom(
+                    "regex operand must be string, got " + describe(operand.copy())
+                )
+            return v_bound(e.sval, operand)
         if operand.kind != K_INT and operand.kind != K_FLOAT:
             return v_bottom(
                 "bound operand must be numeric, got " + describe(operand.copy())
             )
         return v_bound(e.sval, operand)
+    if e.kind == E_INTERP:
+        var out_s = String("")
+        for part in e.children:
+            var pv = eval_expr(part.copy(), env.copy())
+            if pv.kind == K_BOTTOM:
+                return pv.copy()
+            if pv.kind == K_STRING or pv.kind == K_BYTES:
+                out_s += pv.s
+            else:
+                out_s += describe(pv.copy())
+        if e.ival == 1:
+            return v_bytes(out_s)
+        return v_string(out_s)
     if e.kind == E_BOOL:
         return v_bool(e.bval)
     if e.kind == E_NULL:
@@ -253,7 +273,16 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
                 return v_bottom("division by zero")
             return v_int(l.i % r.i)
         return v_bottom("modulo requires int operands")
-    if op == "==" or op == "!=" or op == "<" or op == "<=" or op == ">" or op == ">=":
+    if (
+        op == "=="
+        or op == "!="
+        or op == "<"
+        or op == "<="
+        or op == ">"
+        or op == ">="
+        or op == "=~"
+        or op == "!~"
+    ):
         return _eval_cmp(op, l, r)
     return v_bottom("unsupported binary operator " + op)
 
@@ -264,7 +293,17 @@ def _num_result(x: Float64, prefer_int: Bool) -> Value:
     return v_float(x)
 
 
-def _eval_cmp(op: String, l: Value, r: Value) -> Value:
+def _eval_cmp(op: String, l: Value, r: Value) raises -> Value:
+    if op == "=~" or op == "!~":
+        var lok = l.kind == K_STRING or l.kind == K_BYTES
+        var rok = r.kind == K_STRING or r.kind == K_BYTES
+        if lok and rok and l.kind == r.kind:
+            var re = Regex(r.s.copy())
+            if re.error.byte_length() > 0:
+                return v_bottom("invalid regex: " + re.error.copy())
+            var m = re.search(l.s.copy())
+            return v_bool(m if op == "=~" else not m)
+        return v_bottom("regex match on non-string operands")
     var ln = l.kind == K_INT or l.kind == K_FLOAT
     var rn = r.kind == K_INT or r.kind == K_FLOAT
     if ln and rn:
@@ -324,8 +363,93 @@ def _index(base: Value, idx: Value) raises -> Value:
     return base.items[idx.i].copy()
 
 
+def _close_deep(v: Value) raises -> Value:
+    var out = v.copy()
+    if out.kind == K_STRUCT:
+        out.closed = True
+        for nm in out.names:
+            out.vals[nm] = _close_deep(out.vals[nm].copy())
+    elif out.kind == K_LIST:
+        for i in range(len(out.items)):
+            out.items[i] = _close_deep(out.items[i].copy())
+    return out.copy()
+
+
+def _regex_search(pattern: String, text: String) -> Bool:
+    var re = Regex(pattern.copy())
+    if re.error.byte_length() > 0:
+        return False
+    return re.search(text.copy())
+
+
 def _eval_call(e: Expr, env: Env) raises -> Value:
     var name = e.sval
+    if name == "close":
+        if len(e.args) != 1:
+            return v_bottom("close expects 1 argument")
+        var cv = eval_expr(e.args[0].copy(), env.copy())
+        if cv.kind == K_BOTTOM:
+            return cv.copy()
+        return _close_deep(cv.copy())
+    if name == "and":
+        if len(e.args) != 1:
+            return v_bottom("and expects 1 argument")
+        var lv = eval_expr(e.args[0].copy(), env.copy())
+        if lv.kind != K_LIST:
+            return v_bottom("and expects a list")
+        var acc = v_top()
+        for item in lv.items:
+            if item.kind == K_BOTTOM:
+                return item.copy()
+            acc = unify(acc.copy(), item.copy())
+            if acc.kind == K_BOTTOM:
+                return acc.copy()
+        return acc.copy()
+    if name == "or":
+        if len(e.args) != 1:
+            return v_bottom("or expects 1 argument")
+        var lv2 = eval_expr(e.args[0].copy(), env.copy())
+        if lv2.kind != K_LIST or len(lv2.items) == 0:
+            return v_bottom("or expects a non-empty list")
+        var acc2 = lv2.items[0].copy()
+        for i in range(1, len(lv2.items)):
+            acc2 = _merge_disj(acc2.copy(), lv2.items[i].copy())
+        return acc2.copy()
+    if name == "not":
+        if len(e.args) != 1:
+            return v_bottom("not expects 1 argument")
+        var nv = eval_expr(e.args[0].copy(), env.copy())
+        if nv.kind == K_BOOL:
+            return v_bool(not nv.b)
+        return v_bottom("not expects a bool, got " + describe(nv.copy()))
+    if name == "div" or name == "mod" or name == "quo" or name == "rem":
+        if len(e.args) != 2:
+            return v_bottom(name + " expects 2 arguments")
+        var a = eval_expr(e.args[0].copy(), env.copy())
+        var b = eval_expr(e.args[1].copy(), env.copy())
+        var anum = a.kind == K_INT or a.kind == K_FLOAT
+        var bnum = b.kind == K_INT or b.kind == K_FLOAT
+        if not anum or not bnum:
+            return v_bottom(name + " on non-numeric operands")
+        var af = _float_of(a.copy())
+        var bf = _float_of(b.copy())
+        if bf == 0.0:
+            return v_bottom("division by zero")
+        var both_int = a.kind == K_INT and b.kind == K_INT
+        if name == "div":
+            if both_int and a.i % b.i == 0:
+                return v_int(a.i // b.i)
+            return v_float(af / bf)
+        if name == "quo":
+            if both_int:
+                return v_int(a.i // b.i)
+            var q = af / bf
+            var iq = Int(q) if q >= 0 else -Int(-q)
+            return v_float(Float64(iq))
+        # mod / rem: truncated remainder for now
+        if both_int:
+            return v_int(a.i % b.i)
+        return v_bottom(name + " requires int operands")
     if name == "len":
         if len(e.args) != 1:
             return v_bottom("len expects 1 argument")

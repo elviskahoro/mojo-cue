@@ -36,6 +36,8 @@ comptime T_DOT: Int = 30
 comptime T_ELLIPSIS: Int = 31
 comptime T_DOLLAR: Int = 32
 comptime T_BYTES: Int = 33
+comptime T_MATCH: Int = 34
+comptime T_NMATCH: Int = 35
 
 
 struct Token(Copyable, Movable):
@@ -134,12 +136,34 @@ struct Lexer(Copyable, Movable):
                 break
             if c == 92:  # backslash escape
                 var e = self.peek()
-                if e == 40:  # \( interpolation: not yet supported
-                    raise Error(
-                        "string interpolation not yet supported (line "
-                        + String(self.line)
-                        + ")"
-                    )
+                if e == 40:  # \( interpolation: capture inner source between markers
+                    _ = self.bump()
+                    var istart = self.pos
+                    var depth = 1
+                    while not self.at_end() and depth > 0:
+                        var d = self.bump()
+                        if d == 40:
+                            depth += 1
+                        elif d == 41:
+                            depth -= 1
+                            if depth == 0:
+                                break
+                        elif d == 34 or d == 39:
+                            var q = d
+                            while not self.at_end():
+                                var qc = self.bump()
+                                if qc == 92:
+                                    _ = self.bump()
+                                elif qc == q:
+                                    break
+                    if depth > 0:
+                        raise Error(
+                            "unterminated interpolation at line " + String(self.line)
+                        )
+                    out += chr(1)
+                    out += self.slice_string(istart, self.pos - 1)
+                    out += chr(2)
+                    continue
                 _ = self.bump()
                 if e == 110:
                     out += chr(10)
@@ -164,6 +188,102 @@ struct Lexer(Copyable, Movable):
             else:
                 out += String(self.src[byte = self.pos - 1 : self.pos])
         return out
+
+    def lex_triple(mut self, quote: Int) raises -> String:
+        # self.pos at first of three quotes. Content is raw until closing
+        # triple quote; common indentation (from the closing line) stripped.
+        _ = self.bump()
+        _ = self.bump()
+        _ = self.bump()
+        var start = self.pos
+        var end = -1
+        while not self.at_end():
+            if (
+                self.peek() == quote
+                and self.peek_at(1) == quote
+                and self.peek_at(2) == quote
+            ):
+                end = self.pos
+                _ = self.bump()
+                _ = self.bump()
+                _ = self.bump()
+                break
+            _ = self.bump()
+        if end < 0:
+            raise Error("unterminated triple-quoted string at line " + String(self.line))
+        var raw = self.slice_string(start, end)
+        if raw.byte_length() > 0 and String(raw[byte=0:1]) == "\n":
+            raw = String(raw[byte=1:raw.byte_length()])
+        # Dedent by the closing line's indentation.
+        var last_nl = -1
+        for i in range(raw.byte_length()):
+            if String(raw[byte=i:i + 1]) == "\n":
+                last_nl = i
+        var indent = String("")
+        if last_nl >= 0:
+            var suffix = String(raw[byte=last_nl + 1:raw.byte_length()])
+            var all_ws = True
+            for i in range(suffix.byte_length()):
+                var ch = String(suffix[byte=i:i + 1])
+                if ch != " " and ch != "\t":
+                    all_ws = False
+            if all_ws:
+                indent = suffix.copy()
+        var text = raw.copy()
+        if indent.byte_length() > 0:
+            var out2 = String("")
+            var at_line_start = True
+            var i2 = 0
+            while i2 < text.byte_length():
+                if at_line_start and String(text[byte=i2:i2 + 1]) == indent[byte=0:1]:
+                    var matched = True
+                    for j in range(indent.byte_length()):
+                        if i2 + j >= text.byte_length() or String(
+                            text[byte=i2 + j:i2 + j + 1]
+                        ) != String(indent[byte=j:j + 1]):
+                            matched = False
+                            break
+                    if matched:
+                        i2 += indent.byte_length()
+                        at_line_start = False
+                        continue
+                var ch2 = String(text[byte=i2:i2 + 1])
+                out2 += ch2
+                at_line_start = ch2 == "\n"
+                i2 += 1
+            text = out2.copy()
+        # Process escapes.
+        var out3 = String("")
+        var i3 = 0
+        while i3 < text.byte_length():
+            var ch3 = String(text[byte=i3:i3 + 1])
+            if ch3 == "\\" and i3 + 1 < text.byte_length():
+                var e = String(text[byte=i3 + 1:i3 + 2])
+                if e == "n":
+                    out3 += chr(10)
+                    i3 += 2
+                elif e == "t":
+                    out3 += chr(9)
+                    i3 += 2
+                elif e == "r":
+                    out3 += chr(13)
+                    i3 += 2
+                elif e == "u":
+                    var cp = 0
+                    for k in range(4):
+                        if i3 + 2 + k < text.byte_length():
+                            cp = cp * 16 + _hex_val(
+                                Int(text.as_bytes()[i3 + 2 + k])
+                            )
+                    out3 += chr(cp)
+                    i3 += 6
+                else:
+                    out3 += e
+                    i3 += 2
+            else:
+                out3 += ch3
+                i3 += 1
+        return out3.copy()
 
     def lex_number(mut self) raises -> Token:
         var start = self.pos
@@ -202,8 +322,12 @@ struct Lexer(Copyable, Movable):
             return Token(T_EOF, "", line)
         var c = self.peek()
         if c == 34:
+            if self.peek_at(1) == 34 and self.peek_at(2) == 34:
+                return Token(T_STRING, self.lex_triple(34), line)
             return Token(T_STRING, self.lex_string(), line)
         if c == 39:  # single-quoted bytes literal
+            if self.peek_at(1) == 39 and self.peek_at(2) == 39:
+                return Token(T_BYTES, self.lex_triple(39), line)
             return Token(T_BYTES, self.lex_bytes(), line)
         if _is_digit(c):
             return self.lex_number()
@@ -213,8 +337,12 @@ struct Lexer(Copyable, Movable):
                 _ = self.bump()
             var text = self.slice_string(start, self.pos)
             if text == "b" and self.peek() == 34:  # b"..." bytes literal
+                if self.peek_at(1) == 34 and self.peek_at(2) == 34:
+                    return Token(T_BYTES, self.lex_triple(34), line)
                 return Token(T_BYTES, self.lex_string(), line)
             if text == "b" and self.peek() == 39:  # b'...' bytes literal
+                if self.peek_at(1) == 39 and self.peek_at(2) == 39:
+                    return Token(T_BYTES, self.lex_triple(39), line)
                 return Token(T_BYTES, self.lex_bytes(), line)
             return Token(T_IDENT, text, line)
         _ = self.bump()
@@ -257,12 +385,18 @@ struct Lexer(Copyable, Movable):
                 _ = self.bump()
                 return Token(T_DOLLAR, "->", line)
             return Token(T_MINUS, "-", line)
-        if c == 33:  # ! or !=
+        if c == 33:  # !, != or !~
+            if self.peek() == 126:
+                _ = self.bump()
+                return Token(T_NMATCH, "!~", line)
             if self.peek() == 61:
                 _ = self.bump()
                 return Token(T_NEQ, "!=", line)
             return Token(T_BANG, "!", line)
-        if c == 61:  # = or ==
+        if c == 61:  # =, == or =~
+            if self.peek() == 126:
+                _ = self.bump()
+                return Token(T_MATCH, "=~", line)
             if self.peek() == 61:
                 _ = self.bump()
                 return Token(T_EQ, "==", line)

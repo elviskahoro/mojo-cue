@@ -4,6 +4,8 @@
 # K_TOP is `_`. Disjunctions keep their options and an optional default
 # index (from the `*x | y` syntax). Bottom (K_BOTTOM) carries an error.
 
+from .regex import Regex
+
 comptime K_NULL: Int = 0
 comptime K_BOOL: Int = 1
 comptime K_INT: Int = 2
@@ -500,6 +502,17 @@ def _bound_pairs(v: Value) -> List[Value]:
 def _bound_satisfied(bound: Value, v: Value) -> Bool:
     for b in _bound_pairs(bound.copy()):
         var operand = b.items[0].copy()
+        if b.s == "=~":
+            if v.kind != K_STRING and v.kind != K_BYTES:
+                return False
+            if operand.kind != K_STRING and operand.kind != K_BYTES:
+                return False
+            var re = Regex(operand.s.copy())
+            if re.error.byte_length() > 0:
+                return False
+            if not re.search(v.s.copy()):
+                return False
+            continue
         var x: Float64 = Float64(v.i) if v.kind == K_INT else v.f
         var y: Float64 = Float64(operand.i) if operand.kind == K_INT else operand.f
         if b.s == "<" and not (x < y):
@@ -531,7 +544,12 @@ def _unify_bound(a: Value, b: Value) raises -> Value:
         return bound.copy()
     if other.kind == K_KIND:
         return bound.copy()
-    if other.kind == K_INT or other.kind == K_FLOAT:
+    if (
+        other.kind == K_INT
+        or other.kind == K_FLOAT
+        or other.kind == K_STRING
+        or other.kind == K_BYTES
+    ):
         if _bound_satisfied(bound.copy(), other.copy()):
             return other.copy()
         return v_bottom(
@@ -602,6 +620,13 @@ def pattern_matches(label: Value, name: String) -> Bool:
         return label.s == name
     if label.kind == K_TOP:
         return True
+    if label.kind == K_BOUND and label.s == "=~" and len(label.items) > 0:
+        var pat = label.items[0].copy()
+        if pat.kind == K_STRING or pat.kind == K_BYTES:
+            var re = Regex(pat.s.copy())
+            if re.error.byte_length() > 0:
+                return False
+            return re.search(name.copy())
     return False
 
 

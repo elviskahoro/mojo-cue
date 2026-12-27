@@ -18,13 +18,14 @@ from .lexer import T_LBRACE, T_RBRACE, T_LBRACK, T_RBRACK, T_LPAREN, T_RPAREN
 from .lexer import T_COMMA, T_COLON, T_SEMI, T_AMP, T_PIPE, T_PLUS, T_MINUS
 from .lexer import T_STAR, T_SLASH, T_PERCENT, T_BANG, T_QUEST, T_ASSIGN
 from .lexer import T_EQ, T_NEQ, T_LT, T_LE, T_GT, T_GE, T_DOT, T_ELLIPSIS
+from .lexer import T_MATCH, T_NMATCH
 from .ast import Expr, Field, expr_int, expr_float, expr_string, expr_bool
 from .ast import expr_null, expr_ident, expr_struct, expr_list, expr_binary
 from .ast import expr_unary, expr_wrap, expr_binary2, expr_select, expr_call
 from .ast import expr_bytes, expr_bound
 from .ast import field_named, field_embed, field_if, field_for
 from .ast import field_for2, field_pattern, field_computed_label
-from .ast import expr_comp, expr_ellipsis, expr_alias
+from .ast import expr_comp, expr_ellipsis, expr_alias, expr_interp
 from .ast import E_STRUCT, E_BINARY
 
 
@@ -122,6 +123,20 @@ struct Parser(Copyable, Movable):
                 _ = self.advance()
             if self.at(T_COLON) or self.at(T_ASSIGN):
                 _ = self.advance()
+                if t.kind == T_STRING:
+                    var has_marker = False
+                    for bi in range(t.text.byte_length()):
+                        if Int(t.text.as_bytes()[bi]) == 1:
+                            has_marker = True
+                            break
+                    if has_marker:
+                        var lv = self.parse_expr()
+                        var cf = field_computed_label(
+                            self._mk_string_expr(t.text), lv.copy()
+                        )
+                        cf.optional = optional
+                        cf.required = required
+                        return cf.copy()
                 if self._at_label_chain():
                     var rest = self.parse_decl()
                     var one = List[Field]()
@@ -283,6 +298,8 @@ struct Parser(Copyable, Movable):
             or self.at(T_LE)
             or self.at(T_GT)
             or self.at(T_GE)
+            or self.at(T_MATCH)
+            or self.at(T_NMATCH)
         ):
             var op = self.advance()
             var rhs = self.parse_add()
@@ -298,6 +315,9 @@ struct Parser(Copyable, Movable):
         return lhs.copy()
 
     def parse_unary(mut self) raises -> Expr:
+        if self.at(T_MATCH):
+            _ = self.advance()
+            return expr_bound("=~", self.parse_unary())
         if self.at(T_LT) or self.at(T_LE) or self.at(T_GT) or self.at(T_GE):
             var op = self.advance()
             return expr_bound(op.text, self.parse_unary())
@@ -335,6 +355,41 @@ struct Parser(Copyable, Movable):
                 break
         return e.copy()
 
+    def _mk_string_expr(mut self, text: String) raises -> Expr:
+        # Lexer encodes interpolation as chr(1) inner-source chr(2).
+        var has_marker = False
+        for i in range(text.byte_length()):
+            if Int(text.as_bytes()[i]) == 1:
+                has_marker = True
+                break
+        if not has_marker:
+            return expr_string(text.copy())
+        var parts = List[Expr]()
+        var cur = String("")
+        var in_interp = False
+        for i in range(text.byte_length()):
+            var b = Int(text.as_bytes()[i])
+            if b == 1:
+                if cur.byte_length() > 0:
+                    parts.append(expr_string(cur.copy()))
+                    cur = String("")
+                in_interp = True
+            elif b == 2:
+                var inner = Parser(tokenize(cur.copy()))
+                var e = inner.parse_expr()
+                if not inner.at(T_EOF):
+                    raise Error("trailing tokens in interpolation: " + cur.copy())
+                parts.append(e.copy())
+                cur = String("")
+                in_interp = False
+            else:
+                cur += String(text[byte=i:i + 1])
+        if in_interp:
+            raise Error("unterminated interpolation in string")
+        if cur.byte_length() > 0:
+            parts.append(expr_string(cur.copy()))
+        return expr_interp(parts.copy())
+
     def parse_primary(mut self) raises -> Expr:
         var t = self.cur()
         if t.kind == T_INT:
@@ -345,9 +400,13 @@ struct Parser(Copyable, Movable):
             return expr_float(_parse_float(t.text))
         if t.kind == T_STRING:
             _ = self.advance()
-            return expr_string(t.text)
+            return self._mk_string_expr(t.text)
         if t.kind == T_BYTES:
             _ = self.advance()
+            var se = self._mk_string_expr(t.text)
+            if se.kind == 20:  # E_INTERP: mark bytes via ival
+                se.ival = 1
+                return se.copy()
             return expr_bytes(t.text)
         if t.kind == T_IDENT:
             if t.text == "true":
