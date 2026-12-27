@@ -265,8 +265,9 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
         var tail_val = v_top()
         for el in e.elems:
             if el.kind == E_ELLIPSIS:
-                open_list = True
-                tail_val = eval_expr(el.children[0].copy(), env.copy())
+                if el.children[0].kind != E_BOTTOMLIT:
+                    open_list = True
+                    tail_val = eval_expr(el.children[0].copy(), env.copy())
                 break
             items.append(eval_expr(el.copy(), env.copy()))
         var lst = v_list(items)
@@ -294,7 +295,21 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
     if e.kind == E_INDEX:
         var base = eval_expr(e.children[0].copy(), env.copy())
         var idx = eval_expr(e.children[1].copy(), env.copy())
-        return _index(base, idx)
+        var ires = _index(base, idx.copy())
+        if (
+            ires.kind == K_BOTTOM
+            and idx.kind == K_INT
+            and idx.i < 0
+            and e.children[1].kind == E_IDENT
+        ):
+            return v_bottom(
+                "index "
+                + e.children[1].sval.copy()
+                + " out of range ["
+                + String(idx.i)
+                + "]"
+            )
+        return ires.copy()
     if e.kind == E_CALL:
         return _eval_call(e, env.copy())
     return v_bottom("unsupported expression kind " + String(e.kind))
@@ -829,30 +844,71 @@ def _select(base: Value, name: String) raises -> Value:
     return v_bottom("undefined field: " + name)
 
 
-def _index(base: Value, idx: Value) raises -> Value:
+def _index(mut base: Value, idx: Value) raises -> Value:
     if base.kind == K_BOTTOM:
         return base.copy()
     if idx.kind == K_BOTTOM:
         return idx.copy()
+    if base.kind == K_DISJ:
+        var di = base.default_idx
+        if di < 0 and len(base.items) > 0:
+            di = 0
+        if di >= 0 and di < len(base.items):
+            var chosen = base.items[di].copy()
+            return _index(chosen, idx.copy())
+        return v_bottom("index on disjunction " + describe(base.copy()))
     if base.kind == K_STRUCT and idx.kind == K_STRING:
         if struct_has(base, idx.s):
             return struct_get(base, idx.s.copy())
         return v_bottom("undefined field: " + idx.s)
+    if base.kind == K_LIST and idx.kind == K_STRING:
+        return v_bottom('undefined field: "' + idx.s + '"')
     if base.kind != K_LIST:
         if idx.kind == K_INT:
+            if base.kind == K_STRUCT:
+                return v_bottom(
+                    "invalid index " + String(idx.i) + " (found struct, want list)"
+                )
             return v_bottom(
-                "invalid index "
-                + String(idx.i)
+                "invalid operand "
+                + describe(base.copy())
                 + " (found "
                 + kind_name(base.kind)
-                + ", want list)"
+                + ", want list or struct)"
             )
         return v_bottom("index on non-list " + describe(base.copy()))
     if idx.kind != K_INT:
-        return v_bottom("invalid index " + describe(idx.copy()) + " (want int)")
-    if idx.i < 0 or idx.i >= len(base.items):
-        return v_bottom("invalid index " + String(idx.i))
+        return v_bottom(
+            "invalid index "
+            + describe(idx.copy())
+            + " (invalid type "
+            + kind_name(idx.kind)
+            + ")"
+        )
+    if idx.i < 0:
+        return v_bottom(
+            "invalid index " + String(idx.i) + " (index must be non-negative)"
+        )
+    if idx.i >= len(base.items):
+        if base.open_tail:
+            return tail_value(base.copy())
+        return v_bottom(
+            "index out of range ["
+            + String(idx.i)
+            + "] with length "
+            + String(len(base.items))
+        )
     return base.items[idx.i].copy()
+
+
+def _close_top(v: Value) raises -> Value:
+    # close(): lists close one level (elements keep their own
+    # closedness); structs close deep as before.
+    var out = v.copy()
+    if out.kind == K_LIST:
+        out.open_tail = False
+        return out.copy()
+    return _close_deep(out.copy())
 
 
 def _close_deep(v: Value) raises -> Value:
@@ -864,6 +920,9 @@ def _close_deep(v: Value) raises -> Value:
         for nm in out.names:
             out.vals[nm] = _close_deep(out.vals[nm].copy())
     elif out.kind == K_LIST:
+        for i in range(len(out.items)):
+            out.items[i] = _close_deep(out.items[i].copy())
+    elif out.kind == K_DISJ:
         for i in range(len(out.items)):
             out.items[i] = _close_deep(out.items[i].copy())
     return out.copy()
@@ -1095,9 +1154,9 @@ def _eval_call(e: Expr, env: Env) raises -> Value:
         if cv_raw.kind == K_DISJ:
             var opts = List[Value]()
             for o in cv_raw.items:
-                opts.append(_close_deep(o.copy()))
+                opts.append(_close_top(o.copy()))
             return v_disj(opts.copy(), cv_raw.default_idx)
-        return _close_deep(cv_raw.copy())
+        return _close_top(cv_raw.copy())
     if name == "and":
         if len(e.args) != 1:
             return v_bottom("and expects 1 argument")
@@ -1597,7 +1656,7 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
         if (
             fname.byte_length() > 0
             and String(fname[byte=0:1]) == "#"
-            and val.kind == K_STRUCT
+            and (val.kind == K_STRUCT or val.kind == K_LIST or val.kind == K_DISJ)
         ):
             val = _close_deep(val.copy())
         var changed = _set_field(st, fname.copy(), val.copy())
@@ -1606,7 +1665,7 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
         if fname.byte_length() > 0 and String(fname[byte=0:1]) == "#":
             if struct_has(st, fname):
                 var cur = struct_get(st, fname.copy())
-                if cur.kind == K_STRUCT:
+                if cur.kind == K_STRUCT or cur.kind == K_LIST or cur.kind == K_DISJ:
                     struct_set(st, fname.copy(), _close_deep(cur.copy()))
         return changed
     if f.kind == F_EMBED:

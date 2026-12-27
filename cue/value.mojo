@@ -1458,10 +1458,11 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
             )
             if not shorter_open:
                 return v_bottom(
-                    "conflicting list lengths "
+                    "incompatible list lengths ("
                     + String(len(a.items))
                     + " and "
                     + String(len(b.items))
+                    + ")"
                 )
         var out_items = List[Value]()
         for i in range(min_len):
