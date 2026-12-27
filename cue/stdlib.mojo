@@ -5,6 +5,7 @@
 
 from .value import Value, K_STRING, K_BYTES, K_INT, K_FLOAT, K_LIST, K_STRUCT
 from .value import _scalar_of
+from .value import pattern_matches, _closed_allows
 from .value import K_DISJ, K_BOOL, K_BOTTOM, K_NULL
 from .value import v_func, v_struct, v_int, v_float, v_string, v_bytes, v_list
 from .value import (
@@ -306,6 +307,8 @@ def _reflect_pkg() -> Value:
     var f = List[String]()
     n.append("Field")
     f.append("reflect.Field")
+    n.append("Allows")
+    f.append("reflect.Allows")
     return _pkg(n.copy(), f.copy())
 
 
@@ -593,6 +596,26 @@ def eval_stdlib_func(name: String, args: List[Value]) raises -> Value:
         for i in range(len(lv.items) - 1, -1, -1):
             out.append(lv.items[i].copy())
         return v_list(out.copy())
+    if name == "reflect.Allows":
+        var stA = _arg(args.copy(), 0, name.copy())
+        var fnA = _arg(args.copy(), 1, name.copy())
+        if stA.kind == K_BOTTOM:
+            return stA.copy()
+        if fnA.kind != K_STRING:
+            return v_bottom(
+                "error in call to reflect.Allows: field name must be a string"
+            )
+        if stA.kind != K_STRUCT:
+            return v_bottom("error in call to reflect.Allows: not a struct")
+        var nmA = fnA.s.copy()
+        if nmA in stA.vals or nmA in stA.optional or nmA in stA.required:
+            return v_bool(True)
+        if not stA.closed:
+            return v_bool(True)
+        for pl in stA.pat_labels:
+            if pattern_matches(pl.copy(), nmA.copy()):
+                return v_bool(True)
+        return v_bool(_closed_allows(stA.copy(), nmA.copy()))
     if name == "reflect.Field":
         var st0 = _arg(args.copy(), 0, name.copy())
         var fnv = _arg(args.copy(), 1, name.copy())
