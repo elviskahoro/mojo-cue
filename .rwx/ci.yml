@@ -36,7 +36,6 @@ tasks:
     with:
       repository: https://github.com/elviskahoro/mojo-cue.git
       ref: ${{ init.commit-sha }}
-      github-token: ${{ github.token }}
   - key: pixi
     tool-cache: mojo-cue-ci-pixi
     run: |

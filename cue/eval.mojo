@@ -1112,7 +1112,7 @@ def _eval_call(e: Expr, env: Env) raises -> Value:
             return v_bottom("or expects 1 argument")
         var lv2 = _barg(e.copy(), 0, env.copy())
         if lv2.kind != K_LIST or len(lv2.items) == 0:
-            return v_bottom("or expects a non-empty list")
+            return v_bottom("error in call to or: empty list in call to or")
         var uniq = List[Value]()
         for item in lv2.items:
             var dup = False
