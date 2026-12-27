@@ -65,4 +65,6 @@ tasks:
     tool-cache: mojo-cue-ci-test
     use: [code, pixi, build-tools, pixi-install]
     timeout: 25m
-    run: cd packages/mojo-cue && pixi run test 2>&1 | tee test-output.txt; cp test-output.txt /tmp/x 2>/dev/null; true
+    runner:
+      memory: 16Gi
+    run: cd packages/mojo-cue && pixi run test 2>&1 | tee test-output.txt; true

@@ -602,6 +602,7 @@ def _sem_eq(a0: Value, b0: Value) raises -> Bool:
 
 
 def _progress(rel: String):
+    print("CASE", rel.copy())
     try:
         with open("tests/testdata/upstream-progress.txt", "a") as f:
             f.write(rel.copy() + "\n")
