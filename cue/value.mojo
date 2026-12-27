@@ -5,6 +5,7 @@
 # index (from the `*x | y` syntax). Bottom (K_BOTTOM) carries an error.
 
 from .regex import Regex
+from .ast import Expr, expr_null
 
 comptime K_NULL: Int = 0
 comptime K_BOOL: Int = 1
@@ -19,6 +20,7 @@ comptime K_BOTTOM: Int = 9
 comptime K_KIND: Int = 10
 comptime K_TOP: Int = 11
 comptime K_BOUND: Int = 12
+comptime K_FUNC: Int = 13
 
 
 struct Value(Copyable, Movable):
@@ -40,7 +42,11 @@ struct Value(Copyable, Movable):
     var pat_vals: List[Value]
     var pat_groups: List[Int]
     var pat_closed: List[Bool]
+    var pat_exprs: List[Expr]
+    var pat_a1: List[String]
+    var pat_a2: List[String]
     var open_tail: Bool
+    var validators: List[String]
     var tail_vals: List[Value]
 
     def __init__(out self, kind: Int):
@@ -62,7 +68,11 @@ struct Value(Copyable, Movable):
         self.pat_vals = List[Value]()
         self.pat_groups = List[Int]()
         self.pat_closed = List[Bool]()
+        self.pat_exprs = List[Expr]()
+        self.pat_a1 = List[String]()
+        self.pat_a2 = List[String]()
         self.open_tail = False
+        self.validators = List[String]()
         self.tail_vals = List[Value]()  # empty means top; see tail_value()
 
     # --- cue-py Value API mirror ---
@@ -242,6 +252,12 @@ def v_disj(opts: List[Value], default_idx: Int) -> Value:
     return v.copy()
 
 
+def v_func(name: String) -> Value:
+    var v = Value(K_FUNC)
+    v.s = name.copy()
+    return v.copy()
+
+
 def v_bound(op: String, operand: Value) -> Value:
     var v = Value(K_BOUND)
     v.s = op.copy()
@@ -303,6 +319,8 @@ def _concrete_kind(v: Value) raises -> Int:
 def _incomplete_kind(v: Value) raises -> Int:
     if v.kind == K_KIND:
         return _kind_name_code(v.s)
+    if v.kind == K_FUNC:
+        return K_BOTTOM
     if v.kind == K_BOUND:
         if len(v.items) > 0:
             return _incomplete_kind(v.items[0].copy())
@@ -393,6 +411,8 @@ def kind_name(k: Int) -> String:
         return "_"
     if k == K_BOUND:
         return "number"
+    if k == K_FUNC:
+        return "func"
     return "bottom"
 
 
@@ -409,6 +429,8 @@ def describe(v: Value) -> String:
         return "null"
     if v.kind == K_KIND or v.kind == K_TOP:
         return v.s if v.kind == K_KIND else "_"
+    if v.kind == K_FUNC:
+        return v.s.copy()
     if v.kind == K_BOUND:
         if len(v.items) > 0 and v.items[0].kind == K_BOUND:
             var bparts2 = List[String]()
@@ -511,6 +533,32 @@ def _bound_pairs(v: Value) -> List[Value]:
 def _bound_satisfied(bound: Value, v: Value) -> Bool:
     for b in _bound_pairs(bound.copy()):
         var operand = b.items[0].copy()
+        if b.s.byte_length() > 3 and String(b.s[byte=0:3]) == "len":
+            var n: Int = -1
+            if v.kind == K_LIST:
+                n = len(v.items)
+            elif v.kind == K_STRING or v.kind == K_BYTES:
+                n = v.s.byte_length()
+            elif v.kind == K_STRUCT:
+                n = 0
+                for nm in v.names:
+                    if nm != "_":
+                        n += 1
+            if n < 0:
+                return False
+            var op2 = String(b.s[byte = 3 : b.s.byte_length()])
+            var target = operand.i
+            if op2 == ">=" and not (n >= target):
+                return False
+            if op2 == "<=" and not (n <= target):
+                return False
+            if op2 == ">" and not (n > target):
+                return False
+            if op2 == "<" and not (n < target):
+                return False
+            if op2 == "==" and not (n == target):
+                return False
+            continue
         if b.s == "=~":
             if v.kind != K_STRING and v.kind != K_BYTES:
                 return False
@@ -558,6 +606,8 @@ def _unify_bound(a: Value, b: Value) raises -> Value:
         or other.kind == K_FLOAT
         or other.kind == K_STRING
         or other.kind == K_BYTES
+        or other.kind == K_LIST
+        or other.kind == K_STRUCT
     ):
         if _bound_satisfied(bound.copy(), other.copy()):
             return other.copy()
@@ -696,11 +746,16 @@ def apply_patterns(mut st: Value) raises -> Bool:
     return ok
 
 
-def struct_add_pattern(mut st: Value, label: Value, val: Value):
+def struct_add_pattern(
+    mut st: Value, label: Value, val: Value, expr: Expr, a1: String, a2: String
+):
     st.pat_labels.append(label.copy())
     st.pat_vals.append(val.copy())
     st.pat_groups.append(0)
     st.pat_closed.append(st.closed)
+    st.pat_exprs.append(expr.copy())
+    st.pat_a1.append(a1.copy())
+    st.pat_a2.append(a2.copy())
 
 
 def _closed_allows(st: Value, name: String) -> Bool:
@@ -769,13 +824,27 @@ def _unify_structs(a: Value, b: Value) raises -> Value:
             struct_set(out, name, b.vals[name].copy())
     var max_group = -1
     for pi in range(len(a.pat_labels)):
-        struct_add_pattern(out, a.pat_labels[pi].copy(), a.pat_vals[pi].copy())
+        struct_add_pattern(
+            out,
+            a.pat_labels[pi].copy(),
+            a.pat_vals[pi].copy(),
+            a.pat_exprs[pi].copy(),
+            a.pat_a1[pi].copy(),
+            a.pat_a2[pi].copy(),
+        )
         out.pat_groups[pi] = a.pat_groups[pi]
         out.pat_closed[pi] = a.pat_closed[pi]
         if a.pat_groups[pi] > max_group:
             max_group = a.pat_groups[pi]
     for pi in range(len(b.pat_labels)):
-        struct_add_pattern(out, b.pat_labels[pi].copy(), b.pat_vals[pi].copy())
+        struct_add_pattern(
+            out,
+            b.pat_labels[pi].copy(),
+            b.pat_vals[pi].copy(),
+            b.pat_exprs[pi].copy(),
+            b.pat_a1[pi].copy(),
+            b.pat_a2[pi].copy(),
+        )
         var idx2 = len(out.pat_groups) - 1
         out.pat_groups[idx2] = (
             b.pat_groups[pi] + max_group + 1 if b.closed else b.pat_groups[pi]
@@ -788,7 +857,273 @@ def _unify_structs(a: Value, b: Value) raises -> Value:
     return out.copy()
 
 
+def _split_char(s: String, ch: String) -> List[String]:
+    var out = List[String]()
+    var cur = String("")
+    for bi in range(s.byte_length()):
+        var c = String(s[byte = bi : bi + 1])
+        if c == ch:
+            out.append(cur.copy())
+            cur = String("")
+        else:
+            cur += c
+    out.append(cur.copy())
+    return out.copy()
+
+
+def _is_digits(s: String) -> Bool:
+    if s.byte_length() == 0:
+        return False
+    for bi in range(s.byte_length()):
+        var c = Int(s.as_bytes()[bi])
+        if c < 48 or c > 57:
+            return False
+    return True
+
+
+def _is_ipv4_str(s: String) -> Bool:
+    var parts = _split_char(s.copy(), ".")
+    if len(parts) != 4:
+        return False
+    for part in parts:
+        if not _is_digits(part.copy()) or part.byte_length() > 3:
+            return False
+        var n = 0
+        for bi in range(part.byte_length()):
+            n = n * 10 + (Int(part.as_bytes()[bi]) - 48)
+        if n > 255:
+            return False
+    return True
+
+
+def _is_ipv6_str(s: String) -> Bool:
+    if not ("." in s or ":" in s):
+        return False
+    if ":" not in s:
+        return False
+    for bi in range(s.byte_length()):
+        var c = Int(s.as_bytes()[bi])
+        var ok = (
+            (c >= 48 and c <= 57)
+            or (c >= 65 and c <= 70)
+            or (c >= 97 and c <= 102)
+            or c == 58
+            or c == 46
+        )
+        if not ok:
+            return False
+    return True
+
+
+def _is_ip_str(s: String) -> Bool:
+    return _is_ipv4_str(s.copy()) or _is_ipv6_str(s.copy())
+
+
+def _loose_eq(a: Value, b: Value) raises -> Bool:
+    var anum = a.kind == K_INT or a.kind == K_FLOAT
+    var bnum = b.kind == K_INT or b.kind == K_FLOAT
+    if anum and bnum:
+        var af = Float64(a.i) if a.kind == K_INT else a.f
+        var bf = Float64(b.i) if b.kind == K_INT else b.f
+        return af == bf
+    if a.kind != b.kind:
+        return False
+    if a.kind == K_STRING or a.kind == K_BYTES:
+        return a.s == b.s
+    if a.kind == K_BOOL:
+        return a.b == b.b
+    if a.kind == K_NULL:
+        return True
+    return to_cue(a.copy()) == to_cue(b.copy())
+
+
+def _validator_detail(fname: String, other: Value) raises -> String:
+    # Empty string: satisfied. "__nv__": not a validator name.
+    if fname == "list.UniqueItems":
+        if other.kind != K_LIST:
+            return "not a list"
+        for i in range(len(other.items)):
+            for j in range(i + 1, len(other.items)):
+                if _loose_eq(other.items[i].copy(), other.items[j].copy()):
+                    return (
+                        "equal value ("
+                        + describe(other.items[i].copy())
+                        + ") at position "
+                        + String(i)
+                        + " and "
+                        + String(j)
+                    )
+        return String("")
+    if fname == "list.NonEmpty":
+        if other.kind != K_LIST:
+            return "not a list"
+        if len(other.items) == 0 and not other.open_tail:
+            return "list is empty"
+        return String("")
+    if fname == "net.IP":
+        if other.kind != K_STRING:
+            return "not a string"
+        if _is_ip_str(other.s.copy()):
+            return String("")
+        return 'ParseAddr("' + other.s + '"): unable to parse IP'
+    if fname == "net.IPv4":
+        if other.kind != K_STRING:
+            return "not a string"
+        if _is_ipv4_str(other.s.copy()):
+            return String("")
+        return 'ParseAddr("' + other.s + '"): unable to parse IP'
+    if fname == "net.IPv6":
+        if other.kind != K_STRING:
+            return "not a string"
+        if _is_ipv6_str(other.s.copy()):
+            return String("")
+        return 'ParseAddr("' + other.s + '"): unable to parse IP'
+    if fname == "net.IPCIDR" or fname == "net.IPPrefix":
+        if other.kind != K_STRING:
+            return "not a string"
+        var parts = _split_char(other.s.copy(), "/")
+        if len(parts) != 2:
+            return "netip.ParsePrefix: no slash in prefix"
+        if not _is_ip_str(parts[0].copy()) or not _is_digits(parts[1].copy()):
+            return 'netip.ParsePrefix("' + other.s + '"): unable to parse prefix'
+        var bits = 0
+        for bi in range(parts[1].byte_length()):
+            bits = bits * 10 + (Int(parts[1].as_bytes()[bi]) - 48)
+        var maxb = 32 if ":" not in parts[0] else 128
+        if bits > maxb:
+            return 'netip.ParsePrefix("' + other.s + '"): prefix length out of range'
+        return String("")
+    if fname == "net.IPPort":
+        if other.kind == K_INT:
+            if other.i >= 0 and other.i <= 65535:
+                return String("")
+            return "port out of range"
+        if other.kind != K_STRING:
+            return "not a string"
+        var parts = _split_char(other.s.copy(), ":")
+        if len(parts) >= 2 and _is_digits(parts[len(parts) - 1].copy()):
+            return String("")
+        return 'ParseAddrPort("' + other.s + '"): unable to parse port'
+    if fname.byte_length() > 12 and String(fname[byte=0:12]) == "math.MultipleOf":
+        var parts2 = _split_char(fname.copy(), ":")
+        if len(parts2) != 2:
+            return String("__nv__")
+        var dv = 0.0
+        var ok_parse = True
+        var neg = False
+        var txt = parts2[1].copy()
+        var fi = 0
+        if txt.byte_length() > 0 and String(txt[byte=0:1]) == "-":
+            neg = True
+            fi = 1
+        var seen_dot = False
+        for ci in range(fi, txt.byte_length()):
+            var cc = String(txt[byte = ci : ci + 1])
+            if cc == ".":
+                seen_dot = True
+                continue
+            if not _is_digits(cc.copy()):
+                ok_parse = False
+                break
+        if not ok_parse or txt.byte_length() == 0:
+            return String("__nv__")
+        # parse float manually: integer and fraction parts
+        var intpart = String("")
+        var fracpart = String("")
+        var in_frac = False
+        for ci2 in range(fi, txt.byte_length()):
+            var cc2 = String(txt[byte = ci2 : ci2 + 1])
+            if cc2 == ".":
+                in_frac = True
+                continue
+            if in_frac:
+                fracpart += cc2
+            else:
+                intpart += cc2
+        var iv2 = 0.0
+        for ci3 in range(intpart.byte_length()):
+            iv2 = iv2 * 10.0 + Float64(Int(intpart.as_bytes()[ci3]) - 48)
+        var fv2 = 0.0
+        var place = 0.1
+        for ci4 in range(fracpart.byte_length()):
+            fv2 += Float64(Int(fracpart.as_bytes()[ci4]) - 48) * place
+            place = place / 10.0
+        dv = iv2 + fv2
+        if neg:
+            dv = -dv
+        _ = seen_dot
+        if dv == 0.0:
+            return "multiple of zero undefined"
+        if other.kind != K_INT and other.kind != K_FLOAT:
+            return "not a number"
+        var x = Float64(other.i) if other.kind == K_INT else other.f
+        var q = x / dv
+        if q != Float64(Int(q)):
+            return String(other.i) + " is not a multiple of " + parts2[1]
+        return String("")
+    if fname.byte_length() > 14 and String(fname[byte=0:14]) == "strings.MinRunes":
+        var parts3 = _split_char(fname.copy(), ":")
+        if len(parts3) != 2 or other.kind != K_STRING:
+            return "not a string of at least the minimum runes"
+        var cnt = 0
+        for bi2 in range(other.s.byte_length()):
+            if (Int(other.s.as_bytes()[bi2]) & 192) != 128:
+                cnt += 1
+        var need = 0
+        for ci5 in range(parts3[1].byte_length()):
+            need = need * 10 + (Int(parts3[1].as_bytes()[ci5]) - 48)
+        if cnt >= need:
+            return String("")
+        return "string too short"
+    if fname.byte_length() > 14 and String(fname[byte=0:14]) == "strings.MaxRunes":
+        var parts4 = _split_char(fname.copy(), ":")
+        if len(parts4) != 2 or other.kind != K_STRING:
+            return "not a string of at most the maximum runes"
+        var cnt2 = 0
+        for bi3 in range(other.s.byte_length()):
+            if (Int(other.s.as_bytes()[bi3]) & 192) != 128:
+                cnt2 += 1
+        var need2 = 0
+        for ci6 in range(parts4[1].byte_length()):
+            need2 = need2 * 10 + (Int(parts4[1].as_bytes()[ci6]) - 48)
+        if cnt2 <= need2:
+            return String("")
+        return "string too long"
+    return String("__nv__")
+
+
 def unify(a_in: Value, b_in: Value) raises -> Value:
+    var av = a_in.validators.copy()
+    var bv = b_in.validators.copy()
+    var r = _unify_main(a_in.copy(), b_in.copy())
+    if r.kind == K_BOTTOM or r.kind == K_FUNC:
+        return r.copy()
+    for vname in av:
+        var d1 = _validator_detail(vname.copy(), r.copy())
+        if d1 != "__nv__" and d1.byte_length() > 0:
+            return v_bottom(
+                "invalid value "
+                + describe(r.copy())
+                + " (does not satisfy "
+                + vname.copy()
+                + "): "
+                + d1.copy()
+            )
+    for vname2 in bv:
+        var d2 = _validator_detail(vname2.copy(), r.copy())
+        if d2 != "__nv__" and d2.byte_length() > 0:
+            return v_bottom(
+                "invalid value "
+                + describe(r.copy())
+                + " (does not satisfy "
+                + vname2.copy()
+                + "): "
+                + d2.copy()
+            )
+    return r.copy()
+
+
+def _unify_main(a_in: Value, b_in: Value) raises -> Value:
     var a = a_in.copy()
     var b = b_in.copy()
     if a.kind == K_BOTTOM:
@@ -799,6 +1134,43 @@ def unify(a_in: Value, b_in: Value) raises -> Value:
         return b.copy()
     if b.kind == K_TOP:
         return a.copy()
+    if a.kind == K_FUNC or b.kind == K_FUNC:
+        if a.kind == K_FUNC and b.kind == K_FUNC:
+            if a.s == b.s:
+                return a.copy()
+            return v_bottom(
+                "conflicting values "
+                + describe(a.copy())
+                + " and "
+                + describe(b.copy())
+            )
+        var fname = a.s.copy()
+        var other = b.copy()
+        if b.kind == K_FUNC:
+            fname = b.s.copy()
+            other = a.copy()
+        var detail = _validator_detail(fname.copy(), other.copy())
+        if detail == "__nv__":
+            return v_bottom(
+                "conflicting values "
+                + describe(a.copy())
+                + " and "
+                + describe(b.copy())
+            )
+        if other.kind == K_BOTTOM:
+            return other.copy()
+        if detail.byte_length() == 0:
+            var validated = other.copy()
+            validated.validators.append(fname.copy())
+            return validated.copy()
+        return v_bottom(
+            "invalid value "
+            + describe(other.copy())
+            + " (does not satisfy "
+            + fname.copy()
+            + "): "
+            + detail.copy()
+        )
     if a.kind == K_DISJ or b.kind == K_DISJ:
         var ao = List[Value]()
         var bo = List[Value]()
@@ -811,17 +1183,79 @@ def unify(a_in: Value, b_in: Value) raises -> Value:
         else:
             bo.append(b.copy())
         var results = List[Value]()
+        var pair_errs = List[String]()
+        # Prune bottom options when non-bottom alternatives exist on the
+        # same side (their errors are retained for the empty-disjunction
+        # message). Keeps pair products bounded on large disjunctions.
+        var ao_idx = List[Int]()
+        var bo_idx = List[Int]()
+        var has_nb_a = False
+        var has_nb_b = False
+        for oi in range(len(ao)):
+            if ao[oi].kind != K_BOTTOM:
+                has_nb_a = True
+        for oj in range(len(bo)):
+            if bo[oj].kind != K_BOTTOM:
+                has_nb_b = True
+        if has_nb_a or has_nb_b:
+            var ao2 = List[Value]()
+            for oi2 in range(len(ao)):
+                if has_nb_a and ao[oi2].kind == K_BOTTOM:
+                    if ao[oi2].err.byte_length() > 0:
+                        var dup2 = False
+                        for pe2 in pair_errs:
+                            if pe2 == ao[oi2].err:
+                                dup2 = True
+                                break
+                        if not dup2:
+                            pair_errs.append(ao[oi2].err.copy())
+                    continue
+                ao_idx.append(oi2)
+                ao2.append(ao[oi2].copy())
+            var bo2 = List[Value]()
+            for oj2 in range(len(bo)):
+                if has_nb_b and bo[oj2].kind == K_BOTTOM:
+                    if bo[oj2].err.byte_length() > 0:
+                        var dup3 = False
+                        for pe3 in pair_errs:
+                            if pe3 == bo[oj2].err:
+                                dup3 = True
+                                break
+                        if not dup3:
+                            pair_errs.append(bo[oj2].err.copy())
+                    continue
+                bo_idx.append(oj2)
+                bo2.append(bo[oj2].copy())
+            ao = ao2.copy()
+            bo = bo2.copy()
+        else:
+            for oi3 in range(len(ao)):
+                ao_idx.append(oi3)
+            for oj3 in range(len(bo)):
+                bo_idx.append(oj3)
         var def_idx = -1
         var def_a = -1
         var def_b = -1
         for i in range(len(ao)):
             for j in range(len(bo)):
                 var u = unify(ao[i].copy(), bo[j].copy())
+                if u.kind == K_BOTTOM and u.err.byte_length() > 0:
+                    var seen = False
+                    for pe in pair_errs:
+                        if pe == u.err:
+                            seen = True
+                            break
+                    if not seen:
+                        pair_errs.append(u.err.copy())
                 if u.kind != K_BOTTOM:
-                    if (a.kind == K_DISJ and a.default_idx == i) or ao[i].is_default:
+                    if (a.kind == K_DISJ and a.default_idx == ao_idx[i]) or ao[
+                        i
+                    ].is_default:
                         if def_a < 0:
                             def_a = len(results)
-                    if (b.kind == K_DISJ and b.default_idx == j) or bo[j].is_default:
+                    if (b.kind == K_DISJ and b.default_idx == bo_idx[j]) or bo[
+                        j
+                    ].is_default:
                         if def_b < 0:
                             def_b = len(results)
                     results.append(u.copy())
@@ -832,7 +1266,22 @@ def unify(a_in: Value, b_in: Value) raises -> Value:
         else:
             def_idx = def_b
         if len(results) == 0:
-            return v_bottom("conflicting values " + describe(a) + " and " + describe(b))
+            var nerr = len(pair_errs)
+            var emsg = String("")
+            if nerr > 1:
+                emsg = String(nerr) + " errors in empty disjunction"
+            elif nerr == 1:
+                emsg = "empty disjunction"
+            else:
+                return v_bottom(
+                    "conflicting values " + describe(a) + " and " + describe(b)
+                )
+            var joined = String("")
+            for pi2 in range(len(pair_errs)):
+                if pi2 > 0:
+                    joined += "; "
+                joined += pair_errs[pi2]
+            return v_bottom(emsg + ": " + joined.copy())
         if len(results) == 1 and def_idx < 0:
             return results[0].copy()
         if len(results) == 1:
@@ -964,6 +1413,8 @@ def validate(v: Value) raises -> List[String]:
 
 
 def is_concrete(v: Value) raises -> Bool:
+    if v.kind == K_FUNC:
+        return True
     if v.kind == K_INT or v.kind == K_FLOAT or v.kind == K_STRING:
         return True
     if v.kind == K_BOOL or v.kind == K_NULL or v.kind == K_BYTES:
@@ -1126,6 +1577,8 @@ def to_cue(v_in: Value) raises -> String:
         return _quote_cue(v.s)
     if v.kind == K_BYTES:
         return 'b"' + v.s + '"'
+    if v.kind == K_FUNC:
+        return v.s.copy()
     if v.kind == K_KIND:
         return v.s.copy()
     if v.kind == K_TOP:

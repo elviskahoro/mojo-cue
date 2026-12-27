@@ -28,6 +28,8 @@ comptime F_EMBED: Int = 1
 comptime F_IF: Int = 2
 comptime F_FOR: Int = 3
 comptime F_PATTERN: Int = 4
+comptime F_IMPORT: Int = 5
+comptime F_PACKAGE: Int = 6
 
 
 struct Field(Copyable, Movable):
@@ -198,6 +200,15 @@ def expr_call(name: String, args: List[Expr]) -> Expr:
     return e.copy()
 
 
+def expr_call_value(callee: Expr, args: List[Expr]) -> Expr:
+    var e = _blank(E_CALL)
+    e.sval = String("")
+    e.children = List[Expr]()
+    e.children.append(callee.copy())
+    e.args = args.copy()
+    return e.copy()
+
+
 def expr_bytes(s: String) -> Expr:
     var e = _blank(E_BYTES)
     e.sval = s.copy()
@@ -243,6 +254,25 @@ def field_for2(
     )
     f.guard_expr = guard_e.copy()
     return f.copy()
+
+
+def field_import(alias: String, path: String) -> Field:
+    return Field(
+        F_IMPORT,
+        alias.copy(),
+        False,
+        False,
+        False,
+        expr_string(path.copy()),
+        expr_null(),
+        "",
+    )
+
+
+def field_package(name: String) -> Field:
+    return Field(
+        F_PACKAGE, name.copy(), False, False, False, expr_null(), expr_null(), ""
+    )
 
 
 def field_pattern(label: Expr, value: Expr) -> Field:

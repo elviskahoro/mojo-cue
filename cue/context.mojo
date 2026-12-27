@@ -3,7 +3,7 @@
 # cue-py/Go Context.Compile semantics.
 
 from .ast import F_EMBED
-from .eval import eval_expr, Env
+from .eval import eval_expr, Env, import_env
 from .parser import parse_source
 from .value import Value, v_top, v_bottom, v_int, v_bool, v_float
 from .value import v_string, v_bytes
@@ -12,9 +12,14 @@ from .options import BuildOptions
 
 def compile_source(src: String) raises -> Value:
     var ast = parse_source(src)
-    if len(ast.fields) == 1 and ast.fields[0].kind == F_EMBED:
-        return eval_expr(ast.fields[0].value.copy(), Env())
-    return eval_expr(ast.copy(), Env())
+    var env = import_env(ast.copy())
+    var non_import = List[Int]()
+    for i in range(len(ast.fields)):
+        if ast.fields[i].kind != 5:  # F_IMPORT
+            non_import.append(i)
+    if len(non_import) == 1 and ast.fields[non_import[0]].kind == F_EMBED:
+        return eval_expr(ast.fields[non_import[0]].value.copy(), env.copy())
+    return eval_expr(ast.copy(), env.copy())
 
 
 struct Context(Copyable, Movable):

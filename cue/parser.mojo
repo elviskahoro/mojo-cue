@@ -17,7 +17,7 @@ from .lexer import Token, tokenize, T_EOF, T_IDENT, T_STRING, T_INT, T_FLOAT, T_
 from .lexer import T_LBRACE, T_RBRACE, T_LBRACK, T_RBRACK, T_LPAREN, T_RPAREN
 from .lexer import T_COMMA, T_COLON, T_SEMI, T_AMP, T_PIPE, T_PLUS, T_MINUS
 from .lexer import T_STAR, T_SLASH, T_PERCENT, T_BANG, T_QUEST, T_ASSIGN
-from .lexer import T_EQ, T_NEQ, T_LT, T_LE, T_GT, T_GE, T_DOT, T_ELLIPSIS
+from .lexer import T_EQ, T_NEQ, T_LT, T_LE, T_GT, T_GE, T_DOT, T_ELLIPSIS, T_TILDE
 from .lexer import T_MATCH, T_NMATCH
 from .ast import Expr, Field, expr_int, expr_float, expr_string, expr_bool
 from .ast import expr_null, expr_ident, expr_struct, expr_list, expr_binary
@@ -26,17 +26,55 @@ from .ast import expr_bytes, expr_bound
 from .ast import field_named, field_embed, field_if, field_for
 from .ast import field_for2, field_pattern, field_computed_label
 from .ast import expr_comp, expr_ellipsis, expr_alias, expr_interp
-from .ast import expr_bottomlit
+from .ast import expr_bottomlit, field_import, field_package, expr_call_value
 from .ast import E_STRUCT, E_BINARY
+
+
+def _is_builtin_name(name: String) -> Bool:
+    var builtins = List[String]()
+    builtins.append("len")
+    builtins.append("close")
+    builtins.append("and")
+    builtins.append("or")
+    builtins.append("not")
+    builtins.append("div")
+    builtins.append("mod")
+    builtins.append("quo")
+    builtins.append("rem")
+    builtins.append("isConcrete")
+    for b in builtins:
+        if name == b:
+            return True
+    return False
+
+
+def _default_import_name(path: String) -> String:
+    var last = path.copy()
+    var i = path.byte_length() - 1
+    while i >= 0:
+        var c = Int(path.as_bytes()[i])
+        if c == 47:  # /
+            last = String(path[byte = i + 1 : path.byte_length()])
+            break
+        i -= 1
+    var colon = -1
+    for j in range(last.byte_length()):
+        if Int(last.as_bytes()[j]) == 58:
+            colon = j
+    if colon >= 0:
+        return String(last[byte = colon + 1 : last.byte_length()]).copy()
+    return last.copy()
 
 
 struct Parser(Copyable, Movable):
     var toks: List[Token]
     var pos: Int
+    var pending: List[Field]
 
     def __init__(out self, toks: List[Token]):
         self.toks = toks.copy()
         self.pos = 0
+        self.pending = List[Field]()
 
     def cur(self) -> Token:
         return self.toks[self.pos].copy()
@@ -71,6 +109,38 @@ struct Parser(Copyable, Movable):
         while self.at(T_COMMA) or self.at(T_SEMI):
             _ = self.advance()
 
+    def _parse_import_decl(mut self) raises -> Field:
+        _ = self.advance()  # import
+        if self.at(T_LPAREN):
+            _ = self.advance()
+            var first = True
+            var result = field_import("", "")
+            self.skip_seps()
+            while not self.at(T_RPAREN):
+                var f = self._parse_import_spec()
+                if first:
+                    result = f.copy()
+                    first = False
+                else:
+                    self.pending.append(f.copy())
+                self.skip_seps()
+            self.expect(T_RPAREN, "')' after import group")
+            return result.copy()
+        return self._parse_import_spec()
+
+    def _parse_import_spec(mut self) raises -> Field:
+        var alias = String("")
+        var t0 = self.toks[self.pos].copy()
+        if t0.kind == T_IDENT:
+            alias = t0.text.copy()
+            _ = self.advance()
+        var ptok = self.advance()
+        if ptok.kind != T_STRING:
+            raise Error("expected import path string at line " + String(ptok.line))
+        if alias.byte_length() == 0:
+            alias = _default_import_name(ptok.text.copy())
+        return field_import(alias.copy(), ptok.text.copy())
+
     def parse_decls_until(mut self, end_kind: Int) raises -> List[Field]:
         var out = List[Field]()
         while True:
@@ -78,9 +148,20 @@ struct Parser(Copyable, Movable):
             if self.at(end_kind) or self.at(T_EOF):
                 break
             out.append(self.parse_decl())
+            for pf in self.pending:
+                out.append(pf.copy())
+            self.pending = List[Field]()
         return out.copy()
 
     def parse_decl(mut self) raises -> Field:
+        if self.at_ident("package"):
+            _ = self.advance()
+            var ptok = self.advance()
+            if ptok.kind != T_IDENT:
+                raise Error("expected package name at line " + String(ptok.line))
+            return field_package(ptok.text.copy())
+        if self.at_ident("import"):
+            return self._parse_import_decl()
         if self.at_ident("let"):
             _ = self.advance()
             var name = self.advance()
@@ -138,6 +219,18 @@ struct Parser(Copyable, Movable):
                         cf.optional = optional
                         cf.required = required
                         return cf.copy()
+                if self.at(T_LBRACK):
+                    var pat2 = self._try_pattern_decl()
+                    if pat2[0]:
+                        var pfields = List[Field]()
+                        pfields.append(pat2[1].copy())
+                        return field_named(
+                            t.text,
+                            optional,
+                            required,
+                            False,
+                            expr_struct(pfields.copy()),
+                        )
                 if self._at_label_chain():
                     var rest = self.parse_decl()
                     var one = List[Field]()
@@ -223,18 +316,44 @@ struct Parser(Copyable, Movable):
         self.expect(T_RBRACE, "'}' after comprehension body")
         return expr_comp(clauses.copy(), body.copy())
 
+    def _parse_tilde_aliases(mut self) raises -> Tuple[String, String]:
+        var a1 = String("")
+        var a2 = String("")
+        if not self.at(T_TILDE):
+            return (a1.copy(), a2.copy())
+        _ = self.advance()
+        self.expect(T_LPAREN, "'(' after '~' in label alias")
+        var t1 = self.advance()
+        if t1.kind == T_IDENT:
+            a1 = t1.text.copy()
+        if self.at(T_COMMA):
+            _ = self.advance()
+            var t2 = self.advance()
+            if t2.kind == T_IDENT:
+                a2 = t2.text.copy()
+        self.expect(T_RPAREN, "')' after label aliases")
+        return (a1.copy(), a2.copy())
+
     def _try_pattern_decl(mut self) raises -> Tuple[Bool, Field]:
         var save = self.pos
         try:
             _ = self.advance()  # '['
-            var label = self.parse_expr()
+            var label = expr_null()
+            if self.at_ident("for"):
+                label = self._parse_comp_expr()
+            else:
+                label = self.parse_expr()
             self.expect(T_RBRACK, "']' after pattern label")
+            var aliases = self._parse_tilde_aliases()
             if not (self.at(T_COLON) or self.at(T_ASSIGN)):
                 self.pos = save
                 return (False, field_embed(expr_null()))
             _ = self.advance()
             var v = self.parse_expr()
-            return (True, field_pattern(label.copy(), v.copy()))
+            var pf = field_pattern(label.copy(), v.copy())
+            pf.name = aliases[0].copy()
+            pf.var_name = aliases[1].copy()
+            return (True, pf.copy())
         except:
             self.pos = save
             return (False, field_embed(expr_null()))
@@ -245,12 +364,16 @@ struct Parser(Copyable, Movable):
             _ = self.advance()  # '('
             var label = self.parse_expr()
             self.expect(T_RPAREN, "')' after computed label")
+            var aliases2 = self._parse_tilde_aliases()
             if not (self.at(T_COLON) or self.at(T_ASSIGN)):
                 self.pos = save
                 return (False, field_embed(expr_null()))
             _ = self.advance()
             var v = self.parse_expr()
-            return (True, field_computed_label(label.copy(), v.copy()))
+            var cf2 = field_computed_label(label.copy(), v.copy())
+            cf2.name = aliases2[0].copy()
+            cf2.var_name = aliases2[1].copy()
+            return (True, cf2.copy())
         except:
             self.pos = save
             return (False, field_embed(expr_null()))
@@ -353,6 +476,18 @@ struct Parser(Copyable, Movable):
                         "expected field name after '.' at line " + String(name.line)
                     )
                 e = expr_select(e, name.text)
+            elif same_line and self.at(T_LPAREN):
+                _ = self.advance()
+                var call_args = List[Expr]()
+                self.skip_seps()
+                if not self.at(T_RPAREN):
+                    while True:
+                        call_args.append(self.parse_expr())
+                        self.skip_seps()
+                        if self.at(T_RPAREN):
+                            break
+                self.expect(T_RPAREN, "')' after call arguments")
+                e = expr_call_value(e.copy(), call_args.copy())
             elif same_line and self.at(T_LBRACK):
                 _ = self.advance()
                 var idx = self.parse_expr()
@@ -438,7 +573,7 @@ struct Parser(Copyable, Movable):
                 _ = self.advance()
                 return expr_null()
             _ = self.advance()
-            if self.at(T_LPAREN):
+            if self.at(T_LPAREN) and _is_builtin_name(t.text.copy()):
                 _ = self.advance()
                 var args = List[Expr]()
                 self.skip_seps()

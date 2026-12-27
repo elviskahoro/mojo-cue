@@ -7,12 +7,27 @@ from .ast import Expr, Field, E_INT, E_FLOAT, E_STRING, E_BOOL, E_NULL
 from .ast import E_IDENT, E_STRUCT, E_LIST, E_BINARY, E_UNARY, E_SELECT
 from .ast import E_INDEX, E_CALL, E_DEFAULT, F_FIELD, F_EMBED, F_IF, F_FOR
 from .ast import E_BYTES, E_BOUND, E_COMP, E_ELLIPSIS, E_ALIAS, E_INTERP, E_BOTTOMLIT
+from .ast import (
+    E_BINARY,
+    E_SELECT,
+    E_CALL,
+    E_INT,
+    E_FLOAT,
+    E_STRING,
+    E_UNARY,
+    E_LIST,
+    E_STRUCT,
+    E_BOOL,
+    E_NULL,
+)
 from .regex import Regex
-from .ast import F_PATTERN
+from .stdlib import stdlib_package, eval_stdlib_func
+from .value import K_FUNC
+from .ast import F_PATTERN, F_IMPORT, F_PACKAGE
 from .value import Value, K_NULL, K_BOOL, K_INT, K_FLOAT, K_STRING, K_BYTES
 from .value import K_LIST, K_STRUCT, K_DISJ, K_BOTTOM, K_KIND, K_TOP, K_BOUND
 from .value import v_null, v_bool, v_int, v_float, v_string, v_bytes, v_list
-from .value import v_struct, v_bottom, v_kind, v_top, v_disj, unify, v_bound
+from .value import v_struct, v_bottom, v_kind, v_top, v_disj, unify, v_bound, v_func
 from .value import struct_has, struct_get, struct_set, struct_add_optional
 from .value import struct_add_required, describe, is_concrete, to_cue, kind_name
 from .value import (
@@ -21,11 +36,116 @@ from .value import (
     set_tail,
     tail_value,
     is_hidden_name,
+    pattern_matches,
 )
 from .parser import parse_source
 
 
 comptime Env = List[Dict[String, Value]]
+
+
+def _compact(v: Value) raises -> String:
+    if v.kind == K_STRUCT:
+        var parts6 = List[String]()
+        for nm in v.names:
+            parts6.append(nm.copy() + ":" + _compact(v.vals[nm].copy()))
+        for onm in v.optional:
+            if onm not in v.vals:
+                parts6.append(onm.copy() + "?: _")
+        var joined7 = String("")
+        for pi5 in range(len(parts6)):
+            if pi5 > 0:
+                joined7 += ","
+            joined7 += parts6[pi5]
+        return "{" + joined7.copy() + "}"
+    if v.kind == K_LIST:
+        var parts7 = List[String]()
+        for it in v.items:
+            parts7.append(_compact(it.copy()))
+        var joined8 = String("")
+        for pi6 in range(len(parts7)):
+            if pi6 > 0:
+                joined8 += ","
+            joined8 += parts7[pi6]
+        return "[" + joined8.copy() + "]"
+    if v.kind == K_BOTTOM:
+        return "_|_"
+    if v.kind == K_DISJ:
+        for it2 in v.items:
+            if it2.kind == K_BOTTOM:
+                return "_|_"
+        return describe(v.copy())
+    return describe(v.copy())
+
+
+def _render_interp_lenient(e: Expr, env: Env) raises -> String:
+    var out_s2 = String("")
+    for part in e.children:
+        var pv2 = eval_expr(part.copy(), env.copy())
+        if pv2.kind == K_BOTTOM:
+            out_s2 += _expr_text(part.copy())
+        elif pv2.kind == K_STRING or pv2.kind == K_BYTES:
+            out_s2 += pv2.s
+        elif pv2.kind == K_STRUCT:
+            out_s2 += _compact(pv2.copy())
+        else:
+            out_s2 += describe(pv2.copy())
+    return out_s2.copy()
+
+
+def _expr_text(e: Expr) -> String:
+    if e.kind == E_IDENT:
+        return e.sval.copy()
+    if e.kind == E_SELECT and len(e.children) > 0:
+        return _expr_text(e.children[0].copy()) + "." + e.sval.copy()
+    if e.kind == E_BINARY and len(e.children) >= 2:
+        return (
+            "("
+            + _expr_text(e.children[0].copy())
+            + " "
+            + e.sval.copy()
+            + " "
+            + _expr_text(e.children[1].copy())
+            + ")"
+        )
+    if e.kind == E_UNARY and len(e.children) > 0:
+        return e.sval.copy() + _expr_text(e.children[0].copy())
+    if e.kind == E_INT:
+        return String(e.ival)
+    if e.kind == E_FLOAT:
+        return e.sval.copy()
+    if e.kind == E_STRING:
+        return '"' + e.sval.copy() + '"'
+    if e.kind == E_BOOL:
+        return "true" if e.bval else "false"
+    if e.kind == E_NULL:
+        return "null"
+    if e.kind == E_CALL:
+        var parts5 = List[String]()
+        for a in e.args:
+            parts5.append(_expr_text(a.copy()))
+        var joined3 = String("")
+        for pi3 in range(len(parts5)):
+            if pi3 > 0:
+                joined3 += ", "
+            joined3 += parts5[pi3]
+        var cname = e.sval.copy()
+        if cname.byte_length() == 0 and len(e.children) > 0:
+            cname = _expr_text(e.children[0].copy())
+        return cname + "(" + joined3.copy() + ")"
+    if e.kind == E_LIST:
+        var items2 = List[String]()
+        for el in e.elems:
+            items2.append(_expr_text(el.copy()))
+        var joined4 = String("")
+        for pi4 in range(len(items2)):
+            if pi4 > 0:
+                joined4 += ", "
+            joined4 += items2[pi4]
+        return "[" + joined4.copy() + "]"
+    if e.kind == E_STRUCT:
+        return "{...}"
+    return "_|_"
 
 
 def _env_with(env: Env, scope: Dict[String, Value]) -> Env:
@@ -53,6 +173,8 @@ def lookup(name: String, env: Env) raises -> Value:
         return v_kind("number")
     if _is_kind_name(name):
         return v_kind(name)
+    if name == "error":
+        return v_func("error")
     var i = len(env) - 1
     while i >= 0:
         var scope = env[i].copy()
@@ -112,6 +234,8 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
                 return pv.copy()
             if pv.kind == K_STRING or pv.kind == K_BYTES:
                 out_s += pv.s
+            elif pv.kind == K_STRUCT:
+                out_s += _compact(pv.copy())
             else:
                 out_s += describe(pv.copy())
         if e.ival == 1:
@@ -233,6 +357,35 @@ def _merge_disj(lhs: Value, rhs: Value) raises -> Value:
         return v_bottom("empty disjunction")
     if len(opts) == 1:
         return opts[0].copy()
+    var all_bottom = True
+    for o in opts:
+        if o.kind != K_BOTTOM:
+            all_bottom = False
+            break
+    if all_bottom:
+        var emsgs = List[String]()
+        for o in opts:
+            if o.err.byte_length() > 0:
+                var dup = False
+                for em in emsgs:
+                    if em == o.err:
+                        dup = True
+                        break
+                if not dup:
+                    emsgs.append(o.err.copy())
+        var hdr = String("")
+        if len(emsgs) > 1:
+            hdr = String(len(emsgs)) + " errors in empty disjunction"
+        elif len(emsgs) == 1:
+            hdr = "empty disjunction"
+        else:
+            return opts[0].copy()
+        var joined2 = String("")
+        for ei in range(len(emsgs)):
+            if ei > 0:
+                joined2 += "; "
+            joined2 += emsgs[ei]
+        return v_bottom(hdr + ": " + joined2.copy())
     return v_disj(opts, def_idx)
 
 
@@ -256,10 +409,6 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
     var l = eval_expr(e.children[0].copy(), env.copy())
     var r = eval_expr(e.children[1].copy(), env.copy())
     if op == "|":
-        if l.kind == K_BOTTOM:
-            return r.copy()
-        if r.kind == K_BOTTOM:
-            return l.copy()
         return _merge_disj(l, r)
     if op == "&":
         return unify(l, r)
@@ -425,6 +574,8 @@ def _values_equal(a0: Value, b0: Value) raises -> Bool:
     if a.kind == K_NULL:
         return True
     if a.kind == K_KIND:
+        return a.s == b.s
+    if a.kind == K_FUNC:
         return a.s == b.s
     if a.kind == K_TOP:
         return True
@@ -688,6 +839,39 @@ def _barg_from(v: Value) -> Value:
 
 def _eval_call(e: Expr, env: Env) raises -> Value:
     var name = e.sval
+    if name.byte_length() == 0:
+        var callee = eval_expr(e.children[0].copy(), env.copy())
+        if callee.kind == K_BOTTOM:
+            return _cycle_wrap(callee.copy(), env.copy())
+        if callee.kind != K_FUNC:
+            return v_bottom(
+                "cannot call non-function "
+                + describe(callee.copy())
+                + " (type "
+                + kind_name(callee.kind)
+                + ")"
+            )
+        if callee.s == "error" and len(e.args) == 1 and e.args[0].kind == E_INTERP:
+            return v_bottom(_render_interp_lenient(e.args[0].copy(), env.copy()))
+        var fargs = List[Value]()
+        for aexpr in e.args:
+            var av = eval_expr(aexpr.copy(), env.copy())
+            if av.kind == K_BOTTOM:
+                return _cycle_wrap(av.copy(), env.copy())
+            fargs.append(_barg_from(av.copy()))
+        return eval_stdlib_func(callee.s.copy(), fargs.copy())
+    if name == "error":
+        if len(e.args) != 1:
+            return v_bottom("error expects 1 argument")
+        var aexpr0 = e.args[0].copy()
+        if aexpr0.kind == E_INTERP:
+            return v_bottom(_render_interp_lenient(aexpr0.copy(), env.copy()))
+        var av0 = eval_expr(aexpr0.copy(), env.copy())
+        if av0.kind == K_BOTTOM:
+            return av0.copy()
+        if av0.kind == K_STRING or av0.kind == K_BYTES:
+            return v_bottom(av0.s.copy())
+        return v_bottom(describe(av0.copy()))
     if name == "close":
         if len(e.args) != 1:
             return v_bottom("close expects 1 argument")
@@ -804,6 +988,11 @@ def _eval_call(e: Expr, env: Env) raises -> Value:
         if name == "quo":
             return v_float(Float64(iq))
         return v_float(af2 - Float64(iq) * bf)
+    if name == "isValid":
+        if len(e.args) != 1:
+            return v_bool(False)
+        var vv = eval_expr(e.args[0].copy(), env.copy())
+        return v_bool(vv.kind != K_BOTTOM)
     if name == "isConcrete":
         if len(e.args) != 1:
             return v_bottom("isConcrete expects 1 argument")
@@ -837,6 +1026,7 @@ def _eval_call(e: Expr, env: Env) raises -> Value:
 def _struct_scope(st: Value, lets: Dict[String, Value]) raises -> Dict[String, Value]:
     var scope = Dict[String, Value]()
     if st.kind == K_STRUCT:
+        scope["self"] = st.copy()
         for name in st.names:
             scope[name] = st.vals[name].copy()
     for name in lets:
@@ -877,6 +1067,17 @@ def _comp_scopes(
                 )
         for name in it.names:
             if name == "_":
+                continue
+            var iv = it.vals[name].copy()
+            var is_constraint_only = (
+                iv.kind == K_KIND or iv.kind == K_TOP or iv.kind == K_BOUND
+            )
+            var in_opt = False
+            for on2 in it.optional:
+                if on2 == name:
+                    in_opt = True
+                    break
+            if in_opt and is_constraint_only:
                 continue
             var sc = Dict[String, Value]()
             if clause.name.byte_length() > 0:
@@ -931,6 +1132,28 @@ def _eval_comp_rec(
     return v_top()
 
 
+def _apply_patterns_eval(mut st: Value, env: Env) raises:
+    for pi in range(len(st.pat_labels)):
+        var a1 = st.pat_a1[pi].copy()
+        var a2 = st.pat_a2[pi].copy()
+        if a1.byte_length() == 0 and a2.byte_length() == 0:
+            continue
+        var label = st.pat_labels[pi].copy()
+        var pexpr = st.pat_exprs[pi].copy()
+        for nm in st.names:
+            if not pattern_matches(label.copy(), nm):
+                continue
+            var sc = Dict[String, Value]()
+            if a1.byte_length() > 0 and a1 != "_":
+                sc[a1] = v_string(nm.copy())
+            if a2.byte_length() > 0 and a2 != "_":
+                sc[a2] = st.vals[nm].copy()
+            var env2 = _env_with(env.copy(), sc.copy())
+            var pv = eval_expr(pexpr.copy(), env2.copy())
+            var u = unify(st.vals[nm].copy(), pv.copy())
+            st.vals[nm] = u.copy()
+
+
 def _copy_struct_fields(mut dest: Value, src: Value):
     if src.kind != K_STRUCT:
         return
@@ -944,6 +1167,9 @@ def _copy_struct_fields(mut dest: Value, src: Value):
     dest.pat_vals = src.pat_vals.copy()
     dest.pat_groups = src.pat_groups.copy()
     dest.pat_closed = src.pat_closed.copy()
+    dest.pat_exprs = src.pat_exprs.copy()
+    dest.pat_a1 = src.pat_a1.copy()
+    dest.pat_a2 = src.pat_a2.copy()
 
 
 def _set_field(mut st: Value, name: String, val: Value) raises -> Bool:
@@ -960,14 +1186,24 @@ def _set_field(mut st: Value, name: String, val: Value) raises -> Bool:
 
 
 def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
+    if f.kind == F_IMPORT or f.kind == F_PACKAGE:
+        return False
     if f.kind == F_PATTERN:
         var label = eval_expr(f.label_expr.copy(), env.copy())
         var pval = eval_expr(f.value.copy(), env.copy())
         if label.kind == K_BOTTOM:
             struct_set(st, "_", label.copy())
             return True
-        struct_add_pattern(st, label.copy(), pval.copy())
+        struct_add_pattern(
+            st,
+            label.copy(),
+            pval.copy(),
+            f.value.copy(),
+            f.name.copy(),
+            f.var_name.copy(),
+        )
         _ = apply_patterns(st)
+        _apply_patterns_eval(st, env.copy())
         return True
     if f.kind == F_FIELD:
         var fname = f.name.copy()
@@ -978,6 +1214,20 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
             elif lv.kind == K_BOTTOM:
                 struct_set(st, "_", lv.copy())
                 return True
+            elif lv.kind == K_DISJ:
+                var picked2 = _barg_from(lv.copy())
+                if picked2.kind == K_STRING:
+                    fname = picked2.s.copy()
+                elif picked2.kind == K_BOTTOM:
+                    struct_set(st, "_", picked2.copy())
+                    return True
+                else:
+                    struct_set(
+                        st,
+                        "_",
+                        v_bottom("non-concrete computed label: " + describe(lv.copy())),
+                    )
+                    return True
             else:
                 fname = describe(lv.copy())
         if f.optional:
@@ -1035,7 +1285,8 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
     if f.kind == F_FOR:
         var r = _comp_scopes(f.copy(), env.copy())
         if not r[0]:
-            struct_set(st, "_", r[2].copy())
+            st.kind = K_BOTTOM
+            st.err = r[2].err.copy()
             return True
         var changed = False
         var body = f.value.fields.copy()
@@ -1129,9 +1380,20 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
         known.append(nm.copy())
     result = _resolve_undefined(result.copy(), known.copy())
     _ = apply_patterns(result)
+    _apply_patterns_eval(result, env.copy())
     return result.copy()
+
+
+def import_env(ast: Expr) raises -> Env:
+    var scope = Dict[String, Value]()
+    for f in ast.fields:
+        if f.kind == F_IMPORT:
+            scope[f.name] = stdlib_package(f.value.sval.copy())
+    var env = Env()
+    env.append(scope.copy())
+    return env.copy()
 
 
 def eval_source(src: String) raises -> Value:
     var ast = parse_source(src)
-    return eval_expr(ast, Env())
+    return eval_expr(ast.copy(), import_env(ast.copy()))

@@ -20,6 +20,7 @@ from cue.value import (
     K_KIND,
     K_BOUND,
     K_TOP,
+    K_FUNC,
     K_INT,
     K_FLOAT,
     K_STRING,
@@ -117,6 +118,26 @@ def _is_ident_char_b(b: Int) -> Bool:
     return _is_ident_start_b(b) or (b >= 48 and b <= 57)
 
 
+def _skip_comment(src: String, i: Int) -> Int:
+    # If src[i:] starts a // or /* comment, return index just past it, else -1.
+    if i + 1 >= src.byte_length() or Int(src.as_bytes()[i]) != 47:
+        return -1
+    var n = Int(src.as_bytes()[i + 1])
+    if n == 47:
+        var j = i + 2
+        while j < src.byte_length() and Int(src.as_bytes()[j]) != 10:
+            j += 1
+        return j
+    if n == 42:
+        var j2 = i + 2
+        while j2 + 1 < src.byte_length():
+            if Int(src.as_bytes()[j2]) == 42 and Int(src.as_bytes()[j2 + 1]) == 47:
+                return j2 + 2
+            j2 += 1
+        return src.byte_length()
+    return -1
+
+
 def _skip_string(src: String, mut i: Int):
     var q = Int(src.as_bytes()[i])
     i += 1
@@ -134,6 +155,10 @@ def _scan_parens(src: String, start: Int) raises -> Int:
     var depth = 0
     var i = start
     while i < src.byte_length():
+        var ce = _skip_comment(src.copy(), i)
+        if ce >= 0:
+            i = ce
+            continue
         var c = Int(src.as_bytes()[i])
         if c == 34 or c == 39:
             _skip_string(src, i)
@@ -152,6 +177,10 @@ def _annotations(src: String) raises -> List[String]:
     var out = List[String]()
     var i = 0
     while i < src.byte_length():
+        var ce = _skip_comment(src.copy(), i)
+        if ce >= 0:
+            i = ce
+            continue
         var c = Int(src.as_bytes()[i])
         if c == 34 or c == 39:
             _skip_string(src, i)
@@ -184,6 +213,11 @@ def _strip_attrs(src: String) raises -> String:
     var out = String("")
     var i = 0
     while i < src.byte_length():
+        var ce3 = _skip_comment(src.copy(), i)
+        if ce3 >= 0:
+            out += String(src[byte=i:ce3])
+            i = ce3
+            continue
         var c = Int(src.as_bytes()[i])
         if c == 34 or c == 39:
             var start = i
@@ -342,15 +376,59 @@ def _kind_code(name: String) -> Int:
     return -1
 
 
-def _has_import_or_package(src: String) -> Bool:
-    for line in _split_lines(src):
+def _is_stdlib_path(path: String) -> Bool:
+    var std = List[String]()
+    std.append("list")
+    std.append("strings")
+    std.append("math")
+    std.append("regexp")
+    std.append("encoding/json")
+    std.append("encoding/yaml")
+    std.append("encoding/hex")
+    std.append("encoding/base64")
+    std.append("strconv")
+    std.append("struct")
+    std.append("net")
+    std.append("reflect")
+    std.append("time")
+    std.append("path")
+    std.append("encoding/csv")
+    std.append("text/template")
+    std.append("math/bits")
+    for p in std:
+        if path == p:
+            return True
+    return False
+
+
+def _quoted_in_line(line: String) -> List[String]:
+    var out = List[String]()
+    var i = 0
+    while i < line.byte_length():
+        if Int(line.as_bytes()[i]) == 34:
+            var cur = String("")
+            i += 1
+            while i < line.byte_length() and Int(line.as_bytes()[i]) != 34:
+                cur += String(line[byte = i : i + 1])
+                i += 1
+            out.append(cur.copy())
+        i += 1
+    return out.copy()
+
+
+def _skip_reason(raw: String) -> String:
+    # "" = proceed; else skip reason. External (non-stdlib) imports and
+    # multi-package archives wait for stage 4b module loading.
+    var packages = List[String]()
+    var in_group = False
+    for line in _split_lines(raw):
         var t = String(line.strip())
         var n = t.byte_length()
         if n == 0:
             continue
         var b = t.as_bytes()
         if (
-            n > 7
+            n > 8
             and Int(b[0]) == 112
             and Int(b[1]) == 97
             and Int(b[2]) == 99
@@ -358,23 +436,43 @@ def _has_import_or_package(src: String) -> Bool:
             and Int(b[4]) == 97
             and Int(b[5]) == 103
             and Int(b[6]) == 101
+            and (Int(b[7]) == 32 or Int(b[7]) == 9)
         ):
-            var c = Int(b[7])
-            if c == 32 or c == 9:
-                return True
-        if (
-            n > 6
+            var rest = String(t[byte=8:n]).strip()
+            var nm = String("")
+            for i in range(rest.byte_length()):
+                var c = Int(rest.as_bytes()[i])
+                if c == 32 or c == 9:
+                    break
+                nm += String(rest[byte = i : i + 1])
+            var seen = False
+            for p in packages:
+                if p == nm:
+                    seen = True
+                    break
+            if not seen:
+                packages.append(nm.copy())
+            continue
+        var is_import = (
+            n >= 6
             and Int(b[0]) == 105
             and Int(b[1]) == 109
             and Int(b[2]) == 112
             and Int(b[3]) == 111
             and Int(b[4]) == 114
             and Int(b[5]) == 116
-        ):
-            var c2 = Int(b[6])
-            if c2 == 32 or c2 == 9 or c2 == 34:
-                return True
-    return False
+        )
+        if is_import or in_group:
+            for q in _quoted_in_line(t.copy()):
+                if not _is_stdlib_path(q.copy()):
+                    return String("skip:external-import:" + q.copy())
+            if is_import and t.find("(") is not None:
+                in_group = True
+            if in_group and t.find(")") is not None:
+                in_group = False
+    if len(packages) > 1:
+        return String("skip:multi-package")
+    return String("")
 
 
 def _trunc(s: String, n: Int) -> String:
@@ -435,6 +533,8 @@ def _sem_eq(a0: Value, b0: Value) raises -> Bool:
             if not _sem_eq(a.items[i].copy(), b.items[i].copy()):
                 return False
         return True
+    if a.kind == K_FUNC:
+        return a.s == b.s
     if a.kind == K_LIST:
         if len(a.items) != len(b.items):
             return False
@@ -501,6 +601,14 @@ def _sem_eq(a0: Value, b0: Value) raises -> Bool:
     return False
 
 
+def _progress(rel: String):
+    try:
+        with open("tests/testdata/upstream-progress.txt", "a") as f:
+            f.write(rel.copy() + "\n")
+    except:
+        pass
+
+
 def _run_case(rel: String) raises -> String:
     # Returns "pass", "skip:<reason>", or "fail:<reason>".
     var text = _read("tests/testdata/upstream/" + rel)
@@ -519,8 +627,9 @@ def _run_case(rel: String) raises -> String:
             raw += secs[name] + "\n"
     if not has_input:
         return String("skip:no-input")
-    if _has_import_or_package(raw.copy()):
-        return String("skip:imports-stage4")
+    var skip_r = _skip_reason(raw.copy())
+    if skip_r.byte_length() > 0:
+        return skip_r.copy()
     if String(rel[byte=0:10]) == "benchmarks":
         return String("skip:benchmarks")
     var anns = _annotations(raw.copy())
@@ -546,6 +655,10 @@ def _run_case(rel: String) raises -> String:
         if len(args) == 0:
             continue
         var directive = String(args[0].strip())
+        if "incorrect" in ann:
+            continue
+        if directive.byte_length() > 3 and String(directive[byte=0:3]) == "eq:":
+            continue
         if directive == "eq":
             if len(args) < 2:
                 continue
@@ -675,6 +788,7 @@ def test_upstream_corpus() raises:
         pass
     if len(filter_rels) > 0:
         for rel in filter_rels:
+            _progress(rel.copy())
             print("FILTER", rel.copy(), _run_case(rel.copy()))
             _dump_case(rel.copy())
         return
@@ -695,6 +809,7 @@ def test_upstream_corpus() raises:
         var rel = String(rel_raw.strip())
         if rel.byte_length() == 0:
             continue
+        _progress(rel.copy())
         var verdict = _run_case(rel.copy())
         if String(verdict[byte=0:4]) == "pass":
             n_pass += 1

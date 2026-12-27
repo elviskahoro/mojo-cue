@@ -38,6 +38,7 @@ comptime T_DOLLAR: Int = 32
 comptime T_BYTES: Int = 33
 comptime T_MATCH: Int = 34
 comptime T_NMATCH: Int = 35
+comptime T_TILDE: Int = 36
 
 
 struct Token(Copyable, Movable):
@@ -387,6 +388,8 @@ struct Lexer(Copyable, Movable):
             return Token(T_COLON, ":", line)
         if c == 59:
             return Token(T_SEMI, ";", line)
+        if c == 126:
+            return Token(T_TILDE, "~", line)
         if c == 38:
             return Token(T_AMP, "&", line)
         if c == 124:
