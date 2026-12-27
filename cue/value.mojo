@@ -822,7 +822,9 @@ def struct_add_pattern(
 def _closed_allows(st: Value, name: String) -> Bool:
     if st.open_tail:
         return True
-    if name.byte_length() > 0 and String(name[byte=0:1]) == "#":
+    if name.byte_length() > 0 and (
+        String(name[byte=0:1]) == "#" or String(name[byte=0:1]) == "_"
+    ):
         return True
     if name in st.closed_names:
         return True

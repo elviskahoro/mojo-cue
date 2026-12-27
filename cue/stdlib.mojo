@@ -1217,6 +1217,24 @@ def eval_stdlib_func(name: String, args: List[Value]) raises -> Value:
             if nm != "_":
                 out.append(v_string(nm.copy()))
         return v_list(out.copy())
+    # Validator constructors return func values checked at unify time.
+    if (
+        name == "list.UniqueItems"
+        or name == "list.NonEmpty"
+        or name == "net.IP"
+        or name == "net.IPv4"
+        or name == "net.IPv6"
+        or name == "net.IPCIDR"
+        or name == "net.IPPrefix"
+        or name == "net.IPPort"
+    ):
+        return v_func(name.copy())
+    if name == "math.MultipleOf":
+        var dn = _arg(args.copy(), 0, name.copy())
+        return v_func(name.copy() + ":" + describe(dn.copy()))
+    if name == "strings.MinRunes" or name == "strings.MaxRunes":
+        var nn = _arg(args.copy(), 0, name.copy())
+        return v_func(name.copy() + ":" + describe(nn.copy()))
     return v_bottom("unsupported stdlib function " + name.copy())
 
 
