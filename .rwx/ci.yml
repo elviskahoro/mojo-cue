@@ -1,7 +1,7 @@
 # CI for elviskahoro/mojo-cue (in mojo-monorepo): install the pinned
 # toolchain, run the suite.
-#   rwx run .rwx/ci.yml --wait --fail-fast   (from packages/mojo-cue)
-# Layout mirrors mojo-kson/.rwx/ci.yml; paths are monorepo-relative.
+#   rwx run .rwx/ci.yml --wait --fail-fast   (standalone elviskahoro/mojo-cue repo)
+# Monorepo runs use .rwx/monorepo-ci.yml (CLI-triggered there).
 on:
   github:
     push:
@@ -34,7 +34,7 @@ tasks:
   - key: code
     call: git/clone 2.5.0
     with:
-      repository: https://github.com/elviskahoro/mojo-monorepo.git
+      repository: https://github.com/elviskahoro/mojo-cue.git
       ref: ${{ init.commit-sha }}
       github-token: ${{ github.token }}
   - key: pixi
@@ -57,14 +57,14 @@ tasks:
   - key: pixi-install
     use: [code, pixi]
     filter:
-      - packages/mojo-cue/pixi.toml
-      - packages/mojo-cue/pixi.lock
+      - pixi.toml
+      - pixi.lock
     tool-cache: mojo-cue-ci-pixi-install
-    run: cd packages/mojo-cue && pixi install --locked
+    run: pixi install --locked
   - key: test
     tool-cache: mojo-cue-ci-test
     use: [code, pixi, build-tools, pixi-install]
     timeout: 25m
     runner:
       memory: 16GB
-    run: cd packages/mojo-cue && pixi run test 2>&1 | tee test-output.txt; true
+    run: pixi run test 2>&1 | tee test-output.txt; true

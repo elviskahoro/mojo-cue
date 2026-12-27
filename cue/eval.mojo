@@ -490,6 +490,12 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
         var rb = r.kind == K_BOTTOM
         if lb and rb:
             return v_bool(op == "==")
+        var llit = e.children[0].kind == E_BOTTOMLIT
+        var rlit = e.children[1].kind == E_BOTTOMLIT
+        if llit and not rb:
+            return v_bool(op == "!=")
+        if rlit and not lb:
+            return v_bool(op == "!=")
         if lb:
             return l.copy()
         if rb:
