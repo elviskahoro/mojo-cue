@@ -37,6 +37,8 @@ struct Value(Copyable, Movable):
     var required: List[String]
     var err: String
     var is_default: Bool
+    var user_err: Bool
+    var present_fields: List[String]
     var default_idx: Int
     var pat_labels: List[Value]
     var pat_vals: List[Value]
@@ -63,6 +65,8 @@ struct Value(Copyable, Movable):
         self.required = List[String]()
         self.err = String("")
         self.is_default = False
+        self.user_err = False
+        self.present_fields = List[String]()
         self.default_idx = -1
         self.pat_labels = List[Value]()
         self.pat_vals = List[Value]()
@@ -232,6 +236,13 @@ def v_struct() -> Value:
 def v_bottom(msg: String) -> Value:
     var v = Value(K_BOTTOM)
     v.err = msg.copy()
+    return v.copy()
+
+
+def v_user_bottom(msg: String) -> Value:
+    var v = Value(K_BOTTOM)
+    v.err = msg.copy()
+    v.user_err = True
     return v.copy()
 
 
@@ -727,6 +738,29 @@ def pattern_matches(label: Value, name: String) -> Bool:
     return False
 
 
+def _contains_bottom(v0: Value) raises -> Bool:
+    var stack = List[Value]()
+    stack.append(v0.copy())
+    var steps = 0
+    while len(stack) > 0:
+        var cur = stack[len(stack) - 1].copy()
+        _ = stack.pop()
+        steps += 1
+        if steps > 4000:
+            return False
+        if cur.kind == K_BOTTOM:
+            return True
+        if cur.kind == K_STRUCT:
+            for nm in cur.names:
+                stack.append(cur.vals[nm].copy())
+            for pv2 in cur.pat_vals:
+                stack.append(pv2.copy())
+        elif cur.kind == K_LIST or cur.kind == K_DISJ:
+            for it9 in cur.items:
+                stack.append(it9.copy())
+    return False
+
+
 def apply_patterns(mut st: Value) raises -> Bool:
     # Unify each field with every matching pattern constraint.
     # Returns False (struct replaced by bottom content) on conflict:
@@ -735,6 +769,15 @@ def apply_patterns(mut st: Value) raises -> Bool:
     for pi in range(len(st.pat_labels)):
         var label = st.pat_labels[pi].copy()
         var pval = st.pat_vals[pi].copy()
+        # Alias patterns ([_]~(k, v): ...) are applied by the evaluator
+        # with the alias bound per field; their eagerly evaluated pat_val
+        # contains undefined-alias bottoms and must not be unified here.
+        if pi < len(st.pat_a1) and pi < len(st.pat_a2):
+            var has_alias = (
+                st.pat_a1[pi].byte_length() > 0 or st.pat_a2[pi].byte_length() > 0
+            )
+            if has_alias and _contains_bottom(pval.copy()):
+                continue
         for name in st.names:
             if pattern_matches(label.copy(), name):
                 var u = unify(st.vals[name].copy(), pval.copy())
@@ -759,6 +802,8 @@ def struct_add_pattern(
 
 
 def _closed_allows(st: Value, name: String) -> Bool:
+    if st.open_tail:
+        return True
     if len(st.pat_labels) == 0:
         return False
     # Group patterns by origin struct (pat_groups). A field is allowed iff
@@ -799,6 +844,7 @@ def _closed_allows(st: Value, name: String) -> Bool:
 def _unify_structs(a: Value, b: Value) raises -> Value:
     var out = v_struct()
     out.closed = a.closed or b.closed
+    out.open_tail = a.open_tail or b.open_tail
     for n in a.optional:
         struct_add_optional(out, n)
     for n in b.optional:
@@ -807,6 +853,12 @@ def _unify_structs(a: Value, b: Value) raises -> Value:
         struct_add_required(out, n)
     for n in b.required:
         struct_add_required(out, n)
+    for n in a.present_fields:
+        if n not in out.present_fields:
+            out.present_fields.append(n.copy())
+    for n in b.present_fields:
+        if n not in out.present_fields:
+            out.present_fields.append(n.copy())
     for name in a.names:
         if _name_in(b.names, name):
             var u = unify(a.vals[name].copy(), b.vals[name].copy())
@@ -1004,7 +1056,7 @@ def _validator_detail(fname: String, other: Value) raises -> String:
         if len(parts) >= 2 and _is_digits(parts[len(parts) - 1].copy()):
             return String("")
         return 'ParseAddrPort("' + other.s + '"): unable to parse port'
-    if fname.byte_length() > 12 and String(fname[byte=0:12]) == "math.MultipleOf":
+    if fname.byte_length() > 15 and String(fname[byte=0:15]) == "math.MultipleOf":
         var parts2 = _split_char(fname.copy(), ":")
         if len(parts2) != 2:
             return String("__nv__")
@@ -1061,7 +1113,7 @@ def _validator_detail(fname: String, other: Value) raises -> String:
         if q != Float64(Int(q)):
             return String(other.i) + " is not a multiple of " + parts2[1]
         return String("")
-    if fname.byte_length() > 14 and String(fname[byte=0:14]) == "strings.MinRunes":
+    if fname.byte_length() > 16 and String(fname[byte=0:16]) == "strings.MinRunes":
         var parts3 = _split_char(fname.copy(), ":")
         if len(parts3) != 2 or other.kind != K_STRING:
             return "not a string of at least the minimum runes"
@@ -1075,7 +1127,7 @@ def _validator_detail(fname: String, other: Value) raises -> String:
         if cnt >= need:
             return String("")
         return "string too short"
-    if fname.byte_length() > 14 and String(fname[byte=0:14]) == "strings.MaxRunes":
+    if fname.byte_length() > 16 and String(fname[byte=0:16]) == "strings.MaxRunes":
         var parts4 = _split_char(fname.copy(), ":")
         if len(parts4) != 2 or other.kind != K_STRING:
             return "not a string of at most the maximum runes"
@@ -1149,6 +1201,54 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
         if b.kind == K_FUNC:
             fname = b.s.copy()
             other = a.copy()
+        if fname == "matchN" or (
+            fname.byte_length() > 7 and String(fname[byte=0:7]) == "matchN:"
+        ):
+            var fval = a.copy() if a.kind == K_FUNC else b.copy()
+            var matched = 0
+            for sch in fval.items:
+                var u2 = unify(other.copy(), sch.copy())
+                if u2.kind == K_BOTTOM:
+                    continue
+                var req_ok = True
+                if sch.kind == K_STRUCT and u2.kind == K_STRUCT:
+                    for rn in sch.required:
+                        if rn not in u2.vals:
+                            req_ok = False
+                            break
+                        var rv = u2.vals[rn].copy()
+                        if rv.kind == K_KIND or rv.kind == K_TOP or rv.kind == K_BOUND:
+                            req_ok = False
+                            break
+                if req_ok:
+                    matched += 1
+            var op = String(
+                fname[byte = 7 : fname.byte_length()]
+            ) if fname.byte_length() > 7 else String("==")
+            var okm = False
+            if op == "&":
+                okm = matched > fval.i and matched <= Int(fval.f)
+            elif op == ">":
+                okm = matched > fval.i
+            elif op == "<":
+                okm = matched < fval.i
+            elif op == "<=":
+                okm = matched <= fval.i
+            elif op == "==":
+                okm = matched == fval.i
+            else:
+                okm = matched >= fval.i
+            if okm:
+                return other.copy()
+            return v_bottom(
+                "invalid value "
+                + describe(other.copy())
+                + " (does not satisfy matchN): matches "
+                + String(matched)
+                + " of "
+                + String(fval.i)
+                + " required patterns"
+            )
         var detail = _validator_detail(fname.copy(), other.copy())
         if detail == "__nv__":
             return v_bottom(
@@ -1282,6 +1382,25 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
                     joined += "; "
                 joined += pair_errs[pi2]
             return v_bottom(emsg + ": " + joined.copy())
+        # Dedup identical results (repeated pattern application and
+        # disjunct pairs like (1,1) otherwise duplicate members).
+        var deduped = List[Value]()
+        var old_to_new = List[Int]()
+        for ri in range(len(results)):
+            var found_at = -1
+            var rc = to_cue(results[ri].copy())
+            for di in range(len(deduped)):
+                if to_cue(deduped[di].copy()) == rc:
+                    found_at = di
+                    break
+            if found_at < 0:
+                deduped.append(results[ri].copy())
+                old_to_new.append(len(deduped) - 1)
+            else:
+                old_to_new.append(found_at)
+        if def_idx >= 0:
+            def_idx = old_to_new[def_idx]
+        results = deduped.copy()
         if len(results) == 1 and def_idx < 0:
             return results[0].copy()
         if len(results) == 1:

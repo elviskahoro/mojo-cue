@@ -15,6 +15,7 @@ from .value import (
     to_json,
     describe,
     v_top,
+    v_user_bottom,
 )
 from .value import struct_has, struct_get, to_cue, kind_name
 from .regex import Regex
@@ -555,13 +556,13 @@ def _hex_decode(text: String) raises -> String:
 def eval_stdlib_func(name: String, args: List[Value]) raises -> Value:
     if name == "error":
         if len(args) == 0:
-            return v_bottom("error")
+            return v_user_bottom("error")
         var av = args[0].copy()
         if av.kind == K_BOTTOM:
             return av.copy()
         if av.kind == K_STRING:
-            return v_bottom(av.s.copy())
-        return v_bottom(describe(av.copy()))
+            return v_user_bottom(av.s.copy())
+        return v_user_bottom(describe(av.copy()))
     # ---- list ----
     if name == "list.Sort":
         var lv = _arg(args.copy(), 0, name.copy())

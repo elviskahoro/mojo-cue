@@ -27,7 +27,17 @@ from .ast import F_PATTERN, F_IMPORT, F_PACKAGE
 from .value import Value, K_NULL, K_BOOL, K_INT, K_FLOAT, K_STRING, K_BYTES
 from .value import K_LIST, K_STRUCT, K_DISJ, K_BOTTOM, K_KIND, K_TOP, K_BOUND
 from .value import v_null, v_bool, v_int, v_float, v_string, v_bytes, v_list
-from .value import v_struct, v_bottom, v_kind, v_top, v_disj, unify, v_bound, v_func
+from .value import (
+    v_struct,
+    v_bottom,
+    v_kind,
+    v_top,
+    v_disj,
+    unify,
+    v_bound,
+    v_func,
+    v_user_bottom,
+)
 from .value import struct_has, struct_get, struct_set, struct_add_optional
 from .value import struct_add_required, describe, is_concrete, to_cue, kind_name
 from .value import (
@@ -348,11 +358,74 @@ def _merge_disj(lhs: Value, rhs: Value) raises -> Value:
         opts.append(v.copy())
     for v in _disj_alternatives(rhs):
         opts.append(v.copy())
-    var def_idx = -1
-    for i in range(len(opts)):
-        if opts[i].is_default:
-            def_idx = i
+    # Drop plain error disjuncts when a non-error alternative remains
+    # (Go eliminates them); error() user errors are kept so a later
+    # unification failure can report them.
+    var has_nonbottom = False
+    for oi0 in range(len(opts)):
+        if opts[oi0].kind != K_BOTTOM:
+            has_nonbottom = True
             break
+    if has_nonbottom:
+        var kept_opts = List[Value]()
+        for oi1 in range(len(opts)):
+            if opts[oi1].kind == K_BOTTOM and not opts[oi1].user_err:
+                continue
+            kept_opts.append(opts[oi1].copy())
+        opts = kept_opts.copy()
+    # Dedup identical non-bottom alternatives, merging default marks.
+    var dedup_opts = List[Value]()
+    for oi in range(len(opts)):
+        var o = opts[oi].copy()
+        if o.kind == K_BOTTOM:
+            dedup_opts.append(o.copy())
+            continue
+        var oc = to_cue(o.copy())
+        var found2 = -1
+        for di2 in range(len(dedup_opts)):
+            if (
+                dedup_opts[di2].kind != K_BOTTOM
+                and to_cue(dedup_opts[di2].copy()) == oc
+            ):
+                found2 = di2
+                break
+        if found2 >= 0:
+            if o.is_default:
+                dedup_opts[found2].is_default = True
+            continue
+        dedup_opts.append(o.copy())
+    opts = dedup_opts.copy()
+    # Top-level defaults of the two operands take precedence: if the
+    # operand had an explicit default, the result default is that member
+    # (or none if it was dropped/deduped away).
+    var lhs_def_cue = String("")
+    var rhs_def_cue = String("")
+    var has_lhs_def = False
+    var has_rhs_def = False
+    if lhs.kind == K_DISJ and lhs.default_idx >= 0 and lhs.default_idx < len(lhs.items):
+        has_lhs_def = True
+        lhs_def_cue = to_cue(lhs.items[lhs.default_idx].copy())
+    elif lhs.kind != K_DISJ and lhs.is_default:
+        has_lhs_def = True
+        lhs_def_cue = to_cue(lhs.copy())
+    if rhs.kind == K_DISJ and rhs.default_idx >= 0 and rhs.default_idx < len(rhs.items):
+        has_rhs_def = True
+        rhs_def_cue = to_cue(rhs.items[rhs.default_idx].copy())
+    elif rhs.kind != K_DISJ and rhs.is_default:
+        has_rhs_def = True
+        rhs_def_cue = to_cue(rhs.copy())
+    var def_idx = -1
+    if has_lhs_def or has_rhs_def:
+        var want = lhs_def_cue.copy() if has_lhs_def else rhs_def_cue.copy()
+        for i in range(len(opts)):
+            if opts[i].kind != K_BOTTOM and to_cue(opts[i].copy()) == want:
+                def_idx = i
+                break
+    else:
+        for i in range(len(opts)):
+            if opts[i].is_default:
+                def_idx = i
+                break
     if len(opts) == 0:
         return v_bottom("empty disjunction")
     if len(opts) == 1:
@@ -778,7 +851,7 @@ def _index(base: Value, idx: Value) raises -> Value:
 
 def _close_deep(v: Value) raises -> Value:
     var out = v.copy()
-    if out.kind == K_STRUCT:
+    if out.kind == K_STRUCT and not out.open_tail:
         out.closed = True
         for pi in range(len(out.pat_closed)):
             out.pat_closed[pi] = True
@@ -837,6 +910,136 @@ def _barg_from(v: Value) -> Value:
     return v.copy()
 
 
+def _is_present_field(st: Value, name: String) -> Bool:
+    return name in st.present_fields
+
+
+def _eval_exists(e0: Expr, env: Env) raises -> Value:
+    var err_arg = (
+        "exists: argument must be a field reference, selector, or index expression"
+    )
+    var step_names = List[String]()
+    var step_is_idx = List[Bool]()
+    var step_ints = List[Int]()
+    var cur_e = e0.copy()
+    while cur_e.kind == E_SELECT or cur_e.kind == E_INDEX:
+        if cur_e.kind == E_SELECT:
+            step_names.insert(0, cur_e.sval.copy())
+            step_is_idx.insert(0, False)
+            step_ints.insert(0, -1)
+            cur_e = cur_e.children[0].copy()
+        else:
+            var idxv = eval_expr(cur_e.children[1].copy(), env.copy())
+            if idxv.kind == K_INT:
+                step_names.insert(0, String(""))
+                step_is_idx.insert(0, True)
+                step_ints.insert(0, idxv.i)
+            elif idxv.kind == K_STRING:
+                step_names.insert(0, idxv.s.copy())
+                step_is_idx.insert(0, False)
+                step_ints.insert(0, -1)
+            else:
+                return v_bottom(err_arg)
+            cur_e = cur_e.children[0].copy()
+    var cur = v_top()
+    var self_ctx = False
+    if cur_e.kind == E_IDENT:
+        var nm0 = cur_e.sval.copy()
+        var found_scope = -1
+        var i2 = len(env) - 1
+        while i2 >= 0:
+            if nm0 in env[i2]:
+                found_scope = i2
+                break
+            i2 -= 1
+        if found_scope < 0:
+            return v_bottom(err_arg)
+        var sc = env[found_scope].copy()
+        if "self" in sc and sc["self"].kind == K_STRUCT:
+            var selfv = sc["self"].copy()
+            if nm0 in selfv.names or nm0 in selfv.optional or nm0 in selfv.required:
+                step_names.insert(0, nm0.copy())
+                step_is_idx.insert(0, False)
+                step_ints.insert(0, -1)
+                cur = selfv.copy()
+                self_ctx = True
+        if not self_ctx:
+            cur = sc[nm0].copy()
+    elif cur_e.kind == E_CALL or cur_e.kind == E_BINARY or cur_e.kind == E_INTERP:
+        return v_bottom(err_arg)
+    else:
+        cur = eval_expr(cur_e.copy(), env.copy())
+        if cur.kind == K_BOTTOM:
+            return cur.copy()
+        if len(step_names) == 0:
+            return v_bottom(err_arg)
+    if cur.kind == K_DISJ:
+        cur = _barg_from(cur.copy())
+    for si in range(len(step_names)):
+        var final = si == len(step_names) - 1
+        var sname = step_names[si].copy()
+        var is_idx = step_is_idx[si]
+        var ival = step_ints[si]
+        if cur.kind == K_DISJ:
+            cur = _barg_from(cur.copy())
+        if is_idx:
+            if cur.kind == K_LIST:
+                if ival >= 0 and ival < len(cur.items):
+                    cur = cur.items[ival].copy()
+                    continue
+                if cur.open_tail:
+                    return v_bool(False)
+                return v_bottom("exists: index " + String(ival) + " out of range")
+            return v_bottom("exists: cannot index non-struct/list value")
+        # field step
+        if cur.kind == K_TOP:
+            return v_bool(False)
+        if cur.kind == K_KIND and cur.s == "struct":
+            return v_bool(False)
+        if cur.kind != K_STRUCT:
+            return v_bottom(
+                "exists: value of type "
+                + kind_name(cur.kind)
+                + " can never have members"
+            )
+        if _is_present_field(cur.copy(), sname):
+            cur = cur.vals[sname].copy()
+            continue
+        var in_opt = sname in cur.optional
+        var in_req = sname in cur.required
+        if in_opt and sname not in cur.present_fields:
+            if final:
+                return v_bool(False)
+            return v_bottom("cannot reference optional field: " + sname.copy())
+        if in_req and sname not in cur.present_fields:
+            if final:
+                return v_bool(False)
+            return v_bottom("undefined field: " + sname.copy())
+        if sname in cur.vals and not in_opt and not in_req:
+            # declared field not tracked in present_fields (e.g. from
+            # comprehensions over older paths): treat as present
+            cur = cur.vals[sname].copy()
+            continue
+        var admitted = False
+        for pl in cur.pat_labels:
+            if pattern_matches(pl.copy(), sname):
+                admitted = True
+                break
+        if admitted or cur.open_tail:
+            if final:
+                return v_bool(False)
+            cur = v_top()
+            continue
+        if cur.closed:
+            return v_bottom(
+                "exists: field " + sname.copy() + " not allowed by closed struct"
+            )
+        if final:
+            return v_bool(False)
+        return v_bottom("undefined field: " + sname.copy())
+    return v_bool(True)
+
+
 def _eval_call(e: Expr, env: Env) raises -> Value:
     var name = e.sval
     if name.byte_length() == 0:
@@ -852,7 +1055,7 @@ def _eval_call(e: Expr, env: Env) raises -> Value:
                 + ")"
             )
         if callee.s == "error" and len(e.args) == 1 and e.args[0].kind == E_INTERP:
-            return v_bottom(_render_interp_lenient(e.args[0].copy(), env.copy()))
+            return v_user_bottom(_render_interp_lenient(e.args[0].copy(), env.copy()))
         var fargs = List[Value]()
         for aexpr in e.args:
             var av = eval_expr(aexpr.copy(), env.copy())
@@ -865,13 +1068,13 @@ def _eval_call(e: Expr, env: Env) raises -> Value:
             return v_bottom("error expects 1 argument")
         var aexpr0 = e.args[0].copy()
         if aexpr0.kind == E_INTERP:
-            return v_bottom(_render_interp_lenient(aexpr0.copy(), env.copy()))
+            return v_user_bottom(_render_interp_lenient(aexpr0.copy(), env.copy()))
         var av0 = eval_expr(aexpr0.copy(), env.copy())
         if av0.kind == K_BOTTOM:
             return av0.copy()
         if av0.kind == K_STRING or av0.kind == K_BYTES:
-            return v_bottom(av0.s.copy())
-        return v_bottom(describe(av0.copy()))
+            return v_user_bottom(av0.s.copy())
+        return v_user_bottom(describe(av0.copy()))
     if name == "close":
         if len(e.args) != 1:
             return v_bottom("close expects 1 argument")
@@ -988,6 +1191,96 @@ def _eval_call(e: Expr, env: Env) raises -> Value:
         if name == "quo":
             return v_float(Float64(iq))
         return v_float(af2 - Float64(iq) * bf)
+    if name == "exists":
+        if len(e.args) != 1:
+            return v_bottom("exists expects 1 argument")
+        return _eval_exists(e.args[0].copy(), env.copy())
+    if name == "countN":
+        if len(e.args) != 2:
+            return v_bottom("countN expects 2 arguments")
+        var boundv = eval_expr(e.args[0].copy(), env.copy())
+        var listv = eval_expr(e.args[1].copy(), env.copy())
+        if listv.kind == K_BOTTOM:
+            return listv.copy()
+        if listv.kind != K_LIST:
+            return v_bottom("countN expects a list of predicates")
+        var cnt = 0
+        for itv in listv.items:
+            if itv.kind == K_BOTTOM:
+                return itv.copy()
+            if itv.kind == K_BOOL and itv.b:
+                cnt += 1
+        var okc = False
+        if boundv.kind == K_INT:
+            okc = cnt == boundv.i
+        elif boundv.kind == K_BOUND and len(boundv.items) > 0:
+            var tgt = boundv.items[0].copy()
+            var tv = tgt.i if tgt.kind == K_INT else Int(tgt.f)
+            if boundv.s == ">=":
+                okc = cnt >= tv
+            elif boundv.s == "<=":
+                okc = cnt <= tv
+            elif boundv.s == ">":
+                okc = cnt > tv
+            elif boundv.s == "<":
+                okc = cnt < tv
+            elif boundv.s == "==":
+                okc = cnt == tv
+        if okc:
+            return v_bool(True)
+        return v_bottom(
+            "countN: count "
+            + String(cnt)
+            + " does not satisfy bound "
+            + describe(boundv.copy())
+        )
+    if name == "matchN":
+        if len(e.args) != 2:
+            return v_bottom("matchN expects 2 arguments")
+        var nv4 = eval_expr(e.args[0].copy(), env.copy())
+        var schemas = eval_expr(e.args[1].copy(), env.copy())
+        if nv4.kind == K_BOTTOM:
+            return nv4.copy()
+        if schemas.kind == K_BOTTOM:
+            return schemas.copy()
+        if schemas.kind != K_LIST:
+            return v_bottom(
+                "invalid argument (does not satisfy matchN): matchN expects (int, list)"
+            )
+        var mf = v_func("matchN")
+        if nv4.kind == K_INT:
+            mf.i = nv4.i
+        elif nv4.kind == K_BOUND and len(nv4.items) > 0:
+            if nv4.s == "&":
+                var lo4 = 0
+                var hi4 = 0
+                for sub4 in nv4.items:
+                    var st4 = sub4.items[0].copy()
+                    var tv4 = st4.i if st4.kind == K_INT else Int(st4.f)
+                    if sub4.s == ">" or sub4.s == ">=":
+                        lo4 = tv4
+                    elif sub4.s == "<" or sub4.s == "<=":
+                        hi4 = tv4
+                mf = v_func("matchN:&")
+                mf.i = lo4
+                mf.f = Float64(hi4)
+                for sch3 in schemas.items:
+                    mf.items.append(sch3.copy())
+                return mf.copy()
+            var tgt4 = nv4.items[0].copy()
+            mf.i = tgt4.i if tgt4.kind == K_INT else Int(tgt4.f)
+            mf = v_func("matchN:" + nv4.s.copy())
+            mf.i = tgt4.i if tgt4.kind == K_INT else Int(tgt4.f)
+            for sch3 in schemas.items:
+                mf.items.append(sch3.copy())
+            return mf.copy()
+        else:
+            return v_bottom(
+                "invalid argument (does not satisfy matchN): matchN expects (int, list)"
+            )
+        for sch2 in schemas.items:
+            mf.items.append(sch2.copy())
+        return mf.copy()
     if name == "isValid":
         if len(e.args) != 1:
             return v_bool(False)
@@ -1023,7 +1316,6 @@ def _eval_call(e: Expr, env: Env) raises -> Value:
     return v_bottom("unsupported call " + name)
 
 
-
 def _node_count_over(v: Value, budget: Int) raises -> Bool:
     # True if the value tree has more than `budget` nodes (bounded walk).
     # Structural cycles (a: a) double the snapshot size every fixpoint
@@ -1048,6 +1340,7 @@ def _node_count_over(v: Value, budget: Int) raises -> Bool:
             if cur.kind == K_LIST and cur.open_tail:
                 stack.append(tail_value(cur.copy()))
     return False
+
 
 def _struct_scope(st: Value, lets: Dict[String, Value]) raises -> Dict[String, Value]:
     var scope = Dict[String, Value]()
@@ -1196,6 +1489,8 @@ def _copy_struct_fields(mut dest: Value, src: Value):
     dest.optional = src.optional.copy()
     dest.required = src.required.copy()
     dest.closed = src.closed
+    dest.open_tail = src.open_tail
+    dest.present_fields = src.present_fields.copy()
     dest.pat_labels = src.pat_labels.copy()
     dest.pat_vals = src.pat_vals.copy()
     dest.pat_groups = src.pat_groups.copy()
@@ -1277,6 +1572,8 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
         ):
             val = _close_deep(val.copy())
         var changed = _set_field(st, fname.copy(), val.copy())
+        if not f.optional and fname not in st.present_fields:
+            st.present_fields.append(fname.copy())
         if fname.byte_length() > 0 and String(fname[byte=0:1]) == "#":
             if struct_has(st, fname):
                 var cur = struct_get(st, fname.copy())
@@ -1285,8 +1582,16 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
         return changed
     if f.kind == F_EMBED:
         if f.value.kind == E_ELLIPSIS:
-            return False  # open marker; structs are open by default
+            if st.kind == K_STRUCT and not st.open_tail:
+                st.open_tail = True
+                return True
+            return False
         var val = eval_expr(f.value.copy(), env.copy())
+        if val.kind == K_BOOL:
+            if val.b:
+                return False
+            struct_set(st, "_", v_bottom("embedded predicate is false"))
+            return True
         var was_closed = val.kind == K_STRUCT and val.closed
         var embed_val = val.copy()
         if was_closed:
@@ -1320,8 +1625,7 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
     if f.kind == F_FOR:
         var r = _comp_scopes(f.copy(), env.copy())
         if not r[0]:
-            st.kind = K_BOTTOM
-            st.err = r[2].err.copy()
+            struct_set(st, "_", r[2].copy())
             return True
         var changed = False
         var body = f.value.fields.copy()
@@ -1337,10 +1641,65 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
     return False
 
 
+def _fp_prefix(v: Value, depth: Int) raises -> String:
+    if v.kind == K_STRUCT:
+        if depth <= 0:
+            return "{...}"
+        var parts = List[String]()
+        for nm in v.names:
+            parts.append(nm.copy() + ":" + _fp_prefix(v.vals[nm].copy(), depth - 1))
+        var joined = String("")
+        for pi in range(len(parts)):
+            if pi > 0:
+                joined += ","
+            joined += parts[pi]
+        return "{" + joined.copy() + "}"
+    if v.kind == K_DISJ:
+        if depth <= 0:
+            return "(...)"
+        var parts2 = List[String]()
+        for it in v.items:
+            parts2.append(_fp_prefix(it.copy(), depth - 1))
+        var joined2 = String("")
+        for pi2 in range(len(parts2)):
+            if pi2 > 0:
+                joined2 += "|"
+            joined2 += parts2[pi2]
+        return "(" + joined2.copy() + ")"
+    if v.kind == K_LIST:
+        if depth <= 0:
+            return "[...]"
+        var parts3 = List[String]()
+        for it3 in v.items:
+            parts3.append(_fp_prefix(it3.copy(), depth - 1))
+        var joined3 = String("")
+        for pi3 in range(len(parts3)):
+            if pi3 > 0:
+                joined3 += ","
+            joined3 += parts3[pi3]
+        return "[" + joined3.copy() + "]"
+    if v.kind == K_INT:
+        return "i" + String(v.i)
+    if v.kind == K_STRING:
+        return "s" + v.s.copy()
+    if v.kind == K_BOTTOM:
+        return "_|_"
+    return "k" + String(v.kind) + ":" + v.s.copy()
+
+
 def _resolve_undefined(v: Value, known: List[String]) raises -> Value:
+    var ancs = List[String]()
+    return _resolve_inner(v.copy(), known.copy(), ancs.copy())
+
+
+def _resolve_inner(
+    v0: Value, known: List[String], ancestors: List[String]
+) raises -> Value:
     # Pure reference cycles (a: b, b: a) converge to bottoms naming known
     # identifiers; CUE resolves them to top. Genuinely undefined names stay.
-    var out = v.copy()
+    # Disjuncts that structurally cycle back to an ancestor struct are
+    # dropped (the ancestor reference is a structural cycle in CUE).
+    var out = v0.copy()
     if out.kind == K_BOTTOM:
         var prefix = "undefined identifier: "
         if (
@@ -1355,22 +1714,69 @@ def _resolve_undefined(v: Value, known: List[String]) raises -> Value:
                     return v_top()
         return out.copy()
     if out.kind == K_STRUCT:
+        var my_prefix5 = _fp_prefix(out.copy(), 5)
+        var my_prefix = _fp_prefix(out.copy(), 3)
+        var my_ancestors = ancestors.copy()
+        my_ancestors.append(my_prefix.copy())
         for nm in out.names:
-            out.vals[nm] = _resolve_undefined(out.vals[nm].copy(), known.copy())
+            if (
+                out.vals[nm].kind == K_STRUCT
+                and _fp_prefix(out.vals[nm].copy(), 5) == my_prefix5
+            ):
+                out.vals[nm] = v_bottom("structural cycle detected")
+                continue
+            var resolved = _resolve_inner(
+                out.vals[nm].copy(), known.copy(), my_ancestors.copy()
+            )
+            if resolved.kind == K_DISJ and len(resolved.items) > 1:
+                var kept = List[Value]()
+                var new_def = -1
+                for mi in range(len(resolved.items)):
+                    var member = resolved.items[mi].copy()
+                    var mp = _fp_prefix(member.copy(), 3)
+                    var is_ancestor = False
+                    for ap in my_ancestors:
+                        if ap == mp:
+                            is_ancestor = True
+                            break
+                    if is_ancestor:
+                        continue
+                    if mi == resolved.default_idx:
+                        new_def = len(kept)
+                    kept.append(member.copy())
+                if len(kept) == 0:
+                    resolved = v_bottom("structural cycle detected")
+                elif len(kept) == 1:
+                    resolved = kept[0].copy()
+                else:
+                    resolved = v_disj(kept.copy(), new_def)
+            out.vals[nm] = resolved.copy()
         return out.copy()
     if out.kind == K_LIST:
         for i in range(len(out.items)):
-            out.items[i] = _resolve_undefined(out.items[i].copy(), known.copy())
+            out.items[i] = _resolve_inner(
+                out.items[i].copy(), known.copy(), ancestors.copy()
+            )
         return out.copy()
     if out.kind == K_DISJ:
         for i in range(len(out.items)):
-            out.items[i] = _resolve_undefined(out.items[i].copy(), known.copy())
+            out.items[i] = _resolve_inner(
+                out.items[i].copy(), known.copy(), ancestors.copy()
+            )
         return out.copy()
     return out.copy()
 
 
-
 def _fingerprint(v: Value) raises -> String:
+    var budget = List[Int]()
+    budget.append(4096)
+    return _fingerprint_rec(v.copy(), budget)
+
+
+def _fingerprint_rec(v: Value, mut budget: List[Int]) raises -> String:
+    if len(budget) == 0 or budget[0] <= 0:
+        return "~"
+    budget[0] -= 1
     # Structural serialization for fixpoint convergence. Pattern snapshot
     # lists are excluded: recursive pattern defs (#nesting) grow their
     # stored snapshot by one level per iteration without changing the
@@ -1378,7 +1784,7 @@ def _fingerprint(v: Value) raises -> String:
     if v.kind == K_STRUCT:
         var parts = List[String]()
         for nm in v.names:
-            parts.append(nm.copy() + "=" + _fingerprint(v.vals[nm].copy()))
+            parts.append(nm.copy() + "=" + _fingerprint_rec(v.vals[nm].copy(), budget))
         var joined = String("")
         for pi in range(len(parts)):
             if pi > 0:
@@ -1395,18 +1801,20 @@ def _fingerprint(v: Value) raises -> String:
     if v.kind == K_LIST:
         var parts2 = List[String]()
         for it in v.items:
-            parts2.append(_fingerprint(it.copy()))
+            parts2.append(_fingerprint_rec(it.copy(), budget))
         var joined2 = String("")
         for pi2 in range(len(parts2)):
             if pi2 > 0:
                 joined2 += ","
             joined2 += parts2[pi2]
-        var tail_s = _fingerprint(tail_value(v.copy())) if v.open_tail else String("")
+        var tail_s = _fingerprint_rec(
+            tail_value(v.copy()), budget
+        ) if v.open_tail else String("")
         return "[" + joined2.copy() + ";..." + tail_s.copy() + "]"
     if v.kind == K_DISJ:
         var parts3 = List[String]()
         for it3 in v.items:
-            parts3.append(_fingerprint(it3.copy()))
+            parts3.append(_fingerprint_rec(it3.copy(), budget))
         var joined3 = String("")
         for pi3 in range(len(parts3)):
             if pi3 > 0:
@@ -1418,7 +1826,7 @@ def _fingerprint(v: Value) raises -> String:
     if v.kind == K_BOUND:
         var parts4 = List[String]()
         for it4 in v.items:
-            parts4.append(_fingerprint(it4.copy()))
+            parts4.append(_fingerprint_rec(it4.copy(), budget))
         var joined4 = String("")
         for pi4 in range(len(parts4)):
             if pi4 > 0:
@@ -1439,6 +1847,7 @@ def _fingerprint(v: Value) raises -> String:
         return "n"
     return "k" + v.s.copy() + ":" + String(v.kind)
 
+
 def eval_struct(fields: List[Field], env: Env) raises -> Value:
     # Fresh struct per iteration: a bottom produced by an early iteration
     # (e.g. a forward reference not yet in scope) must not stick via
@@ -1449,6 +1858,7 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
         var scope = _struct_scope(st, lets)
         var local = _env_with(env, scope)
         var next_st = v_struct()
+        var pending_disj = v_top()
         var next_lets = Dict[String, Value]()
         for name in lets:
             next_lets[name] = lets[name].copy()
@@ -1456,8 +1866,32 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
             if f.kind == F_FIELD and f.is_let:
                 var nv = eval_expr(f.value.copy(), local.copy())
                 next_lets[f.name] = nv.copy()
+            elif f.kind == F_EMBED and f.value.kind != E_ELLIPSIS:
+                var ev = eval_expr(f.value.copy(), local.copy())
+                if ev.kind == K_DISJ:
+                    pending_disj = unify(pending_disj.copy(), ev.copy())
+                elif ev.kind == K_FUNC and len(fields) == 1:
+                    next_st.kind = K_FUNC
+                    next_st.s = ev.s.copy()
+                    next_st.i = ev.i
+                    next_st.f = ev.f
+                    next_st.items = ev.items.copy()
+                else:
+                    _ = _apply_field(next_st, f.copy(), local.copy())
             else:
                 _ = _apply_field(next_st, f.copy(), local.copy())
+                if (
+                    f.kind == F_FIELD
+                    and f.label_expr.kind != E_NULL
+                    and f.name.byte_length() > 0
+                    and f.name != "_"
+                ):
+                    var lv2 = eval_expr(f.label_expr.copy(), local.copy())
+                    var picked3 = _barg_from(lv2.copy())
+                    if picked3.kind == K_STRING and picked3.s in next_st.vals:
+                        next_lets[f.name.copy()] = next_st.vals[picked3.s].copy()
+        if pending_disj.kind != K_TOP:
+            next_st = unify(next_st.copy(), pending_disj.copy())
         var same_st = _fingerprint(next_st.copy()) == _fingerprint(st.copy())
         var same_lets = len(next_lets) == len(lets)
         if same_lets:

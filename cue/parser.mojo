@@ -42,6 +42,11 @@ def _is_builtin_name(name: String) -> Bool:
     builtins.append("quo")
     builtins.append("rem")
     builtins.append("isConcrete")
+    builtins.append("isValid")
+    builtins.append("error")
+    builtins.append("exists")
+    builtins.append("countN")
+    builtins.append("matchN")
     for b in builtins:
         if name == b:
             return True
@@ -334,6 +339,14 @@ struct Parser(Copyable, Movable):
         self.expect(T_RPAREN, "')' after label aliases")
         return (a1.copy(), a2.copy())
 
+    def _parse_decl_or_expr(mut self) raises -> Expr:
+        if self._looks_like_decl():
+            var d = self.parse_decl()
+            var one = List[Field]()
+            one.append(d.copy())
+            return expr_struct(one.copy())
+        return self.parse_expr()
+
     def _try_pattern_decl(mut self) raises -> Tuple[Bool, Field]:
         var save = self.pos
         try:
@@ -349,7 +362,7 @@ struct Parser(Copyable, Movable):
                 self.pos = save
                 return (False, field_embed(expr_null()))
             _ = self.advance()
-            var v = self.parse_expr()
+            var v = self._parse_decl_or_expr()
             var pf = field_pattern(label.copy(), v.copy())
             pf.name = aliases[0].copy()
             pf.var_name = aliases[1].copy()
@@ -369,7 +382,7 @@ struct Parser(Copyable, Movable):
                 self.pos = save
                 return (False, field_embed(expr_null()))
             _ = self.advance()
-            var v = self.parse_expr()
+            var v = self._parse_decl_or_expr()
             var cf2 = field_computed_label(label.copy(), v.copy())
             cf2.name = aliases2[0].copy()
             cf2.var_name = aliases2[1].copy()
