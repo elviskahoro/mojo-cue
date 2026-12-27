@@ -66,5 +66,5 @@ tasks:
     use: [code, pixi, build-tools, pixi-install]
     timeout: 25m
     runner:
-      memory: 16Gi
+      memory: 16GB
     run: cd packages/mojo-cue && pixi run test 2>&1 | tee test-output.txt; true
