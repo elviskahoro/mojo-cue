@@ -6,7 +6,7 @@
 from .value import Value, K_STRING, K_BYTES, K_INT, K_FLOAT, K_LIST, K_STRUCT
 from .value import _scalar_of
 from .value import pattern_matches, _closed_allows
-from .value import K_DISJ, K_BOOL, K_BOTTOM, K_NULL
+from .value import K_DISJ, K_BOOL, K_BOTTOM, K_NULL, K_KIND, K_TOP, K_BOUND
 from .value import v_func, v_struct, v_int, v_float, v_string, v_bytes, v_list
 from .value import (
     v_bool,
@@ -775,7 +775,13 @@ def eval_stdlib_func(name: String, args: List[Value]) raises -> Value:
     if name == "strings.Split" or name == "strings.SplitAfter":
         var s = _sarg(args.copy(), 0, name.copy())
         var sep = _sarg(args.copy(), 1, name.copy())
-        if _bad(_arg(args.copy(), 0, name.copy())):
+        var a0k = _arg(args.copy(), 0, name.copy())
+        if a0k.kind == K_KIND or a0k.kind == K_TOP or a0k.kind == K_BOUND:
+            return v_bottom(
+                "error in call to strings.Split: non-concrete value "
+                + describe(a0k.copy())
+            )
+        if _bad(a0k.copy()):
             return v_bottom(
                 "error in call to strings.Split: argument must be a concrete string"
             )

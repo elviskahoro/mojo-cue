@@ -24,6 +24,7 @@ from .regex import Regex
 from .stdlib import stdlib_package, eval_stdlib_func
 from .value import K_FUNC
 from .value import _scalar_of
+from .value import _is_temporal_bottom
 from .value import _join
 from .value import _unify_structs
 from .ast import F_PATTERN, F_IMPORT, F_PACKAGE
@@ -1565,6 +1566,8 @@ def _comp_scopes(
     var it = eval_expr(clause.cond.copy(), env.copy())
     var scopes = List[Dict[String, Value]]()
     if it.kind == K_BOTTOM:
+        if _is_temporal_bottom(it.copy()):
+            return (True, scopes.copy(), v_top())
         return (False, scopes.copy(), it.copy())
     if it.kind == K_LIST:
         for i in range(len(it.items)):
