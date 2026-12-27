@@ -168,10 +168,19 @@ struct Regex(Movable):
                     var cp = Int(s[pos])
                     var w = 1
                     if cp >= 0xF0 and pos + 3 < len(s):
-                        cp = ((cp & 7) << 18) | ((Int(s[pos + 1]) & 63) << 12) | ((Int(s[pos + 2]) & 63) << 6) | (Int(s[pos + 3]) & 63)
+                        cp = (
+                            ((cp & 7) << 18)
+                            | ((Int(s[pos + 1]) & 63) << 12)
+                            | ((Int(s[pos + 2]) & 63) << 6)
+                            | (Int(s[pos + 3]) & 63)
+                        )
                         w = 4
                     elif cp >= 0xE0 and pos + 2 < len(s):
-                        cp = ((cp & 15) << 12) | ((Int(s[pos + 1]) & 63) << 6) | (Int(s[pos + 2]) & 63)
+                        cp = (
+                            ((cp & 15) << 12)
+                            | ((Int(s[pos + 1]) & 63) << 6)
+                            | (Int(s[pos + 2]) & 63)
+                        )
                         w = 3
                     elif cp >= 0xC0 and pos + 1 < len(s):
                         cp = ((cp & 31) << 6) | (Int(s[pos + 1]) & 63)
@@ -220,7 +229,12 @@ struct Regex(Movable):
 
 
 def _is_word(c: Int) -> Bool:
-    return (c >= 48 and c <= 57) or (c >= 65 and c <= 90) or (c >= 97 and c <= 122) or c == 95
+    return (
+        (c >= 48 and c <= 57)
+        or (c >= 65 and c <= 90)
+        or (c >= 97 and c <= 122)
+        or c == 95
+    )
 
 
 struct _RParser:
@@ -437,7 +451,11 @@ struct _RParser:
                     continue
                 lo = 10 if e == 110 else (9 if e == 116 else (13 if e == 114 else e))
             var hi = lo
-            if self.peek() == 45 and self.i + 1 < len(self.s) and self.s[self.i + 1] != 93:
+            if (
+                self.peek() == 45
+                and self.i + 1 < len(self.s)
+                and self.s[self.i + 1] != 93
+            ):
                 self.i += 1
                 hi = self.peek()
                 self.i += 1

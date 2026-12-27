@@ -210,21 +210,23 @@ struct Lexer(Copyable, Movable):
                 break
             _ = self.bump()
         if end < 0:
-            raise Error("unterminated triple-quoted string at line " + String(self.line))
+            raise Error(
+                "unterminated triple-quoted string at line " + String(self.line)
+            )
         var raw = self.slice_string(start, end)
         if raw.byte_length() > 0 and String(raw[byte=0:1]) == "\n":
-            raw = String(raw[byte=1:raw.byte_length()])
+            raw = String(raw[byte = 1 : raw.byte_length()])
         # Dedent by the closing line's indentation.
         var last_nl = -1
         for i in range(raw.byte_length()):
-            if String(raw[byte=i:i + 1]) == "\n":
+            if String(raw[byte = i : i + 1]) == "\n":
                 last_nl = i
         var indent = String("")
         if last_nl >= 0:
-            var suffix = String(raw[byte=last_nl + 1:raw.byte_length()])
+            var suffix = String(raw[byte = last_nl + 1 : raw.byte_length()])
             var all_ws = True
             for i in range(suffix.byte_length()):
-                var ch = String(suffix[byte=i:i + 1])
+                var ch = String(suffix[byte = i : i + 1])
                 if ch != " " and ch != "\t":
                     all_ws = False
             if all_ws:
@@ -235,19 +237,22 @@ struct Lexer(Copyable, Movable):
             var at_line_start = True
             var i2 = 0
             while i2 < text.byte_length():
-                if at_line_start and String(text[byte=i2:i2 + 1]) == indent[byte=0:1]:
+                if (
+                    at_line_start
+                    and String(text[byte = i2 : i2 + 1]) == indent[byte=0:1]
+                ):
                     var matched = True
                     for j in range(indent.byte_length()):
                         if i2 + j >= text.byte_length() or String(
-                            text[byte=i2 + j:i2 + j + 1]
-                        ) != String(indent[byte=j:j + 1]):
+                            text[byte = i2 + j : i2 + j + 1]
+                        ) != String(indent[byte = j : j + 1]):
                             matched = False
                             break
                     if matched:
                         i2 += indent.byte_length()
                         at_line_start = False
                         continue
-                var ch2 = String(text[byte=i2:i2 + 1])
+                var ch2 = String(text[byte = i2 : i2 + 1])
                 out2 += ch2
                 at_line_start = ch2 == "\n"
                 i2 += 1
@@ -256,9 +261,9 @@ struct Lexer(Copyable, Movable):
         var out3 = String("")
         var i3 = 0
         while i3 < text.byte_length():
-            var ch3 = String(text[byte=i3:i3 + 1])
+            var ch3 = String(text[byte = i3 : i3 + 1])
             if ch3 == "\\" and i3 + 1 < text.byte_length():
-                var e = String(text[byte=i3 + 1:i3 + 2])
+                var e = String(text[byte = i3 + 1 : i3 + 2])
                 if e == "n":
                     out3 += chr(10)
                     i3 += 2
@@ -272,9 +277,7 @@ struct Lexer(Copyable, Movable):
                     var cp = 0
                     for k in range(4):
                         if i3 + 2 + k < text.byte_length():
-                            cp = cp * 16 + _hex_val(
-                                Int(text.as_bytes()[i3 + 2 + k])
-                            )
+                            cp = cp * 16 + _hex_val(Int(text.as_bytes()[i3 + 2 + k]))
                     out3 += chr(cp)
                     i3 += 6
                 else:

@@ -383,7 +383,7 @@ struct Parser(Copyable, Movable):
                 cur = String("")
                 in_interp = False
             else:
-                cur += String(text[byte=i:i + 1])
+                cur += String(text[byte = i : i + 1])
         if in_interp:
             raise Error("unterminated interpolation in string")
         if cur.byte_length() > 0:
