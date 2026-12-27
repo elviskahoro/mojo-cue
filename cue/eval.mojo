@@ -6,13 +6,15 @@
 from .ast import Expr, Field, E_INT, E_FLOAT, E_STRING, E_BOOL, E_NULL
 from .ast import E_IDENT, E_STRUCT, E_LIST, E_BINARY, E_UNARY, E_SELECT
 from .ast import E_INDEX, E_CALL, E_DEFAULT, F_FIELD, F_EMBED, F_IF, F_FOR
-from .ast import E_BYTES, E_BOUND
+from .ast import E_BYTES, E_BOUND, E_COMP, E_ELLIPSIS, E_ALIAS
+from .ast import F_PATTERN
 from .value import Value, K_NULL, K_BOOL, K_INT, K_FLOAT, K_STRING, K_BYTES
 from .value import K_LIST, K_STRUCT, K_DISJ, K_BOTTOM, K_KIND, K_TOP, K_BOUND
 from .value import v_null, v_bool, v_int, v_float, v_string, v_bytes, v_list
 from .value import v_struct, v_bottom, v_kind, v_top, v_disj, unify, v_bound
 from .value import struct_has, struct_get, struct_set, struct_add_optional
 from .value import struct_add_required, describe, is_concrete, to_cue
+from .value import struct_add_pattern, apply_patterns, set_tail
 from .parser import parse_source
 
 
@@ -97,9 +99,23 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
         return lookup(e.sval, env)
     if e.kind == E_LIST:
         var items = List[Value]()
+        var open_list = False
+        var tail_val = v_top()
         for el in e.elems:
+            if el.kind == E_ELLIPSIS:
+                open_list = True
+                tail_val = eval_expr(el.children[0].copy(), env.copy())
+                break
             items.append(eval_expr(el.copy(), env.copy()))
-        return v_list(items)
+        var lst = v_list(items)
+        if open_list:
+            lst.open_tail = True
+            set_tail(lst, tail_val.copy())
+        return lst.copy()
+    if e.kind == E_COMP:
+        return _eval_comp_all(e.fields.copy(), e.children[0].copy(), env.copy())
+    if e.kind == E_ALIAS:
+        return eval_expr(e.children[0].copy(), env.copy())
     if e.kind == E_STRUCT:
         return eval_struct(e.fields.copy(), env.copy())
     if e.kind == E_DEFAULT:
@@ -178,6 +194,21 @@ def _merge_disj(lhs: Value, rhs: Value) raises -> Value:
 
 def _eval_binary(e: Expr, env: Env) raises -> Value:
     var op = e.sval
+    if op == "&" or op == "|":
+        var left = e.children[0].copy()
+        var right = e.children[1].copy()
+        if left.kind == E_ALIAS or right.kind == E_ALIAS:
+            var alias = left.copy() if left.kind == E_ALIAS else right.copy()
+            var other = right.copy() if left.kind == E_ALIAS else left.copy()
+            var bound_val = eval_expr(alias.children[0].copy(), env.copy())
+            var sc = Dict[String, Value]()
+            sc[alias.sval] = bound_val.copy()
+            var env2 = _env_with(env.copy(), sc.copy())
+            var other_val = eval_expr(other.copy(), env2.copy())
+            if op == "&":
+                return unify(bound_val.copy(), other_val.copy())
+            var merged = _merge_disj(bound_val.copy(), other_val.copy())
+            return merged.copy()
     var l = eval_expr(e.children[0].copy(), env.copy())
     var r = eval_expr(e.children[1].copy(), env.copy())
     if op == "|":
@@ -323,6 +354,93 @@ def _struct_scope(st: Value, lets: Dict[String, Value]) raises -> Dict[String, V
     return scope.copy()
 
 
+def _comp_scopes(
+    clause: Field, env: Env
+) raises -> Tuple[Bool, List[Dict[String, Value]], Value]:
+    var it = eval_expr(clause.cond.copy(), env.copy())
+    var scopes = List[Dict[String, Value]]()
+    if it.kind == K_BOTTOM:
+        return (False, scopes.copy(), it.copy())
+    if it.kind == K_LIST:
+        for i in range(len(it.items)):
+            var sc = Dict[String, Value]()
+            if clause.name.byte_length() > 0:
+                sc[clause.name] = v_int(i)
+            sc[clause.var_name] = it.items[i].copy()
+            scopes.append(sc.copy())
+        return (True, scopes.copy(), v_top())
+    if it.kind == K_STRUCT:
+        for req in it.required:
+            var present = False
+            if struct_has(it, req):
+                var child = it.vals[req].copy()
+                present = (
+                    child.kind != K_KIND
+                    and child.kind != K_TOP
+                    and child.kind != K_BOUND
+                )
+            if not present:
+                return (
+                    False,
+                    scopes.copy(),
+                    v_bottom("missing required field in for comprehension: " + req),
+                )
+        for name in it.names:
+            if name == "_":
+                continue
+            var sc = Dict[String, Value]()
+            if clause.name.byte_length() > 0:
+                sc[clause.name] = v_string(name)
+            sc[clause.var_name] = it.vals[name].copy()
+            scopes.append(sc.copy())
+        return (True, scopes.copy(), v_top())
+    return (
+        False,
+        scopes.copy(),
+        v_bottom("cannot range over " + describe(it.copy()) + " (want list or struct)"),
+    )
+
+
+def _guard_ok(clause: Field, env: Env) raises -> Bool:
+    if clause.guard_expr.kind == E_NULL:
+        return True
+    var g = eval_expr(clause.guard_expr.copy(), env.copy())
+    return g.kind == K_BOOL and g.b
+
+
+def _eval_comp_all(clauses: List[Field], body: Expr, env: Env) raises -> Value:
+    var out = List[Value]()
+    var r = _eval_comp_rec(clauses.copy(), 0, body.copy(), env.copy(), out)
+    if r.kind == K_BOTTOM:
+        return r.copy()
+    return v_list(out.copy())
+
+
+def _eval_comp_rec(
+    clauses: List[Field],
+    idx: Int,
+    body: Expr,
+    env: Env,
+    mut out: List[Value],
+) raises -> Value:
+    if idx >= len(clauses):
+        out.append(eval_expr(body.copy(), env.copy()))
+        return v_top()
+    var clause = clauses[idx].copy()
+    var r = _comp_scopes(clause.copy(), env.copy())
+    if not r[0]:
+        return r[2].copy()
+    var scopes = r[1].copy()
+    for sc in scopes:
+        var env2 = _env_with(env.copy(), sc.copy())
+        if not _guard_ok(clause.copy(), env2.copy()):
+            continue
+        var sub = _eval_comp_rec(clauses.copy(), idx + 1, body.copy(), env2.copy(), out)
+        if sub.kind == K_BOTTOM:
+            return sub.copy()
+    return v_top()
+
+
 def _copy_struct_fields(mut dest: Value, src: Value):
     if src.kind != K_STRUCT:
         return
@@ -332,6 +450,8 @@ def _copy_struct_fields(mut dest: Value, src: Value):
     dest.optional = src.optional.copy()
     dest.required = src.required.copy()
     dest.closed = src.closed
+    dest.pat_labels = src.pat_labels.copy()
+    dest.pat_vals = src.pat_vals.copy()
 
 
 def _set_field(mut st: Value, name: String, val: Value) raises -> Bool:
@@ -348,14 +468,42 @@ def _set_field(mut st: Value, name: String, val: Value) raises -> Bool:
 
 
 def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
+    if f.kind == F_PATTERN:
+        var label = eval_expr(f.label_expr.copy(), env.copy())
+        var pval = eval_expr(f.value.copy(), env.copy())
+        if label.kind == K_BOTTOM:
+            struct_set(st, "_", label.copy())
+            return True
+        struct_add_pattern(st, label.copy(), pval.copy())
+        _ = apply_patterns(st)
+        return True
     if f.kind == F_FIELD:
+        var fname = f.name.copy()
+        if f.label_expr.kind != E_NULL:
+            var lv = eval_expr(f.label_expr.copy(), env.copy())
+            if lv.kind == K_STRING:
+                fname = lv.s.copy()
+            elif lv.kind == K_BOTTOM:
+                struct_set(st, "_", lv.copy())
+                return True
+            else:
+                fname = describe(lv.copy())
         if f.optional:
-            struct_add_optional(st, f.name)
+            struct_add_optional(st, fname)
         if f.required:
-            struct_add_required(st, f.name)
+            struct_add_required(st, fname)
         var val = eval_expr(f.value.copy(), env.copy())
-        return _set_field(st, f.name, val)
+        var changed = _set_field(st, fname.copy(), val.copy())
+        if fname.byte_length() > 0 and String(fname[byte=0:1]) == "#":
+            if struct_has(st, fname):
+                var cur = struct_get(st, fname.copy())
+                if cur.kind == K_STRUCT:
+                    cur.closed = True
+                    struct_set(st, fname.copy(), cur.copy())
+        return changed
     if f.kind == F_EMBED:
+        if f.value.kind == E_ELLIPSIS:
+            return False  # open marker; structs are open by default
         var val = eval_expr(f.value.copy(), env.copy())
         var u = unify(st.copy(), val)
         if u.kind == K_STRUCT:
@@ -382,8 +530,21 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
             return changed
         return False
     if f.kind == F_FOR:
-        struct_set(st, "_", v_bottom("for comprehensions not implemented in v1"))
-        return True
+        var r = _comp_scopes(f.copy(), env.copy())
+        if not r[0]:
+            struct_set(st, "_", r[2].copy())
+            return True
+        var changed = False
+        var body = f.value.fields.copy()
+        var scopes = r[1].copy()
+        for sc in scopes:
+            var env2 = _env_with(env.copy(), sc.copy())
+            if not _guard_ok(f.copy(), env2.copy()):
+                continue
+            for bf in body:
+                if _apply_field(st, bf.copy(), env2.copy()):
+                    changed = True
+        return changed
     return False
 
 
@@ -417,7 +578,9 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
         lets = next_lets.copy()
         if same_st and same_lets:
             break
-    return st.copy()
+    var result = st.copy()
+    _ = apply_patterns(result)
+    return result.copy()
 
 
 def eval_source(src: String) raises -> Value:

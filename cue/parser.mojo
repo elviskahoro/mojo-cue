@@ -17,12 +17,14 @@ from .lexer import Token, tokenize, T_EOF, T_IDENT, T_STRING, T_INT, T_FLOAT, T_
 from .lexer import T_LBRACE, T_RBRACE, T_LBRACK, T_RBRACK, T_LPAREN, T_RPAREN
 from .lexer import T_COMMA, T_COLON, T_SEMI, T_AMP, T_PIPE, T_PLUS, T_MINUS
 from .lexer import T_STAR, T_SLASH, T_PERCENT, T_BANG, T_QUEST, T_ASSIGN
-from .lexer import T_EQ, T_NEQ, T_LT, T_LE, T_GT, T_GE, T_DOT
+from .lexer import T_EQ, T_NEQ, T_LT, T_LE, T_GT, T_GE, T_DOT, T_ELLIPSIS
 from .ast import Expr, Field, expr_int, expr_float, expr_string, expr_bool
 from .ast import expr_null, expr_ident, expr_struct, expr_list, expr_binary
 from .ast import expr_unary, expr_wrap, expr_binary2, expr_select, expr_call
 from .ast import expr_bytes, expr_bound
 from .ast import field_named, field_embed, field_if, field_for
+from .ast import field_for2, field_pattern, field_computed_label
+from .ast import expr_comp, expr_ellipsis, expr_alias
 from .ast import E_STRUCT, E_BINARY
 
 
@@ -93,20 +95,18 @@ struct Parser(Copyable, Movable):
             self.expect(T_RBRACE, "'}' to close if body")
             return field_if(cond, body)
         if self.at_ident("for"):
+            return self._parse_for_decl()
+        if self.at(T_ELLIPSIS):
             _ = self.advance()
-            var vtok = self.advance()
-            if vtok.kind != T_IDENT:
-                raise Error("expected variable after for at line " + String(vtok.line))
-            if not self.at_ident("in"):
-                raise Error(
-                    "expected 'in' in for declaration at line " + String(vtok.line)
-                )
-            _ = self.advance()
-            var it = self.parse_expr()
-            self.expect(T_LBRACE, "'{' after for iterable")
-            var body = self.parse_decls_until(T_RBRACE)
-            self.expect(T_RBRACE, "'}' to close for body")
-            return field_for(vtok.text, it, body)
+            return field_embed(expr_ellipsis(expr_ident("_")))
+        if self.at(T_LBRACK):
+            var pat = self._try_pattern_decl()
+            if pat[0]:
+                return pat[1].copy()
+        if self.at(T_LPAREN):
+            var comp = self._try_computed_label_decl()
+            if comp[0]:
+                return comp[1].copy()
         # Try field: label ("?"|"!")? (":" | "=")
         var save = self.pos
         var t = self.cur()
@@ -135,6 +135,110 @@ struct Parser(Copyable, Movable):
         var e = self.parse_expr()
         return field_embed(e)
 
+    def _parse_for_clause_header(mut self) raises -> Field:
+        _ = self.advance()  # 'for'
+        var v1 = self.advance()
+        if v1.kind != T_IDENT:
+            raise Error("expected variable after for at line " + String(v1.line))
+        var key_name = String("")
+        var var_name = v1.text.copy()
+        if self.at(T_COMMA):
+            _ = self.advance()
+            var v2 = self.advance()
+            if v2.kind != T_IDENT:
+                raise Error(
+                    "expected variable after ',' in for at line " + String(v2.line)
+                )
+            key_name = v1.text.copy()
+            var_name = v2.text.copy()
+        if not self.at_ident("in"):
+            raise Error("expected 'in' in for declaration at line " + String(v1.line))
+        _ = self.advance()
+        var it = self.parse_expr()
+        var guard_e = expr_null()
+        if self.at_ident("if"):
+            _ = self.advance()
+            guard_e = self.parse_expr()
+        var empty_body = List[Field]()
+        return field_for2(
+            key_name,
+            var_name,
+            it.copy(),
+            guard_e.copy(),
+            expr_struct(empty_body.copy()),
+        )
+
+    def _parse_for_decl(mut self) raises -> Field:
+        var clause = self._parse_for_clause_header()
+        var body = List[Field]()
+        if self.at_ident("for"):
+            body.append(self._parse_for_decl())
+        else:
+            self.expect(T_LBRACE, "'{' after for iterable")
+            body = self.parse_decls_until(T_RBRACE)
+            self.expect(T_RBRACE, "'}' to close for body")
+        clause.value = expr_struct(body.copy())
+        return clause.copy()
+
+    def _looks_like_decl(self) -> Bool:
+        if self.pos + 1 >= len(self.toks):
+            return False
+        var t0 = self.toks[self.pos].copy()
+        if t0.kind != T_IDENT and t0.kind != T_STRING:
+            return False
+        var i = self.pos + 1
+        if self.toks[i].kind == T_QUEST or self.toks[i].kind == T_BANG:
+            i += 1
+        if i >= len(self.toks):
+            return False
+        var k = self.toks[i].kind
+        return k == T_COLON or k == T_ASSIGN
+
+    def _parse_comp_expr(mut self) raises -> Expr:
+        var clauses = List[Field]()
+        while self.at_ident("for"):
+            clauses.append(self._parse_for_clause_header())
+        self.expect(T_LBRACE, "'{' after for clause")
+        var body = expr_null()
+        if self._looks_like_decl():
+            body = expr_struct(self.parse_decls_until(T_RBRACE))
+        else:
+            body = self.parse_expr()
+        self.expect(T_RBRACE, "'}' after comprehension body")
+        return expr_comp(clauses.copy(), body.copy())
+
+    def _try_pattern_decl(mut self) raises -> Tuple[Bool, Field]:
+        var save = self.pos
+        try:
+            _ = self.advance()  # '['
+            var label = self.parse_expr()
+            self.expect(T_RBRACK, "']' after pattern label")
+            if not (self.at(T_COLON) or self.at(T_ASSIGN)):
+                self.pos = save
+                return (False, field_embed(expr_null()))
+            _ = self.advance()
+            var v = self.parse_expr()
+            return (True, field_pattern(label.copy(), v.copy()))
+        except:
+            self.pos = save
+            return (False, field_embed(expr_null()))
+
+    def _try_computed_label_decl(mut self) raises -> Tuple[Bool, Field]:
+        var save = self.pos
+        try:
+            _ = self.advance()  # '('
+            var label = self.parse_expr()
+            self.expect(T_RPAREN, "')' after computed label")
+            if not (self.at(T_COLON) or self.at(T_ASSIGN)):
+                self.pos = save
+                return (False, field_embed(expr_null()))
+            _ = self.advance()
+            var v = self.parse_expr()
+            return (True, field_computed_label(label.copy(), v.copy()))
+        except:
+            self.pos = save
+            return (False, field_embed(expr_null()))
+
     def _at_label_chain(self) -> Bool:
         # True if the upcoming tokens are: label ("?"|"!")? (":"|"="),
         # i.e. a nested field shorthand like `x: y: 1`.
@@ -148,7 +252,8 @@ struct Parser(Copyable, Movable):
             i += 1
         if i >= len(self.toks):
             return False
-        return self.toks[i].kind == T_COLON or self.toks[i].kind == T_ASSIGN
+        # Inner label must use ':' — `X=expr` after a label is an alias.
+        return self.toks[i].kind == T_COLON
 
     def parse_expr(mut self) raises -> Expr:
         return self.parse_or()
@@ -264,6 +369,9 @@ struct Parser(Copyable, Movable):
                     self.skip_seps()
                 self.expect(T_RPAREN, "')' after call arguments")
                 return expr_call(t.text, args)
+            if self.at(T_ASSIGN):
+                _ = self.advance()
+                return expr_alias(t.text, self.parse_unary())
             return expr_ident(t.text)
         if t.kind == T_LPAREN:
             _ = self.advance()
@@ -277,10 +385,21 @@ struct Parser(Copyable, Movable):
             return expr_struct(fields)
         if t.kind == T_LBRACK:
             _ = self.advance()
+            if self.at_ident("for"):
+                var comp = self._parse_comp_expr()
+                self.expect(T_RBRACK, "']' after comprehension")
+                return comp.copy()
             var elems = List[Expr]()
             self.skip_seps()
             while not self.at(T_RBRACK):
-                elems.append(self.parse_expr())
+                if self.at(T_ELLIPSIS):
+                    _ = self.advance()
+                    var tail = expr_ident("_")
+                    if not self.at(T_RBRACK):
+                        tail = self.parse_expr()
+                    elems.append(expr_ellipsis(tail.copy()))
+                else:
+                    elems.append(self.parse_expr())
                 self.skip_seps()
             self.expect(T_RBRACK, "']' after list elements")
             return expr_list(elems)

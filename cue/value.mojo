@@ -34,6 +34,10 @@ struct Value(Copyable, Movable):
     var err: String
     var is_default: Bool
     var default_idx: Int
+    var pat_labels: List[Value]
+    var pat_vals: List[Value]
+    var open_tail: Bool
+    var tail_vals: List[Value]
 
     def __init__(out self, kind: Int):
         self.kind = kind
@@ -50,6 +54,10 @@ struct Value(Copyable, Movable):
         self.err = String("")
         self.is_default = False
         self.default_idx = -1
+        self.pat_labels = List[Value]()
+        self.pat_vals = List[Value]()
+        self.open_tail = False
+        self.tail_vals = List[Value]()  # empty means top; see tail_value()
 
     # --- cue-py Value API mirror ---
     def unify(self, other: Value) raises -> Value:
@@ -574,6 +582,53 @@ def _unify_kind(a: Value, b: Value) raises -> Value:
     return v_bottom(describe(other) + " does not conform to " + want)
 
 
+def tail_value(v: Value) -> Value:
+    if len(v.tail_vals) > 0:
+        return v.tail_vals[0].copy()
+    return v_top()
+
+
+def set_tail(mut v: Value, t: Value):
+    v.tail_vals = List[Value]()
+    v.tail_vals.append(t.copy())
+
+
+def pattern_matches(label: Value, name: String) -> Bool:
+    if label.kind == K_KIND:
+        if label.s == "string":
+            return not is_hidden_name(name)
+        return False
+    if label.kind == K_STRING:
+        return label.s == name
+    if label.kind == K_TOP:
+        return True
+    return False
+
+
+def apply_patterns(mut st: Value) raises -> Bool:
+    # Unify each field with every matching pattern constraint.
+    # Returns False (struct replaced by bottom content) on conflict:
+    # caller checks kind via struct_bottom_error.
+    var ok = True
+    for pi in range(len(st.pat_labels)):
+        var label = st.pat_labels[pi].copy()
+        var pval = st.pat_vals[pi].copy()
+        for name in st.names:
+            if pattern_matches(label.copy(), name):
+                var u = unify(st.vals[name].copy(), pval.copy())
+                if u.kind == K_BOTTOM:
+                    st.vals[name] = v_bottom("field '" + name + "': " + u.err)
+                    ok = False
+                else:
+                    st.vals[name] = u.copy()
+    return ok
+
+
+def struct_add_pattern(mut st: Value, label: Value, val: Value):
+    st.pat_labels.append(label.copy())
+    st.pat_vals.append(val.copy())
+
+
 def _unify_structs(a: Value, b: Value) raises -> Value:
     var out = v_struct()
     out.closed = a.closed or b.closed
@@ -600,6 +655,14 @@ def _unify_structs(a: Value, b: Value) raises -> Value:
             if a.closed:
                 return v_bottom("field '" + name + "' not allowed in closed struct")
             struct_set(out, name, b.vals[name].copy())
+    for pi in range(len(a.pat_labels)):
+        struct_add_pattern(out, a.pat_labels[pi].copy(), a.pat_vals[pi].copy())
+    for pi in range(len(b.pat_labels)):
+        struct_add_pattern(out, b.pat_labels[pi].copy(), b.pat_vals[pi].copy())
+    _ = apply_patterns(out)
+    for name in out.names:
+        if out.vals[name].kind == K_BOTTOM:
+            return out.vals[name].copy()
     return out.copy()
 
 
@@ -654,20 +717,50 @@ def unify(a_in: Value, b_in: Value) raises -> Value:
     if a.kind == K_STRUCT and b.kind == K_STRUCT:
         return _unify_structs(a, b)
     if a.kind == K_LIST and b.kind == K_LIST:
+        var min_len = len(a.items) if len(a.items) < len(b.items) else len(b.items)
+        var max_len = len(a.items) if len(a.items) > len(b.items) else len(b.items)
         if len(a.items) != len(b.items):
-            return v_bottom(
-                "conflicting list lengths "
-                + String(len(a.items))
-                + " and "
-                + String(len(b.items))
+            var shorter_open = (
+                a.open_tail if len(a.items) < len(b.items) else b.open_tail
             )
-        var out = List[Value]()
-        for i in range(len(a.items)):
+            if not shorter_open:
+                return v_bottom(
+                    "conflicting list lengths "
+                    + String(len(a.items))
+                    + " and "
+                    + String(len(b.items))
+                )
+        var out_items = List[Value]()
+        for i in range(min_len):
             var u = unify(a.items[i].copy(), b.items[i].copy())
             if u.kind == K_BOTTOM:
                 return v_bottom("list element " + String(i) + ": " + u.err)
-            out.append(u.copy())
-        return v_list(out)
+            out_items.append(u.copy())
+        var shorter_tail = tail_value(a.copy()) if len(a.items) < len(
+            b.items
+        ) else tail_value(b.copy())
+        var longer_items = (
+            a.items.copy() if len(a.items) > len(b.items) else b.items.copy()
+        )
+        for i in range(min_len, max_len):
+            var u2 = unify(longer_items[i].copy(), shorter_tail.copy())
+            if u2.kind == K_BOTTOM:
+                return v_bottom("list element " + String(i) + ": " + u2.err)
+            out_items.append(u2.copy())
+        var result = v_list(out_items)
+        if a.open_tail and b.open_tail:
+            var t = unify(tail_value(a.copy()), tail_value(b.copy()))
+            if t.kind == K_BOTTOM:
+                return t.copy()
+            result.open_tail = True
+            set_tail(result, t.copy())
+        elif a.open_tail:
+            result.open_tail = True
+            set_tail(result, tail_value(a.copy()))
+        elif b.open_tail:
+            result.open_tail = True
+            set_tail(result, tail_value(b.copy()))
+        return result.copy()
     # Numeric cross-kind equality.
     var a_num = a.kind == K_INT or a.kind == K_FLOAT
     var b_num = b.kind == K_INT or b.kind == K_FLOAT
@@ -740,7 +833,7 @@ def is_concrete(v: Value) raises -> Bool:
         for it in v.items:
             if not is_concrete(it.copy()):
                 return False
-        return True
+        return True  # open list: tail need not be concrete
     if v.kind == K_STRUCT:
         for name in v.required:
             if not struct_has(v, name):
@@ -908,6 +1001,8 @@ def to_cue(v_in: Value) raises -> String:
         var parts = List[String]()
         for it in v.items:
             parts.append(to_cue(it.copy()))
+        if v.open_tail:
+            parts.append("..." + to_cue(tail_value(v.copy())))
         return "[" + _join(parts, ", ") + "]"
     var parts = List[String]()
     for name in v.names:
@@ -917,6 +1012,13 @@ def to_cue(v_in: Value) raises -> String:
         elif _name_in(v.optional, name):
             lbl += "?"
         parts.append("  " + lbl + ": " + to_cue(v.vals[name].copy()))
+    for pi in range(len(v.pat_labels)):
+        parts.append(
+            "  ["
+            + to_cue(v.pat_labels[pi].copy())
+            + "]: "
+            + to_cue(v.pat_vals[pi].copy())
+        )
     if len(parts) == 0:
         return String("{}")
     return "{\n" + _join(parts, "\n") + "\n}"

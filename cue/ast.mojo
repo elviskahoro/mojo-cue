@@ -17,11 +17,16 @@ comptime E_CALL: Int = 13
 comptime E_DEFAULT: Int = 14
 comptime E_BYTES: Int = 15
 comptime E_BOUND: Int = 16
+comptime E_COMP: Int = 17
+comptime E_ELLIPSIS: Int = 18
+comptime E_ALIAS: Int = 19
+comptime E_INTERP: Int = 20
 
 comptime F_FIELD: Int = 0
 comptime F_EMBED: Int = 1
 comptime F_IF: Int = 2
 comptime F_FOR: Int = 3
+comptime F_PATTERN: Int = 4
 
 
 struct Field(Copyable, Movable):
@@ -33,6 +38,8 @@ struct Field(Copyable, Movable):
     var value: Expr
     var cond: Expr
     var var_name: String
+    var label_expr: Expr
+    var guard_expr: Expr
 
     def __init__(
         out self,
@@ -53,6 +60,8 @@ struct Field(Copyable, Movable):
         self.value = value.copy()
         self.cond = cond.copy()
         self.var_name = var_name.copy()
+        self.label_expr = expr_null()
+        self.guard_expr = expr_null()
 
 
 struct Expr(Copyable, Movable):
@@ -219,6 +228,58 @@ def field_if(cond: Expr, body: List[Field]) -> Field:
 
 
 def field_for(var_name: String, iterable: Expr, body: List[Field]) -> Field:
-    return Field(
+    var f = Field(
         F_FOR, "", False, False, False, expr_struct(body), iterable.copy(), var_name
     )
+    return f.copy()
+
+
+def field_for2(
+    key_name: String, var_name: String, iterable: Expr, guard_e: Expr, body: Expr
+) -> Field:
+    var f = Field(
+        F_FOR, key_name, False, False, False, body.copy(), iterable.copy(), var_name
+    )
+    f.guard_expr = guard_e.copy()
+    return f.copy()
+
+
+def field_pattern(label: Expr, value: Expr) -> Field:
+    var f = Field(F_PATTERN, "", False, False, False, value.copy(), expr_null(), "")
+    f.label_expr = label.copy()
+    return f.copy()
+
+
+def field_computed_label(label: Expr, value: Expr) -> Field:
+    var f = Field(F_FIELD, "", False, False, False, value.copy(), expr_null(), "")
+    f.label_expr = label.copy()
+    return f.copy()
+
+
+def expr_comp(clauses: List[Field], body: Expr) -> Expr:
+    var e = _blank(E_COMP)
+    e.fields = clauses.copy()
+    e.children = List[Expr]()
+    e.children.append(body.copy())
+    return e.copy()
+
+
+def expr_ellipsis(tail: Expr) -> Expr:
+    var e = _blank(E_ELLIPSIS)
+    e.children = List[Expr]()
+    e.children.append(tail.copy())
+    return e.copy()
+
+
+def expr_alias(name: String, x: Expr) -> Expr:
+    var e = _blank(E_ALIAS)
+    e.sval = name.copy()
+    e.children = List[Expr]()
+    e.children.append(x.copy())
+    return e.copy()
+
+
+def expr_interp(parts: List[Expr]) -> Expr:
+    var e = _blank(E_INTERP)
+    e.children = parts.copy()
+    return e.copy()
