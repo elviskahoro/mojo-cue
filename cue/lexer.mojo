@@ -35,6 +35,7 @@ comptime T_GE: Int = 29
 comptime T_DOT: Int = 30
 comptime T_ELLIPSIS: Int = 31
 comptime T_DOLLAR: Int = 32
+comptime T_BYTES: Int = 33
 
 
 struct Token(Copyable, Movable):
@@ -108,11 +109,20 @@ struct Lexer(Copyable, Movable):
                         break
                     _ = self.bump()
                 if not closed:
-                    raise Error("unterminated block comment at line " + String(self.line))
+                    raise Error(
+                        "unterminated block comment at line " + String(self.line)
+                    )
             else:
                 return
 
     def lex_string(mut self) raises -> String:
+        return self.lex_quoted(34)
+
+    def lex_bytes(mut self) raises -> String:
+        # Single-quoted bytes literal: self.pos at opening quote.
+        return self.lex_quoted(39)
+
+    def lex_quoted(mut self, quote: Int) raises -> String:
         # self.pos is at the opening quote.
         _ = self.bump()
         var out = String("")
@@ -120,12 +130,16 @@ struct Lexer(Copyable, Movable):
             if self.at_end():
                 raise Error("unterminated string at line " + String(self.line))
             var c = self.bump()
-            if c == 34:  # closing quote
+            if c == quote:  # closing quote
                 break
             if c == 92:  # backslash escape
                 var e = self.peek()
                 if e == 40:  # \( interpolation: not yet supported
-                    raise Error("string interpolation not yet supported (line " + String(self.line) + ")")
+                    raise Error(
+                        "string interpolation not yet supported (line "
+                        + String(self.line)
+                        + ")"
+                    )
                 _ = self.bump()
                 if e == 110:
                     out += chr(10)
@@ -148,7 +162,7 @@ struct Lexer(Copyable, Movable):
                 else:
                     raise Error("invalid escape in string at line " + String(self.line))
             else:
-                out += String(self.src[byte=self.pos - 1:self.pos])
+                out += String(self.src[byte = self.pos - 1 : self.pos])
         return out
 
     def lex_number(mut self) raises -> Token:
@@ -157,7 +171,11 @@ struct Lexer(Copyable, Movable):
         if self.peek() == 48 and (self.peek_at(1) == 120 or self.peek_at(1) == 88):
             _ = self.bump()
             _ = self.bump()
-            while not self.at_end() and (_is_digit(self.peek()) or self.peek() in (97, 98, 99, 100, 101, 102, 65, 66, 67, 68, 69, 70) or self.peek() == 95):
+            while not self.at_end() and (
+                _is_digit(self.peek())
+                or self.peek() in (97, 98, 99, 100, 101, 102, 65, 66, 67, 68, 69, 70)
+                or self.peek() == 95
+            ):
                 _ = self.bump()
             return Token(T_INT, self.slice_string(start, self.pos), self.line)
         while not self.at_end() and (_is_digit(self.peek()) or self.peek() == 95):
@@ -185,13 +203,20 @@ struct Lexer(Copyable, Movable):
         var c = self.peek()
         if c == 34:
             return Token(T_STRING, self.lex_string(), line)
+        if c == 39:  # single-quoted bytes literal
+            return Token(T_BYTES, self.lex_bytes(), line)
         if _is_digit(c):
             return self.lex_number()
         if _is_ident_start(c):
             var start = self.pos
             while not self.at_end() and _is_ident_char(self.peek()):
                 _ = self.bump()
-            return Token(T_IDENT, self.slice_string(start, self.pos), line)
+            var text = self.slice_string(start, self.pos)
+            if text == "b" and self.peek() == 34:  # b"..." bytes literal
+                return Token(T_BYTES, self.lex_string(), line)
+            if text == "b" and self.peek() == 39:  # b'...' bytes literal
+                return Token(T_BYTES, self.lex_bytes(), line)
+            return Token(T_IDENT, text, line)
         _ = self.bump()
         if c == 123:
             return Token(T_LBRACE, "{", line)

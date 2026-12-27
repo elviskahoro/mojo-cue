@@ -6,10 +6,11 @@
 from .ast import Expr, Field, E_INT, E_FLOAT, E_STRING, E_BOOL, E_NULL
 from .ast import E_IDENT, E_STRUCT, E_LIST, E_BINARY, E_UNARY, E_SELECT
 from .ast import E_INDEX, E_CALL, E_DEFAULT, F_FIELD, F_EMBED, F_IF, F_FOR
+from .ast import E_BYTES, E_BOUND
 from .value import Value, K_NULL, K_BOOL, K_INT, K_FLOAT, K_STRING, K_BYTES
-from .value import K_LIST, K_STRUCT, K_DISJ, K_BOTTOM, K_KIND, K_TOP
+from .value import K_LIST, K_STRUCT, K_DISJ, K_BOTTOM, K_KIND, K_TOP, K_BOUND
 from .value import v_null, v_bool, v_int, v_float, v_string, v_bytes, v_list
-from .value import v_struct, v_bottom, v_kind, v_top, v_disj, unify
+from .value import v_struct, v_bottom, v_kind, v_top, v_disj, unify, v_bound
 from .value import struct_has, struct_get, struct_set, struct_add_optional
 from .value import struct_add_required, describe, is_concrete, to_cue
 from .parser import parse_source
@@ -41,6 +42,8 @@ def lookup(name: String, env: Env) raises -> Value:
         return v_kind("bytes")
     if name == "number":
         return v_kind("number")
+    if _is_kind_name(name):
+        return v_kind(name)
     var i = len(env) - 1
     while i >= 0:
         var scope = env[i].copy()
@@ -50,6 +53,24 @@ def lookup(name: String, env: Env) raises -> Value:
     return v_bottom("undefined identifier: " + name)
 
 
+def _is_kind_name(name: String) -> Bool:
+    var sized = List[String]()
+    sized.append("int8")
+    sized.append("int16")
+    sized.append("int32")
+    sized.append("int64")
+    sized.append("uint8")
+    sized.append("uint16")
+    sized.append("uint32")
+    sized.append("uint64")
+    sized.append("float32")
+    sized.append("float64")
+    for k in sized:
+        if name == k:
+            return True
+    return False
+
+
 def eval_expr(e: Expr, env: Env) raises -> Value:
     if e.kind == E_INT:
         return v_int(e.ival)
@@ -57,6 +78,17 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
         return v_float(e.fval)
     if e.kind == E_STRING:
         return v_string(e.sval)
+    if e.kind == E_BYTES:
+        return v_bytes(e.sval)
+    if e.kind == E_BOUND:
+        var operand = eval_expr(e.children[0].copy(), env.copy())
+        if operand.kind == K_BOTTOM:
+            return operand.copy()
+        if operand.kind != K_INT and operand.kind != K_FLOAT:
+            return v_bottom(
+                "bound operand must be numeric, got " + describe(operand.copy())
+            )
+        return v_bound(e.sval, operand)
     if e.kind == E_BOOL:
         return v_bool(e.bval)
     if e.kind == E_NULL:
@@ -166,7 +198,14 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
         var ln = l.kind == K_INT or l.kind == K_FLOAT
         var rn = r.kind == K_INT or r.kind == K_FLOAT
         if not ln or not rn:
-            return v_bottom("arithmetic on non-numeric " + describe(l) + " " + op + " " + describe(r))
+            return v_bottom(
+                "arithmetic on non-numeric "
+                + describe(l)
+                + " "
+                + op
+                + " "
+                + describe(r)
+            )
         var lf = _float_of(l)
         var rf = _float_of(r)
         if op == "+":
@@ -214,7 +253,9 @@ def _eval_cmp(op: String, l: Value, r: Value) -> Value:
         elif op == ">=":
             ok = lf >= rf
         return v_bool(ok)
-    if (l.kind == K_STRING and r.kind == K_STRING) or (l.kind == K_BYTES and r.kind == K_BYTES):
+    if (l.kind == K_STRING and r.kind == K_STRING) or (
+        l.kind == K_BYTES and r.kind == K_BYTES
+    ):
         if op == "==":
             return v_bool(l.s == r.s)
         if op == "!=":
@@ -223,7 +264,9 @@ def _eval_cmp(op: String, l: Value, r: Value) -> Value:
     if l.kind == K_BOOL and r.kind == K_BOOL and (op == "==" or op == "!="):
         var ok = l.b == r.b if op == "==" else l.b != r.b
         return v_bool(ok)
-    return v_bottom("comparison " + op + " between " + describe(l) + " and " + describe(r))
+    return v_bottom(
+        "comparison " + op + " between " + describe(l) + " and " + describe(r)
+    )
 
 
 def _select(base: Value, name: String) raises -> Value:
@@ -260,6 +303,12 @@ def _eval_call(e: Expr, env: Env) raises -> Value:
             return v_int(len(v.items))
         if v.kind == K_STRING or v.kind == K_BYTES:
             return v_int(v.s.byte_length())
+        if v.kind == K_STRUCT:
+            var n = 0
+            for nm in v.names:
+                if nm != "_":
+                    n += 1
+            return v_int(n)
         return v_bottom("len of " + describe(v))
     return v_bottom("unsupported call " + name)
 
@@ -339,23 +388,34 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
 
 
 def eval_struct(fields: List[Field], env: Env) raises -> Value:
+    # Fresh struct per iteration: a bottom produced by an early iteration
+    # (e.g. a forward reference not yet in scope) must not stick via
+    # unification with the value the next iteration computes.
     var st = v_struct()
     var lets = Dict[String, Value]()
     for _ in range(48):
         var scope = _struct_scope(st, lets)
         var local = _env_with(env, scope)
-        var snapshot = to_cue(st)
-        var changed = False
+        var next_st = v_struct()
+        var next_lets = Dict[String, Value]()
+        for name in lets:
+            next_lets[name] = lets[name].copy()
         for f in fields:
             if f.kind == F_FIELD and f.is_let:
                 var nv = eval_expr(f.value.copy(), local.copy())
-                if f.name not in lets or to_cue(lets[f.name]) != to_cue(nv):
-                    lets[f.name] = nv.copy()
-                    changed = True
+                next_lets[f.name] = nv.copy()
             else:
-                if _apply_field(st, f.copy(), local.copy()):
-                    changed = True
-        if not changed and to_cue(st) == snapshot:
+                _ = _apply_field(next_st, f.copy(), local.copy())
+        var same_st = to_cue(next_st.copy()) == to_cue(st.copy())
+        var same_lets = len(next_lets) == len(lets)
+        if same_lets:
+            for name in next_lets:
+                if name not in lets or to_cue(next_lets[name]) != to_cue(lets[name]):
+                    same_lets = False
+                    break
+        st = next_st.copy()
+        lets = next_lets.copy()
+        if same_st and same_lets:
             break
     return st.copy()
 

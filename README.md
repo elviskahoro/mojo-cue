@@ -21,10 +21,38 @@ Experimental [Mojo](https://www.modular.com/mojo) port of a **subset** of the [C
 
 Not yet: imports, packages, comprehensions, `=~`, builtins beyond `len`, full CUE spec compatibility.
 
+## Parity program (staged, direct-to-main)
+
+Goal: full parity with upstream CUE (Go) and cue-py, entirely in Mojo.
+Gate: upstream txtar corpus + cue-py test suite ported to Mojo (`tests/`).
+
+Stage 1 (done):
+
+- Lex/parse: fields (incl. `x: y: v` label chains), structs, lists, literals,
+  string/bytes literals (`'...'`, `b"..."`, `b'...'`), `let`, embeddings,
+  `if` (concrete condition), `for` stub, numeric bounds (`<100`, `>=1 & <10`)
+- Expressions: `&`, `|`, arithmetic, comparisons, selections, indexing,
+  bounds, calls (`len` on list/string/bytes/struct)
+- Evaluation: unification (incl. sized kinds `int8`…`uint64`, `float32/64`),
+  disjunctions with defaults (`*`); fresh-struct fixpoint — forward and
+  `#Definition` references resolve (previously sticky-bottom broken)
+- API: cue-py mirror — `Context.compile/top/bottom/to_value_*`,
+  `Value.unify/lookup/cue_kind/incomplete_kind/to_int/to_bool/to_float/
+  to_str/to_bytes/to_json/default/value_error/validate/check_schema`,
+  `Kind` constants, `EvalOptions`/`BuildOptions` (`cue/kind.mojo`,
+  `cue/context.mojo`, `cue/options.mojo`)
+- Scaffold: `pixi.toml`/`pixi.lock`, `.rwx/sandbox.yml`, `scripts/test.sh`
+- Tests: cue-py `test_context.py` (8) + `test_value.py` (15) ported,
+  stage-1 regressions (10), txtar harness + seed corpus (5 cases):
+  34 tests, all passing in the RWX sandbox
+
+Not yet: imports/packages/module loading, comprehensions (`for`, pattern
+constraints), `=~`, string interpolation, aliases, open/closed definition
+enforcement, builtins beyond `len`, full upstream txtar corpus.
+
 ## Try it
 
 ```bash
-./run.sh
+pixi run test   # RWX sandbox: cd packages/mojo-cue && rwx sandbox exec -- pixi run test
+./run.sh        # sample binary; set MOJO_BIN to your `mojo` executable
 ```
-
-Or set `MOJO_BIN` to your `mojo` executable.

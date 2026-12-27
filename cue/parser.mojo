@@ -13,7 +13,7 @@
 #   primary := literal | ident | ident "(" args ")" | "(" expr ")"
 #            | "{" decls "}" | "[" elems "]"
 
-from .lexer import Token, tokenize, T_EOF, T_IDENT, T_STRING, T_INT, T_FLOAT
+from .lexer import Token, tokenize, T_EOF, T_IDENT, T_STRING, T_INT, T_FLOAT, T_BYTES
 from .lexer import T_LBRACE, T_RBRACE, T_LBRACK, T_RBRACK, T_LPAREN, T_RPAREN
 from .lexer import T_COMMA, T_COLON, T_SEMI, T_AMP, T_PIPE, T_PLUS, T_MINUS
 from .lexer import T_STAR, T_SLASH, T_PERCENT, T_BANG, T_QUEST, T_ASSIGN
@@ -21,6 +21,7 @@ from .lexer import T_EQ, T_NEQ, T_LT, T_LE, T_GT, T_GE, T_DOT
 from .ast import Expr, Field, expr_int, expr_float, expr_string, expr_bool
 from .ast import expr_null, expr_ident, expr_struct, expr_list, expr_binary
 from .ast import expr_unary, expr_wrap, expr_binary2, expr_select, expr_call
+from .ast import expr_bytes, expr_bound
 from .ast import field_named, field_embed, field_if, field_for
 from .ast import E_STRUCT, E_BINARY
 
@@ -52,8 +53,14 @@ struct Parser(Copyable, Movable):
     def expect(mut self, kind: Int, what: String) raises:
         if not self.at(kind):
             var t = self.cur()
-            raise Error("expected " + what + " but found '" + t.text +
-                        "' at line " + String(t.line))
+            raise Error(
+                "expected "
+                + what
+                + " but found '"
+                + t.text
+                + "' at line "
+                + String(t.line)
+            )
         _ = self.advance()
 
     def skip_seps(mut self):
@@ -91,7 +98,9 @@ struct Parser(Copyable, Movable):
             if vtok.kind != T_IDENT:
                 raise Error("expected variable after for at line " + String(vtok.line))
             if not self.at_ident("in"):
-                raise Error("expected 'in' in for declaration at line " + String(vtok.line))
+                raise Error(
+                    "expected 'in' in for declaration at line " + String(vtok.line)
+                )
             _ = self.advance()
             var it = self.parse_expr()
             self.expect(T_LBRACE, "'{' after for iterable")
@@ -113,11 +122,33 @@ struct Parser(Copyable, Movable):
                 _ = self.advance()
             if self.at(T_COLON) or self.at(T_ASSIGN):
                 _ = self.advance()
+                if self._at_label_chain():
+                    var rest = self.parse_decl()
+                    var one = List[Field]()
+                    one.append(rest.copy())
+                    return field_named(
+                        t.text, optional, required, False, expr_struct(one.copy())
+                    )
                 var v = self.parse_expr()
                 return field_named(t.text, optional, required, False, v)
             self.pos = save
         var e = self.parse_expr()
         return field_embed(e)
+
+    def _at_label_chain(self) -> Bool:
+        # True if the upcoming tokens are: label ("?"|"!")? (":"|"="),
+        # i.e. a nested field shorthand like `x: y: 1`.
+        if self.pos + 1 >= len(self.toks):
+            return False
+        var t0 = self.toks[self.pos].copy()
+        if t0.kind != T_IDENT and t0.kind != T_STRING:
+            return False
+        var i = self.pos + 1
+        if self.toks[i].kind == T_QUEST or self.toks[i].kind == T_BANG:
+            i += 1
+        if i >= len(self.toks):
+            return False
+        return self.toks[i].kind == T_COLON or self.toks[i].kind == T_ASSIGN
 
     def parse_expr(mut self) raises -> Expr:
         return self.parse_or()
@@ -131,31 +162,40 @@ struct Parser(Copyable, Movable):
         return lhs.copy()
 
     def parse_unify(mut self) raises -> Expr:
-        var lhs = self.parse_add()
+        var lhs = self.parse_cmp()
         while self.at(T_AMP):
             _ = self.advance()
-            var rhs = self.parse_add()
+            var rhs = self.parse_cmp()
             lhs = expr_binary("&", lhs, rhs)
         return lhs.copy()
 
-    def parse_add(mut self) raises -> Expr:
-        var lhs = self.parse_cmp()
-        while self.at(T_PLUS) or self.at(T_MINUS):
+    def parse_cmp(mut self) raises -> Expr:
+        var lhs = self.parse_add()
+        while (
+            self.at(T_EQ)
+            or self.at(T_NEQ)
+            or self.at(T_LT)
+            or self.at(T_LE)
+            or self.at(T_GT)
+            or self.at(T_GE)
+        ):
             var op = self.advance()
-            var rhs = self.parse_cmp()
+            var rhs = self.parse_add()
             lhs = expr_binary(op.text, lhs, rhs)
         return lhs.copy()
 
-    def parse_cmp(mut self) raises -> Expr:
+    def parse_add(mut self) raises -> Expr:
         var lhs = self.parse_mul()
-        while (self.at(T_EQ) or self.at(T_NEQ) or self.at(T_LT) or
-               self.at(T_LE) or self.at(T_GT) or self.at(T_GE)):
+        while self.at(T_PLUS) or self.at(T_MINUS):
             var op = self.advance()
             var rhs = self.parse_mul()
             lhs = expr_binary(op.text, lhs, rhs)
         return lhs.copy()
 
     def parse_unary(mut self) raises -> Expr:
+        if self.at(T_LT) or self.at(T_LE) or self.at(T_GT) or self.at(T_GE):
+            var op = self.advance()
+            return expr_bound(op.text, self.parse_unary())
         if self.at(T_MINUS):
             _ = self.advance()
             return expr_unary("-", self.parse_unary())
@@ -177,7 +217,9 @@ struct Parser(Copyable, Movable):
                 _ = self.advance()
                 var name = self.advance()
                 if name.kind != T_IDENT and name.kind != T_STRING:
-                    raise Error("expected field name after '.' at line " + String(name.line))
+                    raise Error(
+                        "expected field name after '.' at line " + String(name.line)
+                    )
                 e = expr_select(e, name.text)
             elif self.at(T_LBRACK):
                 _ = self.advance()
@@ -199,6 +241,9 @@ struct Parser(Copyable, Movable):
         if t.kind == T_STRING:
             _ = self.advance()
             return expr_string(t.text)
+        if t.kind == T_BYTES:
+            _ = self.advance()
+            return expr_bytes(t.text)
         if t.kind == T_IDENT:
             if t.text == "true":
                 _ = self.advance()
@@ -256,14 +301,16 @@ def parse_source(src: String) raises -> Expr:
     var fields = p.parse_decls_until(T_EOF)
     if not p.at(T_EOF):
         var t = p.cur()
-        raise Error("unexpected trailing token '" + t.text + "' at line " + String(t.line))
+        raise Error(
+            "unexpected trailing token '" + t.text + "' at line " + String(t.line)
+        )
     return expr_struct(fields)
 
 
 def _strip_underscores(s: String) -> String:
     var out = String("")
     for i in range(s.byte_length()):
-        var ch = String(s[byte=i:i + 1])
+        var ch = String(s[byte = i : i + 1])
         if ch != "_":
             out += ch
     return out
@@ -310,16 +357,16 @@ def _parse_float(text: String) raises -> Float64:
         neg = True
         i = 1
     while i < s.byte_length():
-        var ch = String(s[byte=i:i + 1])
+        var ch = String(s[byte = i : i + 1])
         if ch == ".":
             seen_dot = True
         elif ch == "e" or ch == "E":
             i += 1
             var eneg = False
-            if i < s.byte_length() and String(s[byte=i:i + 1]) == "-":
+            if i < s.byte_length() and String(s[byte = i : i + 1]) == "-":
                 eneg = True
                 i += 1
-            elif i < s.byte_length() and String(s[byte=i:i + 1]) == "+":
+            elif i < s.byte_length() and String(s[byte = i : i + 1]) == "+":
                 i += 1
             var e = 0
             while i < s.byte_length():

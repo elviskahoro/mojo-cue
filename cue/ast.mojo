@@ -15,6 +15,8 @@ comptime E_SELECT: Int = 11
 comptime E_INDEX: Int = 12
 comptime E_CALL: Int = 13
 comptime E_DEFAULT: Int = 14
+comptime E_BYTES: Int = 15
+comptime E_BOUND: Int = 16
 
 comptime F_FIELD: Int = 0
 comptime F_EMBED: Int = 1
@@ -32,9 +34,17 @@ struct Field(Copyable, Movable):
     var cond: Expr
     var var_name: String
 
-    def __init__(out self, kind: Int, name: String, optional: Bool,
-                 required: Bool, is_let: Bool, value: Expr, cond: Expr,
-                 var_name: String):
+    def __init__(
+        out self,
+        kind: Int,
+        name: String,
+        optional: Bool,
+        required: Bool,
+        is_let: Bool,
+        value: Expr,
+        cond: Expr,
+        var_name: String,
+    ):
         self.kind = kind
         self.name = name.copy()
         self.optional = optional
@@ -56,9 +66,18 @@ struct Expr(Copyable, Movable):
     var elems: List[Expr]
     var fields: List[Field]
 
-    def __init__(out self, kind: Int, sval: String, ival: Int, fval: Float64,
-                 bval: Bool, children: List[Expr], args: List[Expr],
-                 elems: List[Expr], fields: List[Field]):
+    def __init__(
+        out self,
+        kind: Int,
+        sval: String,
+        ival: Int,
+        fval: Float64,
+        bval: Bool,
+        children: List[Expr],
+        args: List[Expr],
+        elems: List[Expr],
+        fields: List[Field],
+    ):
         self.kind = kind
         self.sval = sval.copy()
         self.ival = ival
@@ -71,8 +90,9 @@ struct Expr(Copyable, Movable):
 
 
 def _blank(kind: Int) -> Expr:
-    return Expr(kind, "", 0, 0.0, False, List[Expr](), List[Expr](),
-                List[Expr](), List[Field]())
+    return Expr(
+        kind, "", 0, 0.0, False, List[Expr](), List[Expr](), List[Expr](), List[Field]()
+    )
 
 
 def expr_int(v: Int) -> Expr:
@@ -168,10 +188,26 @@ def expr_call(name: String, args: List[Expr]) -> Expr:
     return e.copy()
 
 
-def field_named(name: String, optional: Bool, required: Bool, is_let: Bool,
-                value: Expr) -> Field:
-    return Field(F_FIELD, name, optional, required, is_let, value.copy(),
-                 expr_null(), "")
+def expr_bytes(s: String) -> Expr:
+    var e = _blank(E_BYTES)
+    e.sval = s.copy()
+    return e.copy()
+
+
+def expr_bound(op: String, x: Expr) -> Expr:
+    var e = _blank(E_BOUND)
+    e.sval = op.copy()
+    e.children = List[Expr]()
+    e.children.append(x.copy())
+    return e.copy()
+
+
+def field_named(
+    name: String, optional: Bool, required: Bool, is_let: Bool, value: Expr
+) -> Field:
+    return Field(
+        F_FIELD, name, optional, required, is_let, value.copy(), expr_null(), ""
+    )
 
 
 def field_embed(value: Expr) -> Field:
@@ -183,5 +219,6 @@ def field_if(cond: Expr, body: List[Field]) -> Field:
 
 
 def field_for(var_name: String, iterable: Expr, body: List[Field]) -> Field:
-    return Field(F_FOR, "", False, False, False, expr_struct(body),
-                 iterable.copy(), var_name)
+    return Field(
+        F_FOR, "", False, False, False, expr_struct(body), iterable.copy(), var_name
+    )

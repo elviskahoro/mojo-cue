@@ -1,0 +1,14 @@
+[workspace]
+name = "mojo-cue"
+version = "0.1.0"
+description = "Pure-Mojo port of CUE (cuelang.org): lexer, parser, evaluator, cue-py-mirrored API"
+authors = ["Elvis Kahoro <github@elvis.ai>"]
+channels = ["https://conda.modular.com/max-nightly", "https://conda.modular.com/max", "conda-forge"]
+platforms = ["linux-64", "osx-arm64", "linux-aarch64"]
+
+[dependencies]
+mojo = "*"
+
+[tasks]
+test = "bash scripts/test.sh"
+format = "find cue tests -name '*.mojo' -print0 | xargs -0 mojo format -l 88"

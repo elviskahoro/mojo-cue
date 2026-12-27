@@ -16,6 +16,7 @@ comptime K_DISJ: Int = 8
 comptime K_BOTTOM: Int = 9
 comptime K_KIND: Int = 10
 comptime K_TOP: Int = 11
+comptime K_BOUND: Int = 12
 
 
 struct Value(Copyable, Movable):
@@ -49,6 +50,115 @@ struct Value(Copyable, Movable):
         self.err = String("")
         self.is_default = False
         self.default_idx = -1
+
+    # --- cue-py Value API mirror ---
+    def unify(self, other: Value) raises -> Value:
+        return unify(self.copy(), other.copy())
+
+    def lookup(self, path: String) raises -> Value:
+        var cur = self.copy()
+        var parts = _split_dot(path)
+        for p in parts:
+            if cur.kind == K_BOTTOM:
+                return cur.copy()
+            if cur.kind != K_STRUCT:
+                return v_bottom(
+                    "lookup '" + p + "' on non-struct " + kind_name(cur.kind)
+                )
+            if not struct_has(cur, p):
+                return v_bottom("field '" + p + "' not found")
+            cur = struct_get(cur, p)
+        return cur.copy()
+
+    def cue_kind(self) raises -> Int:
+        return _concrete_kind(self.copy())
+
+    def incomplete_kind(self) raises -> Int:
+        return _incomplete_kind(self.copy())
+
+    def to_int(self) raises -> Int:
+        if self.kind == K_INT:
+            return self.i
+        if self.kind == K_DISJ:
+            var picked = _pick_disj(self.copy())
+            if picked.kind == K_INT:
+                return picked.i
+        raise Error("cannot decode " + describe(self.copy()) + " as int")
+
+    def to_unsigned(self) raises -> Int:
+        var v = self.to_int()
+        if v < 0:
+            raise Error("cannot decode negative value as unsigned")
+        return v
+
+    def to_bool(self) raises -> Bool:
+        if self.kind == K_BOOL:
+            return self.b
+        if self.kind == K_DISJ:
+            var picked = _pick_disj(self.copy())
+            if picked.kind == K_BOOL:
+                return picked.b
+        raise Error("cannot decode " + describe(self.copy()) + " as bool")
+
+    def to_float(self) raises -> Float64:
+        if self.kind == K_FLOAT:
+            return self.f
+        if self.kind == K_DISJ:
+            var picked = _pick_disj(self.copy())
+            if picked.kind == K_FLOAT:
+                return picked.f
+        raise Error("cannot decode " + describe(self.copy()) + " as float")
+
+    def to_str(self) raises -> String:
+        if self.kind == K_STRING:
+            return self.s.copy()
+        if self.kind == K_DISJ:
+            var picked = _pick_disj(self.copy())
+            if picked.kind == K_STRING:
+                return picked.s.copy()
+        raise Error("cannot decode " + describe(self.copy()) + " as string")
+
+    def to_bytes(self) raises -> String:
+        if self.kind == K_BYTES:
+            return self.s.copy()
+        if self.kind == K_DISJ:
+            var picked = _pick_disj(self.copy())
+            if picked.kind == K_BYTES:
+                return picked.s.copy()
+        raise Error("cannot decode " + describe(self.copy()) + " as bytes")
+
+    def to_json(self) raises -> String:
+        return to_json(self.copy())
+
+    def default(self) raises -> Tuple[Bool, Value]:
+        if (
+            self.kind == K_DISJ
+            and self.default_idx >= 0
+            and self.default_idx < len(self.items)
+        ):
+            return (True, self.items[self.default_idx].copy())
+        return (False, v_top())
+
+    def value_error(self) raises -> String:
+        if self.kind == K_BOTTOM:
+            return self.err.copy()
+        var errs = value_errors(self.copy(), "")
+        if len(errs) > 0:
+            return errs[0].copy()
+        return String("")
+
+    def validate(self) raises:
+        var errs = value_errors(self.copy(), "")
+        if len(errs) > 0:
+            raise Error(errs[0])
+
+    def check_schema(self, schema: Value) raises:
+        var u = unify(self.copy(), schema.copy())
+        if u.kind == K_BOTTOM:
+            raise Error(u.err)
+        var errs = value_errors(u.copy(), "")
+        if len(errs) > 0:
+            raise Error(errs[0])
 
 
 def v_null() -> Value:
@@ -116,6 +226,86 @@ def v_disj(opts: List[Value], default_idx: Int) -> Value:
     v.items = opts.copy()
     v.default_idx = default_idx
     return v.copy()
+
+
+def v_bound(op: String, operand: Value) -> Value:
+    var v = Value(K_BOUND)
+    v.s = op.copy()
+    v.items.append(operand.copy())
+    return v.copy()
+
+
+def _split_dot(path: String) raises -> List[String]:
+    var out = List[String]()
+    if path.byte_length() == 0:
+        return out.copy()
+    var cur = String("")
+    for i in range(path.byte_length()):
+        var ch = String(path[byte = i : i + 1])
+        if ch == ".":
+            out.append(cur.copy())
+            cur = String("")
+        else:
+            cur += ch
+    out.append(cur.copy())
+    return out.copy()
+
+
+def _kind_name_code(name: String) -> Int:
+    if name == "null":
+        return K_NULL
+    if name == "bool":
+        return K_BOOL
+    if name == "int" or (name.byte_length() > 3 and String(name[byte=0:3]) == "int"):
+        return K_INT
+    if name == "uint" or (name.byte_length() > 4 and String(name[byte=0:4]) == "uint"):
+        return K_INT
+    if name == "float" or (
+        name.byte_length() > 5 and String(name[byte=0:5]) == "float"
+    ):
+        return K_FLOAT
+    if name == "string":
+        return K_STRING
+    if name == "bytes":
+        return K_BYTES
+    if name == "number":
+        return 20  # KIND_NUMBER, defined in kind.mojo terms
+    return K_BOTTOM
+
+
+def _concrete_kind(v: Value) raises -> Int:
+    if v.kind == K_DISJ:
+        if v.default_idx >= 0 and v.default_idx < len(v.items):
+            return _concrete_kind(v.items[v.default_idx].copy())
+        var picked = _pick_disj(v.copy())
+        if picked.kind != K_DISJ:
+            return _concrete_kind(picked)
+        return K_BOTTOM
+    if v.kind == K_KIND or v.kind == K_TOP or v.kind == K_BOUND:
+        return K_BOTTOM
+    return v.kind
+
+
+def _incomplete_kind(v: Value) raises -> Int:
+    if v.kind == K_KIND:
+        return _kind_name_code(v.s)
+    if v.kind == K_BOUND:
+        if len(v.items) > 0:
+            return _incomplete_kind(v.items[0].copy())
+        return 20
+    if v.kind == K_DISJ:
+        if v.default_idx >= 0 and v.default_idx < len(v.items):
+            return _incomplete_kind(v.items[v.default_idx].copy())
+        if len(v.items) > 0:
+            return _incomplete_kind(v.items[0].copy())
+        return K_BOTTOM
+    return v.kind
+
+
+def value_eq(a: Value, b: Value) raises -> Bool:
+    if a.kind == K_BOTTOM and b.kind == K_BOTTOM:
+        return True
+    return to_cue(a.copy()) == to_cue(b.copy())
 
 
 def _name_in(names: List[String], name: String) -> Bool:
@@ -187,6 +377,8 @@ def kind_name(k: Int) -> String:
         return "type"
     if k == K_TOP:
         return "_"
+    if k == K_BOUND:
+        return "number"
     return "bottom"
 
 
@@ -203,6 +395,10 @@ def describe(v: Value) -> String:
         return "null"
     if v.kind == K_KIND or v.kind == K_TOP:
         return v.s if v.kind == K_KIND else "_"
+    if v.kind == K_BOUND:
+        if len(v.items) > 0:
+            return v.s + describe(v.items[0].copy())
+        return v.s + "_"
     return kind_name(v.kind)
 
 
@@ -212,6 +408,49 @@ def _format_float(x: Float64) -> String:
     if Float64(ix) == x and ix < 1000000000000000 and ix > -1000000000000000:
         return String(ix) + ".0"
     return String(x)
+
+
+def _kind_bits(name: String, prefix_len: Int) -> Int:
+    var bits = 0
+    for i in range(prefix_len, name.byte_length()):
+        var c = Int(name.as_bytes()[i])
+        if c < 48 or c > 57:
+            return 0
+        bits = bits * 10 + (c - 48)
+    return bits
+
+
+def _int_kind_matches(want: String, v: Value) -> Bool:
+    # want is intN/uintN (N bits). Bare int handled by caller.
+    if v.kind != K_INT:
+        return False
+    var is_uint = String(want[byte=0:4]) == "uint"
+    var bits = _kind_bits(want, 4 if is_uint else 3)
+    if bits <= 0:
+        return False
+    if is_uint:
+        if v.i < 0:
+            return False
+        if bits >= 63:
+            return True
+        var maxv = 1
+        for _ in range(bits):
+            maxv = maxv * 2
+        return v.i < maxv
+    if bits >= 64:
+        return True
+    var half = 1
+    for _ in range(bits - 1):
+        half = half * 2
+    return v.i >= -half and v.i < half
+
+
+def _is_sized_int_kind(name: String) -> Bool:
+    if name.byte_length() > 4 and String(name[byte=0:4]) == "uint":
+        return _kind_bits(name, 4) > 0
+    if name.byte_length() > 3 and String(name[byte=0:3]) == "int":
+        return _kind_bits(name, 3) > 0
+    return False
 
 
 def _kind_matches(want: String, v: Value) -> Bool:
@@ -229,7 +468,70 @@ def _kind_matches(want: String, v: Value) -> Bool:
         return v.kind == K_INT or v.kind == K_FLOAT
     if want == "null":
         return v.kind == K_NULL
+    if _is_sized_int_kind(want):
+        return _int_kind_matches(want, v)
+    if want == "float32" or want == "float64":
+        return v.kind == K_FLOAT
     return False
+
+
+def _bound_pairs(v: Value) -> List[Value]:
+    # Flatten a bound (possibly merged) into single-bound values.
+    var out = List[Value]()
+    if v.kind != K_BOUND:
+        return out.copy()
+    if len(v.items) > 0 and v.items[0].kind == K_BOUND:
+        for it in v.items:
+            for p in _bound_pairs(it.copy()):
+                out.append(p.copy())
+        return out.copy()
+    out.append(v.copy())
+    return out.copy()
+
+
+def _bound_satisfied(bound: Value, v: Value) -> Bool:
+    for b in _bound_pairs(bound.copy()):
+        var operand = b.items[0].copy()
+        var x: Float64 = Float64(v.i) if v.kind == K_INT else v.f
+        var y: Float64 = Float64(operand.i) if operand.kind == K_INT else operand.f
+        if b.s == "<" and not (x < y):
+            return False
+        if b.s == "<=" and not (x <= y):
+            return False
+        if b.s == ">" and not (x > y):
+            return False
+        if b.s == ">=" and not (x >= y):
+            return False
+    return True
+
+
+def _unify_bound(a: Value, b: Value) raises -> Value:
+    var bound = a.copy()
+    var other = b.copy()
+    if a.kind != K_BOUND:
+        bound = b.copy()
+        other = a.copy()
+    if other.kind == K_BOUND:
+        var merged = Value(K_BOUND)
+        merged.s = String("&")
+        for p in _bound_pairs(bound.copy()):
+            merged.items.append(p.copy())
+        for p in _bound_pairs(other.copy()):
+            merged.items.append(p.copy())
+        return merged.copy()
+    if other.kind == K_TOP:
+        return bound.copy()
+    if other.kind == K_KIND:
+        return bound.copy()
+    if other.kind == K_INT or other.kind == K_FLOAT:
+        if _bound_satisfied(bound.copy(), other.copy()):
+            return other.copy()
+        return v_bottom(
+            describe(other.copy()) + " out of bound " + describe(bound.copy())
+        )
+    return v_bottom(
+        "conflicting values " + describe(a.copy()) + " and " + describe(b.copy())
+    )
 
 
 def _unify_kind(a: Value, b: Value) raises -> Value:
@@ -243,8 +545,27 @@ def _unify_kind(a: Value, b: Value) raises -> Value:
         if want == other.s:
             return other.copy()
         if want == "number" or other.s == "number":
-            if want == "int" or want == "float" or other.s == "int" or other.s == "float":
+            if (
+                want == "int"
+                or want == "float"
+                or other.s == "int"
+                or other.s == "float"
+            ):
                 return v_kind(want if other.s == "number" else other.s)
+        if (_is_sized_int_kind(want) or want == "int") and (
+            _is_sized_int_kind(other.s) or other.s == "int"
+        ):
+            var wb = _kind_bits(want, 4) if String(
+                want[byte=0:1]
+            ) == "u" else _kind_bits(want, 3)
+            var ob = _kind_bits(other.s, 4) if String(
+                other.s[byte=0:1]
+            ) == "u" else _kind_bits(other.s, 3)
+            if want == "int":
+                wb = 1000
+            if other.s == "int":
+                ob = 1000
+            return v_kind(want if wb <= ob else other.s)
         return v_bottom("conflicting types " + want + " and " + other.s)
     if _kind_matches(want, other):
         return other.copy()
@@ -310,9 +631,12 @@ def unify(a_in: Value, b_in: Value) raises -> Value:
             for j in range(len(bo)):
                 var u = unify(ao[i].copy(), bo[j].copy())
                 if u.kind != K_BOTTOM:
-                    if def_idx < 0 and ((a.kind == K_DISJ and a.default_idx == i) or
-                                       (b.kind == K_DISJ and b.default_idx == j) or
-                                       ao[i].is_default or bo[j].is_default):
+                    if def_idx < 0 and (
+                        (a.kind == K_DISJ and a.default_idx == i)
+                        or (b.kind == K_DISJ and b.default_idx == j)
+                        or ao[i].is_default
+                        or bo[j].is_default
+                    ):
                         def_idx = len(results)
                     results.append(u.copy())
         if len(results) == 0:
@@ -323,14 +647,20 @@ def unify(a_in: Value, b_in: Value) raises -> Value:
             var single = results.copy()
             return single[0].copy()
         return v_disj(results, def_idx)
+    if a.kind == K_BOUND or b.kind == K_BOUND:
+        return _unify_bound(a.copy(), b.copy())
     if a.kind == K_KIND or b.kind == K_KIND:
         return _unify_kind(a, b)
     if a.kind == K_STRUCT and b.kind == K_STRUCT:
         return _unify_structs(a, b)
     if a.kind == K_LIST and b.kind == K_LIST:
         if len(a.items) != len(b.items):
-            return v_bottom("conflicting list lengths " + String(len(a.items)) +
-                            " and " + String(len(b.items)))
+            return v_bottom(
+                "conflicting list lengths "
+                + String(len(a.items))
+                + " and "
+                + String(len(b.items))
+            )
         var out = List[Value]()
         for i in range(len(a.items)):
             var u = unify(a.items[i].copy(), b.items[i].copy())
@@ -352,11 +682,15 @@ def unify(a_in: Value, b_in: Value) raises -> Value:
     if a.kind == b.kind:
         if a.kind == K_STRING or a.kind == K_BYTES:
             if a.s != b.s:
-                return v_bottom("conflicting values " + describe(a) + " and " + describe(b))
+                return v_bottom(
+                    "conflicting values " + describe(a) + " and " + describe(b)
+                )
             return a.copy()
         if a.kind == K_BOOL:
             if a.b != b.b:
-                return v_bottom("conflicting values " + describe(a) + " and " + describe(b))
+                return v_bottom(
+                    "conflicting values " + describe(a) + " and " + describe(b)
+                )
             return a.copy()
         if a.kind == K_NULL:
             return a.copy()
@@ -442,11 +776,11 @@ def _pick_disj(v: Value) raises -> Value:
 
 
 def _escape_json_string(s: String) -> String:
-    var out = String("\"")
+    var out = String('"')
     for i in range(s.byte_length()):
         var b = Int(s.as_bytes()[i])
         if b == 34:
-            out += "\\\""
+            out += '\\"'
         elif b == 92:
             out += "\\\\"
         elif b == 10:
@@ -458,14 +792,16 @@ def _escape_json_string(s: String) -> String:
         elif b < 32:
             out += "\\u00" + _hex2(b)
         else:
-            out += String(s[byte=i:i + 1])
-    out += "\""
+            out += String(s[byte = i : i + 1])
+    out += '"'
     return out
 
 
 def _hex2(b: Int) -> String:
     var digits = String("0123456789abcdef")
-    return String(digits[byte=b // 16:b // 16 + 1]) + String(digits[byte=b % 16:b % 16 + 1])
+    return String(digits[byte = b // 16 : b // 16 + 1]) + String(
+        digits[byte = b % 16 : b % 16 + 1]
+    )
 
 
 def to_json(v_in: Value) raises -> String:
@@ -474,7 +810,7 @@ def to_json(v_in: Value) raises -> String:
         v = _pick_disj(v)
     if v.kind == K_BOTTOM:
         raise Error("cannot export bottom value as JSON: " + v.err)
-    if v.kind == K_KIND or v.kind == K_TOP:
+    if v.kind == K_KIND or v.kind == K_TOP or v.kind == K_BOUND:
         raise Error("cannot export non-concrete " + describe(v) + " as JSON")
     if v.kind == K_NULL:
         return String("null")
@@ -490,14 +826,14 @@ def to_json(v_in: Value) raises -> String:
         var parts = List[String]()
         for it in v.items:
             parts.append(to_json(it.copy()))
-        return "[" + _join(parts, ", ") + "]"
+        return "[" + _join(parts, ",") + "]"
     # struct
     var parts = List[String]()
     for name in v.names:
         if is_hidden_name(name):
             continue
-        parts.append(_escape_json_string(name) + ": " + to_json(v.vals[name].copy()))
-    return "{" + _join(parts, ", ") + "}"
+        parts.append(_escape_json_string(name) + ":" + to_json(v.vals[name].copy()))
+    return "{" + _join(parts, ",") + "}"
 
 
 def _join(parts: List[String], sep: String) -> String:
@@ -517,7 +853,13 @@ def _cue_label(name: String) -> String:
     var ok = name.byte_length() > 0
     for i in range(name.byte_length()):
         var b = Int(name.as_bytes()[i])
-        var good = (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or (b >= 48 and b <= 57) or b == 95 or b == 45
+        var good = (
+            (b >= 65 and b <= 90)
+            or (b >= 97 and b <= 122)
+            or (b >= 48 and b <= 57)
+            or b == 95
+            or b == 45
+        )
         if not good:
             ok = False
     if ok:
@@ -556,6 +898,12 @@ def to_cue(v_in: Value) raises -> String:
         return v.s.copy()
     if v.kind == K_TOP:
         return String("_")
+    if v.kind == K_BOUND:
+        var ps = _bound_pairs(v.copy())
+        var bparts = List[String]()
+        for p in ps:
+            bparts.append(describe(p.copy()))
+        return _join(bparts, " & ")
     if v.kind == K_LIST:
         var parts = List[String]()
         for it in v.items:
