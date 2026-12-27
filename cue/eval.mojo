@@ -1464,19 +1464,23 @@ def _eval_comp_rec(
     return v_top()
 
 
-
-def _apply_alias_deep(mut v: Value, env: Env) raises:
+def _apply_alias_deep(mut v: Value, env: Env, depth: Int = 0) raises:
+    if depth > 8:
+        return
+    if _node_count_over(v.copy(), 48):
+        return
     if v.kind == K_STRUCT:
         _apply_patterns_eval(v, env.copy())
         for nm in v.names:
             var child = v.vals[nm].copy()
-            _apply_alias_deep(child, env.copy())
+            _apply_alias_deep(child, env.copy(), depth + 1)
             v.vals[nm] = child.copy()
     elif v.kind == K_LIST or v.kind == K_DISJ:
         for i in range(len(v.items)):
             var child2 = v.items[i].copy()
-            _apply_alias_deep(child2, env.copy())
+            _apply_alias_deep(child2, env.copy(), depth + 1)
             v.items[i] = child2.copy()
+
 
 def _apply_patterns_eval(mut st: Value, env: Env) raises:
     for pi in range(len(st.pat_labels)):
@@ -1912,7 +1916,6 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
                         next_lets[f.name.copy()] = next_st.vals[picked3.s].copy()
         if pending_disj.kind != K_TOP:
             next_st = unify(next_st.copy(), pending_disj.copy())
-        _apply_alias_deep(next_st, local.copy())
         var same_st = _fingerprint(next_st.copy()) == _fingerprint(st.copy())
         var same_lets = len(next_lets) == len(lets)
         if same_lets:
@@ -1940,6 +1943,7 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
         known.append(nm.copy())
     result = _resolve_undefined(result.copy(), known.copy())
     _ = apply_patterns(result)
+    _apply_patterns_eval(result, env.copy())
     _apply_alias_deep(result, env.copy())
     return result.copy()
 
