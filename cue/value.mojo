@@ -859,11 +859,12 @@ def _unify_structs(a: Value, b: Value) raises -> Value:
     for n in b.present_fields:
         if n not in out.present_fields:
             out.present_fields.append(n.copy())
+    var conflict_bottom = v_top()
     for name in a.names:
         if _name_in(b.names, name):
             var u = unify(a.vals[name].copy(), b.vals[name].copy())
-            if u.kind == K_BOTTOM:
-                return v_bottom("field '" + name + "': " + u.err)
+            if u.kind == K_BOTTOM and conflict_bottom.kind != K_BOTTOM:
+                conflict_bottom = v_bottom("field '" + name + "': " + u.err)
             struct_set(out, name, u)
         else:
             if b.closed and not a.closed and not _closed_allows(b.copy(), name):
@@ -903,9 +904,8 @@ def _unify_structs(a: Value, b: Value) raises -> Value:
         )
         out.pat_closed[idx2] = b.pat_closed[pi]
     _ = apply_patterns(out)
-    for name in out.names:
-        if out.vals[name].kind == K_BOTTOM:
-            return out.vals[name].copy()
+    if conflict_bottom.kind == K_BOTTOM:
+        return conflict_bottom.copy()
     return out.copy()
 
 
