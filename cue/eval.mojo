@@ -942,20 +942,22 @@ def _close_top(v: Value) raises -> Value:
     return _close_deep(out.copy())
 
 
-def _close_deep(v: Value) raises -> Value:
+def _close_deep(v: Value, force: Bool = False) raises -> Value:
     var out = v.copy()
-    if out.kind == K_STRUCT and not out.open_tail:
+    if out.kind == K_STRUCT and (force or not out.open_tail):
         out.closed = True
+        if force:
+            out.open_tail = False
         for pi in range(len(out.pat_closed)):
             out.pat_closed[pi] = True
         for nm in out.names:
-            out.vals[nm] = _close_deep(out.vals[nm].copy())
+            out.vals[nm] = _close_deep(out.vals[nm].copy(), force)
     elif out.kind == K_LIST:
         for i in range(len(out.items)):
-            out.items[i] = _close_deep(out.items[i].copy())
+            out.items[i] = _close_deep(out.items[i].copy(), force)
     elif out.kind == K_DISJ:
         for i in range(len(out.items)):
-            out.items[i] = _close_deep(out.items[i].copy())
+            out.items[i] = _close_deep(out.items[i].copy(), force)
     return out.copy()
 
 
@@ -1176,6 +1178,22 @@ def _eval_call(e: Expr, env: Env) raises -> Value:
         if av0.kind == K_STRING or av0.kind == K_BYTES:
             return v_user_bottom(av0.s.copy())
         return v_user_bottom(describe(av0.copy()))
+    if name == "__closeAll":
+        if len(e.args) != 1:
+            return v_bottom("error in call to __closeAll: wrong number of arguments")
+        if e.args[0].kind != E_STRUCT and e.args[0].kind != E_LIST:
+            return v_bottom(
+                "error in call to __closeAll: argument must be a struct or list literal"
+            )
+        var av2 = eval_expr(e.args[0].copy(), env.copy())
+        if av2.kind == K_BOTTOM:
+            return av2.copy()
+        if av2.kind == K_DISJ:
+            var opts2 = List[Value]()
+            for o2 in av2.items:
+                opts2.append(_close_deep(o2.copy(), True))
+            return v_disj(opts2.copy(), av2.default_idx)
+        return _close_deep(av2.copy(), True)
     if name == "close":
         if len(e.args) != 1:
             return v_bottom("close expects 1 argument")
@@ -2027,7 +2045,14 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
             elif f.kind == F_EMBED and f.value.kind != E_ELLIPSIS:
                 var ev = eval_expr(f.value.copy(), local.copy())
                 if ev.kind == K_DISJ:
-                    pending_disj = unify(pending_disj.copy(), ev.copy())
+                    var opened = List[Value]()
+                    for oi in ev.items:
+                        if oi.kind == K_STRUCT and oi.closed:
+                            opened.append(_open_deep(oi.copy()))
+                        else:
+                            opened.append(oi.copy())
+                    var evod = v_disj(opened.copy(), ev.default_idx)
+                    pending_disj = unify(pending_disj.copy(), evod.copy())
                 elif ev.kind == K_FUNC and len(fields) == 1:
                     next_st.kind = K_FUNC
                     next_st.s = ev.s.copy()
