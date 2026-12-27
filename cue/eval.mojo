@@ -248,10 +248,20 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
                 return pv.copy()
             if pv.kind == K_STRING or pv.kind == K_BYTES:
                 out_s += pv.s
-            elif pv.kind == K_STRUCT:
-                out_s += _compact(pv.copy())
-            else:
+            elif pv.kind == K_INT or pv.kind == K_FLOAT or pv.kind == K_BOOL:
                 out_s += describe(pv.copy())
+            elif pv.kind == K_TOP or pv.kind == K_BOUND or pv.kind == K_KIND:
+                return v_bottom(
+                    "invalid interpolation: non-concrete value " + describe(pv.copy())
+                )
+            else:
+                return v_bottom(
+                    "invalid interpolation: cannot use "
+                    + to_cue(pv.copy())
+                    + " (type "
+                    + kind_name(pv.kind)
+                    + ") as type (bool|string|bytes|number)"
+                )
         if e.ival == 1:
             return v_bytes(out_s)
         return v_string(out_s)
