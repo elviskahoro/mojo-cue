@@ -756,6 +756,13 @@ def eval_stdlib_func(name: String, args: List[Value]) raises -> Value:
         return v_float(total)
     # ---- strings ----
     if name == "strings.Join":
+        if len(args) < 2:
+            return v_bottom(
+                "error in call to strings.Join: not enough arguments in call to"
+                " strings.Join (have "
+                + String(len(args))
+                + ", want 2)"
+            )
         var lv = _arg(args.copy(), 0, name.copy())
         var sep = _sarg(args.copy(), 1, name.copy())
         if lv.kind != K_LIST or _bad(_arg(args.copy(), 1, name.copy())):
@@ -765,6 +772,8 @@ def eval_stdlib_func(name: String, args: List[Value]) raises -> Value:
             var it = _scalar_of(lv.items[i].copy())
             if i > 0:
                 out += sep
+            if it.kind == K_BOTTOM:
+                return it.copy()
             if it.kind == K_STRING:
                 out += it.s
             elif it.kind == K_BYTES:

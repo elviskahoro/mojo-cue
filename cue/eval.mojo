@@ -371,6 +371,15 @@ def _disj_alternatives(v: Value) -> List[Value]:
     return one.copy()
 
 
+def _is_error_disjunct(v: Value) raises -> Bool:
+    if v.kind == K_BOTTOM:
+        return not v.user_err
+    if v.kind == K_STRUCT and "_" in v.vals:
+        var fv = v.vals["_"].copy()
+        return fv.kind == K_BOTTOM and not fv.user_err
+    return False
+
+
 def _merge_disj(lhs: Value, rhs: Value) raises -> Value:
     var opts = List[Value]()
     for v in _disj_alternatives(lhs):
@@ -382,13 +391,13 @@ def _merge_disj(lhs: Value, rhs: Value) raises -> Value:
     # unification failure can report them.
     var has_nonbottom = False
     for oi0 in range(len(opts)):
-        if opts[oi0].kind != K_BOTTOM:
+        if not _is_error_disjunct(opts[oi0].copy()):
             has_nonbottom = True
             break
     if has_nonbottom:
         var kept_opts = List[Value]()
         for oi1 in range(len(opts)):
-            if opts[oi1].kind == K_BOTTOM and not opts[oi1].user_err:
+            if _is_error_disjunct(opts[oi1].copy()):
                 continue
             kept_opts.append(opts[oi1].copy())
         opts = kept_opts.copy()

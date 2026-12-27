@@ -38,6 +38,7 @@ comptime T_DOLLAR: Int = 32
 comptime T_BYTES: Int = 33
 comptime T_MATCH: Int = 34
 comptime T_NMATCH: Int = 35
+comptime T_AT: Int = 36
 comptime T_TILDE: Int = 36
 
 
@@ -398,6 +399,8 @@ struct Lexer(Copyable, Movable):
                 return Token(T_BYTES, self.lex_bytes(), line)
             return Token(T_IDENT, text, line)
         _ = self.bump()
+        if c == 64:
+            return Token(T_AT, "@", line)
         if c == 123:
             return Token(T_LBRACE, "{", line)
         if c == 125:

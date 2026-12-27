@@ -13,7 +13,17 @@
 #   primary := literal | ident | ident "(" args ")" | "(" expr ")"
 #            | "{" decls "}" | "[" elems "]"
 
-from .lexer import Token, tokenize, T_EOF, T_IDENT, T_STRING, T_INT, T_FLOAT, T_BYTES
+from .lexer import (
+    Token,
+    tokenize,
+    T_EOF,
+    T_IDENT,
+    T_STRING,
+    T_INT,
+    T_FLOAT,
+    T_BYTES,
+    T_AT,
+)
 from .lexer import T_LBRACE, T_RBRACE, T_LBRACK, T_RBRACK, T_LPAREN, T_RPAREN
 from .lexer import T_COMMA, T_COLON, T_SEMI, T_AMP, T_PIPE, T_PLUS, T_MINUS
 from .lexer import T_STAR, T_SLASH, T_PERCENT, T_BANG, T_QUEST, T_ASSIGN
@@ -148,9 +158,29 @@ struct Parser(Copyable, Movable):
             alias = _default_import_name(ptok.text.copy())
         return field_import(alias.copy(), ptok.text.copy())
 
+    def _skip_attrs(mut self):
+        while self.at(T_AT):
+            _ = self.advance()
+            if self.cur().kind == T_IDENT:
+                _ = self.advance()
+            if self.at(T_LPAREN):
+                var depth = 0
+                while True:
+                    var tk = self.advance()
+                    if tk.kind == T_LPAREN:
+                        depth += 1
+                    elif tk.kind == T_RPAREN:
+                        depth -= 1
+                        if depth == 0:
+                            break
+                    elif tk.kind == T_EOF:
+                        break
+
     def parse_decls_until(mut self, end_kind: Int) raises -> List[Field]:
         var out = List[Field]()
         while True:
+            self.skip_seps()
+            self._skip_attrs()
             self.skip_seps()
             if self.at(end_kind) or self.at(T_EOF):
                 break
