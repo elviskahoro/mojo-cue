@@ -1,0 +1,128 @@
+-- in.cue --
+// Structural permute tests: @test(permute) placed on the struct whose fields
+// should be permuted — either as a decl attr on the container, or as a decl
+// attr directly on the 'in' struct.
+
+// ── Container-level @test(permute): permutes all fields of `in` ──
+
+threeFieldPermute: {
+	@test(permute, count=6)
+	a: b + c
+	b: 1
+	c: 2
+	@test(eq, {
+		a: 3
+		b: 1
+		c: 2
+	})
+}
+
+twoFieldPermute: {
+	@test(permute, count=2)
+	x: y + 1
+	y: 5
+	@test(eq, {
+		x: 6
+		y: 5
+	})
+}
+
+// ── Decl attr on `in` directly: equivalent syntax ──
+
+inDeclPermute: {
+	@test(permute, count=6)
+	p: q + r
+	q: 3
+	r: 7
+	@test(eq, {
+		p: 10
+		q: 3
+		r: 7
+	})
+}
+
+// ── Self-contained concrete struct: trivially order-invariant ──
+
+concretePermute: {
+	x: {
+		@test(permute, count=6)
+		alpha: 1
+		beta:  2
+		gamma: 3
+	}
+	y: {
+		@test(permute, count=6)
+		alpha: 1
+		beta:  2
+		gamma: 3
+	}
+	@test(eq, {
+		x: {
+			alpha: 1
+			beta:  2
+			gamma: 3
+		}
+		y: {
+			alpha: 1
+			beta:  2
+			gamma: 3
+		}
+	})
+}
+
+// ── References to other top-level fields ──
+
+base: 1
+let offset = base + 1
+fromComprehension: int
+if base == 1 {
+	fromComprehension: 4
+}
+
+referencePermute: {
+	@test(permute, count=6)
+	a: b + offset
+	b: indirect.x
+	c: fromComprehension
+	@test(eq, {
+		a: 5
+		b: 3
+		c: 4
+	})
+}
+indirect: x: base + 2
+-- alias.cue --
+@experiment(aliasv2)
+
+aliased~X: n: 5
+
+aliasPermute: {
+	@test(permute, count=2)
+	a: X.n + b
+	b: 1
+	@test(eq, {
+		a: 6
+		b: 1
+	})
+}
+
+selfPermute: {
+	@test(permute, count=2)
+	a: File["ali" + "ased"].n + b
+	b: 1
+	@test(eq, {
+		a: 6
+		b: 1
+	})
+}
+let File = self
+-- out/eval/stats --
+Leaks:  0
+Freed:  21
+Reused: 11
+Allocs: 10
+Retain: 0
+
+Unifications: 21
+Conjuncts:    21
+Disjuncts:    0

@@ -1,0 +1,112 @@
+-- cue.mod/module.cue --
+module: "test.com"
+language: version: "v0.19.0"
+-- in.cue --
+incompleteInt: int
+incompleteBool: bool
+left: bool
+
+andFalseBottom: false && _|_ @test(eq, false)
+orTrueBottom: true || _|_ @test(eq, true)
+andFalseIncomplete: false && incompleteInt > 1 @test(eq, false)
+andFalseIncompleteInt: false && incompleteInt @test(eq, false)
+andFalseIncompleteValue: false && incompleteBool @test(eq, false)
+orTrueIncompleteValue: true || incompleteBool @test(eq, true)
+andFalseTrue: false && true @test(eq, false)
+andTrueTrue: true && true @test(eq, true)
+andTrueFalse: true && false @test(eq, false)
+orTrueTrue: true || true @test(eq, true)
+orFalseFalse: false || false @test(eq, false)
+orFalseTrue: false || true @test(eq, true)
+defaultDisjunction: *(false && _|_) | 1 @test(eq, *false | 1)
+plainDisjunction: {
+	v: (false && _|_) | 1
+	@test(eq, {v: false | 1})
+}
+arithmetic: (*(false && _|_) | 1) + 1 @test(err, code=eval, contains="invalid operands %s and %s to '%s' (type %s and %s)", args=[false, 1, +, bool, int], pos=[0:13, 0:16, 0:37])
+inequality: (false && _|_) != _|_ @test(eq, true)
+guardBottom: [if false && _|_ {1}] @test(eq, [])
+guardIncomplete: [if false && incompleteInt > 1 {1}] @test(eq, [])
+guardFallback: {
+	v: [if false && _|_ {1}] | [2]
+	@test(eq, {v: [] | [2]})
+}
+
+andTrueBottom: true && _|_ @test(err, code=user, contains="explicit error (_|_ literal) in source", pos=[0:24])
+orFalseBottom: false || _|_ @test(err, code=user, contains="explicit error (_|_ literal) in source", pos=[0:25])
+incompleteLeft: left && _|_ @test(err, code=user, contains="explicit error (_|_ literal) in source", pos=[0:25])
+
+cycleResult: false && cycleValue @test(eq, false)
+cycleValue: cycleResult
+-- attr.cue --
+@experiment(shortcircuit)
+redundantAttribute: false && _|_ @test(eq, false)
+-- predicates.cue --
+@experiment(predicates)
+validSuppressedError: isValid(false && _|_) @test(eq, true)
+-- chain.cue --
+// Each operand should be evaluated once, as the stats record.
+t: true
+chain: (t & true) && (t & true) && (t & true) && (t & true) && (t & true) && (t & true) && (t & true) && (t & true) && (t & true) && (t & true) && (t & true) && (t & true) @test(eq, true)
+-- cycle.cue --
+// A left operand left undecided by a cycle makes the result incomplete.
+cycleGuardAnd: {
+	x: [if y {true}][0] && true @test(err, code=cycle, contains="cycle with field")
+	y: x
+}
+cycleGuardOr: {
+	x: [if y {true}][0] || false @test(err, code=cycle, contains="cycle with field")
+	y: x
+}
+cycleDefaultAnd: {
+	x: *((*y | false) && true) | false @test(err, code=cycle, contains="ambiguous default elimination")
+	y: s.v
+	s: {if x {v: true}}
+}
+cycleDefaultOr: {
+	x: *((*y | true) || false) | true @test(err, code=cycle, contains="ambiguous default elimination")
+	y: s.v
+	s: {if !x {v: false}}
+}
+-- out/errors.txt --
+[cycle] cycle with field: y:
+    ./cycle.cue:3:9
+[cycle] cycle with field: y:
+    ./cycle.cue:3:9
+[cycle] cycle with field: y:
+    ./cycle.cue:7:9
+[cycle] cycle with field: y:
+    ./cycle.cue:7:9
+[cycle] cycleDefaultAnd.x: ambiguous default elimination by referencing cycleDefaultAnd.s:
+    ./cycle.cue:13:5
+[incomplete] cycleDefaultAnd.s: incomplete bool: _
+[incomplete] cycleDefaultAnd.s: incomplete bool: _
+[cycle] cycleDefaultOr.x: ambiguous default elimination by referencing cycleDefaultOr.s:
+    ./cycle.cue:18:5
+[incomplete] cycleDefaultOr.s: operand x of '!' not concrete (was _):
+    ./cycle.cue:18:10
+[incomplete] cycleDefaultOr.s: operand x of '!' not concrete (was _):
+    ./cycle.cue:18:10
+[eval] arithmetic: invalid operands false and 1 to '+' (type bool and int):
+    ./in.cue:22:13
+    ./in.cue:22:16
+    ./in.cue:22:37
+[user] explicit error (_|_ literal) in source:
+    ./in.cue:31:24
+[user] explicit error (_|_ literal) in source:
+    ./in.cue:32:25
+[user] explicit error (_|_ literal) in source:
+    ./in.cue:33:25
+-- out/eval/stats --
+Leaks:  2
+Freed:  82
+Reused: 36
+Allocs: 48
+Retain: 0
+
+Unifications: 68
+Conjuncts:    112
+Disjuncts:    16
+Notifications: 2
+
+NumCloseIDs: 16

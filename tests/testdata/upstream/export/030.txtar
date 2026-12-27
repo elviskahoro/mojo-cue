@@ -1,0 +1,42 @@
+raw: true
+eval: true
+#inlinetest:exclude skip — tests export format, not evaluator semantics
+-- in.cue --
+{
+	#Foo: {
+		sgl:  #Bar
+		ref:  null | #Foo
+		ext:  #Bar | null
+		ref:  null | #Foo
+		ref2: null | #Foo.sgl
+		...
+	}
+	#Foo: {
+		"#Foo": 2
+		...
+	}
+	#Bar: string
+}
+-- out/eval/stats --
+Leaks:  0
+Freed:  23
+Reused: 6
+Allocs: 17
+Retain: 0
+
+Unifications: 8
+Conjuncts:    25
+Disjuncts:    10
+
+NumCloseIDs: 3
+-- out/eval --
+(struct){
+  #Foo: (#struct){
+    sgl: (string){ string }
+    ref: (null){ null }
+    ext: ((null|string)){ |((string){ string }, (null){ null }) }
+    ref2: ((null|string)){ |((null){ null }, (string){ string }) }
+    "#Foo": (int){ 2 }
+  }
+  #Bar: (string){ string }
+}

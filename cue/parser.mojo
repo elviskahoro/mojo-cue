@@ -26,6 +26,7 @@ from .ast import expr_bytes, expr_bound
 from .ast import field_named, field_embed, field_if, field_for
 from .ast import field_for2, field_pattern, field_computed_label
 from .ast import expr_comp, expr_ellipsis, expr_alias, expr_interp
+from .ast import expr_bottomlit
 from .ast import E_STRUCT, E_BINARY
 
 
@@ -409,6 +410,9 @@ struct Parser(Copyable, Movable):
                 return se.copy()
             return expr_bytes(t.text)
         if t.kind == T_IDENT:
+            if t.text == "_|_":
+                _ = self.advance()
+                return expr_bottomlit()
             if t.text == "true":
                 _ = self.advance()
                 return expr_bool(True)
@@ -494,6 +498,50 @@ def _strip_underscores(s: String) -> String:
     return out
 
 
+def _split_suffix(text: String) -> Tuple[String, Float64]:
+    # Split trailing SI suffix (K/M/G/T/P/E, Ki/Mi/Gi/Ti/Pi/Ei). Hex excluded
+    # by caller. Returns (digits, multiplier); multiplier 1.0 if none/unknown.
+    var end = text.byte_length()
+    var start = end
+    while start > 0:
+        var c = Int(text.as_bytes()[start - 1])
+        if (c >= 65 and c <= 90) or (c >= 97 and c <= 122):
+            start -= 1
+        else:
+            break
+    if start == end or start == 0:
+        return (text.copy(), 1.0)
+    var suffix = String(text[byte=start:end])
+    var mult = 1.0
+    if suffix == "K":
+        mult = 1e3
+    elif suffix == "M":
+        mult = 1e6
+    elif suffix == "G":
+        mult = 1e9
+    elif suffix == "T":
+        mult = 1e12
+    elif suffix == "P":
+        mult = 1e15
+    elif suffix == "E":
+        mult = 1e18
+    elif suffix == "Ki":
+        mult = 1024.0
+    elif suffix == "Mi":
+        mult = 1024.0 * 1024.0
+    elif suffix == "Gi":
+        mult = 1024.0 * 1024.0 * 1024.0
+    elif suffix == "Ti":
+        mult = 1024.0 * 1024.0 * 1024.0 * 1024.0
+    elif suffix == "Pi":
+        mult = 1024.0 * 1024.0 * 1024.0 * 1024.0 * 1024.0
+    elif suffix == "Ei":
+        mult = 1024.0 * 1024.0 * 1024.0 * 1024.0 * 1024.0 * 1024.0
+    else:
+        return (text.copy(), 1.0)
+    return (String(text[byte=0:start]).copy(), mult)
+
+
 def _parse_int(text: String) raises -> Int:
     var s = _strip_underscores(text)
     if s.byte_length() > 2 and String(s[byte=0:2]) == "0x":
@@ -515,16 +563,28 @@ def _parse_int(text: String) raises -> Int:
     if s.byte_length() > 0 and String(s[byte=0:1]) == "-":
         neg = True
         i0 = 1
-    for i in range(i0, s.byte_length()):
+    var digit_end = s.byte_length()
+    var mult = 1.0
+    var sp = _split_suffix(s.copy())
+    if sp[1] != 1.0:
+        digit_end = sp[0].byte_length()
+        mult = sp[1]
+    for i in range(i0, digit_end):
         var c = Int(s.as_bytes()[i])
         if c < 48 or c > 57:
             raise Error("invalid integer literal: " + s)
         v = v * 10 + (c - 48)
+    if mult != 1.0:
+        v = Int(Float64(v) * mult)
     return -v if neg else v
 
 
 def _parse_float(text: String) raises -> Float64:
     var s = _strip_underscores(text)
+    var spf = _split_suffix(s.copy())
+    var mult = spf[1]
+    if mult != 1.0:
+        s = spf[0].copy()
     var v = 0.0
     var frac_digits = 0
     var seen_dot = False
@@ -574,4 +634,5 @@ def _parse_float(text: String) raises -> Float64:
     elif esign < 0:
         for _ in range(-esign):
             v = v / 10.0
+    v = v * mult
     return -v if neg else v

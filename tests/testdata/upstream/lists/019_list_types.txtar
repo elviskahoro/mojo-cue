@@ -1,0 +1,67 @@
+-- in.cue --
+import "list"
+
+l0: list.Repeat([int], 3)
+l0: [1, 2, 3] @test(eq, [1, 2, 3])
+l2: [...{a: int}]
+l2: [{a: 1}, {a: 2, b: 3}] @test(eq, [{a: 1}, {a: 2, b: 3}])
+
+// TODO: work out a decent way to specify length ranges of lists.
+// l3: <=10*[int]
+// l3: [1, 2, 3, ...]
+
+s1: (list.Repeat([int], 6))[2:3] @test(eq, [int])
+s2: [0, 2, 3][1:2]               @test(eq, [2])
+
+i1: (list.Repeat([int], 6))[2]   @test(eq, int)
+i2: [0, 2, 3][2]                 @test(eq, 3)
+
+t0: [...{a: 8}]
+t0: [{}] @test(eq, [{a: 8}])
+t1: [...]
+t1: [...int] @test(eq, [])
+
+e0: list.Repeat([{}], 2)
+e0: [{}] @test(err, code=eval, contains="incompatible list lengths", args=[1, 2], pos=[0:5], hint="the list.Repeat result has no position")
+e1: [...int]
+e1: [...float] @test(eq, [])
+
+// A length conflict reports both lists, whether the longer or shorter
+// list comes first, and whether one is referenced.
+lengthLonger: [1, 2]
+lengthLonger: [1, 2, 3] @test(err, code=eval, contains="incompatible list lengths", args=[2, 3], pos=[-1:15, 0:15])
+lengthShorter: [1, 2, 3]
+lengthShorter: [1, 2] @test(err, code=eval, contains="incompatible list lengths", args=[2, 3], pos=[-1:16, 0:16])
+shortList: [1, 2]
+longList: [1, 2, 3]
+lengthRefLonger: shortList
+lengthRefLonger: [1, 2, 3] @test(err, code=eval, contains="incompatible list lengths", args=[2, 3], pos=[-3:12, 0:18])
+lengthRefShorter: [1, 2]
+lengthRefShorter: longList @test(err, code=eval, contains="incompatible list lengths", args=[2, 3], pos=[-1:19, -4:11])
+-- out/errors.txt --
+[eval] e0: incompatible list lengths (1 and 2):
+    ./in.cue:24:5
+[eval] lengthLonger: incompatible list lengths (2 and 3):
+    ./in.cue:31:15
+    ./in.cue:30:15
+[eval] lengthShorter: incompatible list lengths (2 and 3):
+    ./in.cue:33:16
+    ./in.cue:32:16
+[eval] lengthRefLonger: incompatible list lengths (2 and 3):
+    ./in.cue:34:12
+    ./in.cue:37:18
+[eval] lengthRefShorter: incompatible list lengths (2 and 3):
+    ./in.cue:35:11
+    ./in.cue:38:19
+-- out/eval/stats --
+Leaks:  0
+Freed:  41
+Reused: 25
+Allocs: 16
+Retain: 0
+
+Unifications: 35
+Conjuncts:    59
+Disjuncts:    0
+
+NumCloseIDs: 9

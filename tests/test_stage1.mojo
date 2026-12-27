@@ -2,7 +2,7 @@
 
 from std.testing import TestSuite, assert_equal, assert_true
 
-from cue import Context, eval_source, validate
+from cue import Context, eval_source, validate, KIND_TOP
 
 
 def test_precedence() raises:
@@ -72,8 +72,10 @@ def test_conflict_still_errors() raises:
 
 
 def test_cycle_is_bottom_not_hang() raises:
+    # Pure reference cycle resolves to top in CUE; arithmetic cycles error.
     var v = eval_source("a: b\nb: a")
-    assert_true(v.value_error().byte_length() > 0, "cycle should be bottom")
+    assert_equal(v.lookup("a").incomplete_kind(), KIND_TOP)
+    assert_true(v.value_error().byte_length() == 0, "pure cycle should resolve")
 
 
 def main() raises:

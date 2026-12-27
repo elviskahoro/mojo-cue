@@ -1,0 +1,55 @@
+# The new evaluator (v3) produces empty output for `or(["eu-west-1", "us-east-1"])`
+# when used inside a self-referential struct, while the old evaluator produces the
+# correct result. Replacing `or([...])` with a plain disjunction `"a" | "b"` works
+# correctly. The root cause: calls with only literal arguments were incorrectly
+# deferred when evaluated from within a cyclic context, resulting in empty output.
+# https://cuelang.org/issue/4230
+-- in.cue --
+@experiment(predicates)
+#transformA: {
+	_input: {...}
+	_output: [
+		if _input.app != _|_ {
+			_input.app.region
+		},
+	]
+}
+
+#transformB: {
+	_input: {...}
+	_output: [
+		if exists(_input.app) {
+			_input.app.region
+		},
+	]
+}
+
+xa: {
+	let X = self
+	regions: (#transformA & {_input: X})._output
+	app: region: or(["west", "east"]) & "west"
+} @test(eq, {
+	regions: ["west"]
+	app: {region: "west"}
+})
+
+xb: {
+	let X = self
+	regions: (#transformB & {_input: X})._output
+	app: region: or(["west", "east"]) & "west"
+} @test(eq, {
+	regions: ["west"]
+	app: {region: "west"}
+})
+-- out/eval/stats --
+Leaks:  5
+Freed:  49
+Reused: 32
+Allocs: 22
+Retain: 0
+
+Unifications: 29
+Conjuncts:    68
+Disjuncts:    10
+
+NumCloseIDs: 22

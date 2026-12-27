@@ -672,12 +672,12 @@ def _unify_structs(a: Value, b: Value) raises -> Value:
                 return v_bottom("field '" + name + "': " + u.err)
             struct_set(out, name, u)
         else:
-            if b.closed:
+            if b.closed and not a.closed:
                 return v_bottom("field '" + name + "' not allowed in closed struct")
             struct_set(out, name, a.vals[name].copy())
     for name in b.names:
         if not _name_in(a.names, name):
-            if a.closed:
+            if a.closed and not b.closed:
                 return v_bottom("field '" + name + "' not allowed in closed struct")
             struct_set(out, name, b.vals[name].copy())
     for pi in range(len(a.pat_labels)):

@@ -186,7 +186,16 @@ struct Lexer(Copyable, Movable):
                 else:
                     raise Error("invalid escape in string at line " + String(self.line))
             else:
-                out += String(self.src[byte = self.pos - 1 : self.pos])
+                var clen = 1
+                if c >= 194 and c < 224:
+                    clen = 2
+                elif c >= 224 and c < 240:
+                    clen = 3
+                elif c >= 240:
+                    clen = 4
+                out += String(self.src[byte = self.pos - 1 : self.pos - 1 + clen])
+                for _ in range(clen - 1):
+                    _ = self.bump()
         return out
 
     def lex_triple(mut self, quote: Int) raises -> String:
@@ -315,6 +324,12 @@ struct Lexer(Copyable, Movable):
                 _ = self.bump()
             while not self.at_end() and _is_digit(self.peek()):
                 _ = self.bump()
+        # Consume SI suffix letters (K, M, Mi, T, ...) into the token.
+        while not self.at_end() and (
+            (self.peek() >= 65 and self.peek() <= 90)
+            or (self.peek() >= 97 and self.peek() <= 122)
+        ):
+            _ = self.bump()
         var kind = T_FLOAT if is_float else T_INT
         return Token(kind, self.slice_string(start, self.pos), self.line)
 
@@ -335,6 +350,11 @@ struct Lexer(Copyable, Movable):
         if _is_digit(c):
             return self.lex_number()
         if _is_ident_start(c):
+            if c == 95 and self.peek_at(1) == 124 and self.peek_at(2) == 95:
+                _ = self.bump()
+                _ = self.bump()
+                _ = self.bump()
+                return Token(T_IDENT, "_|_", line)
             var start = self.pos
             while not self.at_end() and _is_ident_char(self.peek()):
                 _ = self.bump()

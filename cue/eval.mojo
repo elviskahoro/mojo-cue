@@ -6,7 +6,7 @@
 from .ast import Expr, Field, E_INT, E_FLOAT, E_STRING, E_BOOL, E_NULL
 from .ast import E_IDENT, E_STRUCT, E_LIST, E_BINARY, E_UNARY, E_SELECT
 from .ast import E_INDEX, E_CALL, E_DEFAULT, F_FIELD, F_EMBED, F_IF, F_FOR
-from .ast import E_BYTES, E_BOUND, E_COMP, E_ELLIPSIS, E_ALIAS, E_INTERP
+from .ast import E_BYTES, E_BOUND, E_COMP, E_ELLIPSIS, E_ALIAS, E_INTERP, E_BOTTOMLIT
 from .regex import Regex
 from .ast import F_PATTERN
 from .value import Value, K_NULL, K_BOOL, K_INT, K_FLOAT, K_STRING, K_BYTES
@@ -14,7 +14,7 @@ from .value import K_LIST, K_STRUCT, K_DISJ, K_BOTTOM, K_KIND, K_TOP, K_BOUND
 from .value import v_null, v_bool, v_int, v_float, v_string, v_bytes, v_list
 from .value import v_struct, v_bottom, v_kind, v_top, v_disj, unify, v_bound
 from .value import struct_has, struct_get, struct_set, struct_add_optional
-from .value import struct_add_required, describe, is_concrete, to_cue
+from .value import struct_add_required, describe, is_concrete, to_cue, kind_name
 from .value import struct_add_pattern, apply_patterns, set_tail
 from .parser import parse_source
 
@@ -115,6 +115,8 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
         return v_bool(e.bval)
     if e.kind == E_NULL:
         return v_null()
+    if e.kind == E_BOTTOMLIT:
+        return v_bottom("explicit error (_|_ literal) in source")
     if e.kind == E_IDENT:
         return lookup(e.sval, env)
     if e.kind == E_LIST:
@@ -158,6 +160,22 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
     return v_bottom("unsupported expression kind " + String(e.kind))
 
 
+def _cycle_wrap(v: Value, env: Env) -> Value:
+    if v.kind != K_BOTTOM:
+        return v.copy()
+    var prefix = "undefined identifier: "
+    if (
+        v.err.byte_length() <= prefix.byte_length()
+        or String(v.err[byte = 0 : prefix.byte_length()]) != prefix
+    ):
+        return v.copy()
+    var nm = String(v.err[byte = prefix.byte_length() : v.err.byte_length()])
+    for scope in env:
+        if nm in scope:
+            return v_bottom("cycle with field: " + nm)
+    return v.copy()
+
+
 def _float_of(v: Value) -> Float64:
     if v.kind == K_INT:
         return Float64(v.i)
@@ -168,7 +186,7 @@ def _eval_unary(e: Expr, env: Env) raises -> Value:
     var op = e.sval
     var x = eval_expr(e.children[0].copy(), env.copy())
     if x.kind == K_BOTTOM:
-        return x.copy()
+        return _cycle_wrap(x.copy(), env.copy())
     if op == "-":
         if x.kind == K_INT:
             return v_int(-x.i)
@@ -239,23 +257,70 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
         return _merge_disj(l, r)
     if op == "&":
         return unify(l, r)
-    if l.kind == K_BOTTOM:
-        return l.copy()
-    if r.kind == K_BOTTOM:
-        return r.copy()
+    if op == "==" or op == "!=":
+        var lb = l.kind == K_BOTTOM
+        var rb = r.kind == K_BOTTOM
+        if lb and rb:
+            return v_bool(op == "==")
+        if lb:
+            return l.copy()
+        if rb:
+            return r.copy()
+    elif l.kind == K_BOTTOM:
+        return _cycle_wrap(l.copy(), env.copy())
+    elif r.kind == K_BOTTOM:
+        return _cycle_wrap(r.copy(), env.copy())
     if op == "+" and l.kind == K_STRING and r.kind == K_STRING:
         return v_string(l.s + r.s)
+    if op == "+" and l.kind == K_BYTES and r.kind == K_BYTES:
+        return v_bytes(l.s + r.s)
+    if op == "*":
+        var rep_str = String("")
+        var rep_n = 0
+        var is_rep = False
+        if (l.kind == K_STRING or l.kind == K_BYTES) and r.kind == K_INT:
+            rep_str = l.s.copy()
+            rep_n = r.i
+            is_rep = True
+        elif l.kind == K_INT and (r.kind == K_STRING or r.kind == K_BYTES):
+            rep_str = r.s.copy()
+            rep_n = l.i
+            is_rep = True
+        if is_rep:
+            if rep_n < 0:
+                return v_bottom("invalid string repetition count")
+            if rep_n > 1000000:
+                var what = "bytes" if (
+                    l.kind == K_BYTES or r.kind == K_BYTES
+                ) else "string"
+                return v_bottom(
+                    what
+                    + " multiplication count "
+                    + String(rep_n)
+                    + " exceeds limit of 1000000"
+                )
+            var acc = String("")
+            for _ in range(rep_n):
+                acc += rep_str
+            if l.kind == K_BYTES or r.kind == K_BYTES:
+                return v_bytes(acc.copy())
+            return v_string(acc.copy())
     if op == "+" or op == "-" or op == "*" or op == "/" or op == "%":
         var ln = l.kind == K_INT or l.kind == K_FLOAT
         var rn = r.kind == K_INT or r.kind == K_FLOAT
         if not ln or not rn:
             return v_bottom(
-                "arithmetic on non-numeric "
+                "invalid operands "
                 + describe(l)
-                + " "
-                + op
-                + " "
+                + " and "
                 + describe(r)
+                + " to '"
+                + op
+                + "' (type "
+                + kind_name(l.kind)
+                + " and "
+                + kind_name(r.kind)
+                + ")"
             )
         var lf = _float_of(l)
         var rf = _float_of(r)
@@ -266,6 +331,10 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
         if op == "*":
             return _num_result(lf * rf, l.kind == K_INT and r.kind == K_INT)
         if op == "/":
+            if rf == 0.0:
+                if lf == 0.0:
+                    return v_bottom("division undefined")
+                return v_bottom("division by zero")
             return _num_result(lf / rf, False)
         # %
         if r.kind == K_INT:
@@ -341,12 +410,12 @@ def _eval_cmp(op: String, l: Value, r: Value) raises -> Value:
 
 def _select(base: Value, name: String) raises -> Value:
     if base.kind == K_BOTTOM:
-        return base.copy()
+        return base.copy()  # cycle wrap applied by caller via _eval_binary paths
     if base.kind == K_STRUCT:
         if struct_has(base, name):
             return struct_get(base, name)
         return v_bottom("field '" + name + "' not found")
-    return v_bottom("select from non-struct " + describe(base))
+    return v_bottom("undefined field: " + name)
 
 
 def _index(base: Value, idx: Value) raises -> Value:
@@ -354,12 +423,24 @@ def _index(base: Value, idx: Value) raises -> Value:
         return base.copy()
     if idx.kind == K_BOTTOM:
         return idx.copy()
+    if base.kind == K_STRUCT and idx.kind == K_STRING:
+        if struct_has(base, idx.s):
+            return struct_get(base, idx.s.copy())
+        return v_bottom("undefined field: " + idx.s)
     if base.kind != K_LIST:
-        return v_bottom("index on non-list " + describe(base))
+        if idx.kind == K_INT:
+            return v_bottom(
+                "invalid index "
+                + String(idx.i)
+                + " (found "
+                + kind_name(base.kind)
+                + ", want list)"
+            )
+        return v_bottom("index on non-list " + describe(base.copy()))
     if idx.kind != K_INT:
-        return v_bottom("list index must be int, got " + describe(idx))
+        return v_bottom("invalid index " + describe(idx.copy()) + " (want int)")
     if idx.i < 0 or idx.i >= len(base.items):
-        return v_bottom("list index " + String(idx.i) + " out of range")
+        return v_bottom("invalid index " + String(idx.i))
     return base.items[idx.i].copy()
 
 
@@ -427,29 +508,57 @@ def _eval_call(e: Expr, env: Env) raises -> Value:
             return v_bottom(name + " expects 2 arguments")
         var a = eval_expr(e.args[0].copy(), env.copy())
         var b = eval_expr(e.args[1].copy(), env.copy())
+        if a.kind == K_BOTTOM:
+            return a.copy()
+        if b.kind == K_BOTTOM:
+            return b.copy()
+        if True:
+            if a.kind != K_INT:
+                return v_bottom(
+                    "cannot use "
+                    + describe(a.copy())
+                    + " (type "
+                    + kind_name(a.kind)
+                    + ") as int in argument 1 to "
+                    + name
+                )
+            if b.kind != K_INT:
+                return v_bottom(
+                    "cannot use "
+                    + describe(b.copy())
+                    + " (type "
+                    + kind_name(b.kind)
+                    + ") as int in argument 2 to "
+                    + name
+                )
+            if b.i == 0:
+                return v_bottom("division by zero")
+            var q = a.i // b.i
+            if a.i % b.i != 0 and ((a.i < 0) != (b.i < 0)):
+                q += 1
+            if name == "div" or name == "quo":
+                return v_int(q)
+            return v_int(a.i - q * b.i)
         var anum = a.kind == K_INT or a.kind == K_FLOAT
         var bnum = b.kind == K_INT or b.kind == K_FLOAT
         if not anum or not bnum:
             return v_bottom(name + " on non-numeric operands")
-        var af = _float_of(a.copy())
         var bf = _float_of(b.copy())
         if bf == 0.0:
             return v_bottom("division by zero")
-        var both_int = a.kind == K_INT and b.kind == K_INT
-        if name == "div":
-            if both_int and a.i % b.i == 0:
-                return v_int(a.i // b.i)
-            return v_float(af / bf)
+        var af2 = _float_of(a.copy())
+        var qq = af2 / bf
+        var iq = Int(qq) if qq >= 0 else -Int(-qq)
+        if a.kind == K_INT and b.kind == K_INT:
+            var qi = a.i // b.i
+            if a.i % b.i != 0 and ((a.i < 0) != (b.i < 0)):
+                qi += 1
+            if name == "quo":
+                return v_int(qi)
+            return v_int(a.i - qi * b.i)
         if name == "quo":
-            if both_int:
-                return v_int(a.i // b.i)
-            var q = af / bf
-            var iq = Int(q) if q >= 0 else -Int(-q)
             return v_float(Float64(iq))
-        # mod / rem: truncated remainder for now
-        if both_int:
-            return v_int(a.i % b.i)
-        return v_bottom(name + " requires int operands")
+        return v_float(af2 - Float64(iq) * bf)
     if name == "len":
         if len(e.args) != 1:
             return v_bottom("len expects 1 argument")
@@ -622,8 +731,7 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
             if struct_has(st, fname):
                 var cur = struct_get(st, fname.copy())
                 if cur.kind == K_STRUCT:
-                    cur.closed = True
-                    struct_set(st, fname.copy(), cur.copy())
+                    struct_set(st, fname.copy(), _close_deep(cur.copy()))
         return changed
     if f.kind == F_EMBED:
         if f.value.kind == E_ELLIPSIS:
@@ -672,6 +780,38 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
     return False
 
 
+def _resolve_undefined(v: Value, known: List[String]) raises -> Value:
+    # Pure reference cycles (a: b, b: a) converge to bottoms naming known
+    # identifiers; CUE resolves them to top. Genuinely undefined names stay.
+    var out = v.copy()
+    if out.kind == K_BOTTOM:
+        var prefix = "undefined identifier: "
+        if (
+            out.err.byte_length() > prefix.byte_length()
+            and String(out.err[byte = 0 : prefix.byte_length()]) == prefix
+        ):
+            var nm = String(
+                out.err[byte = prefix.byte_length() : out.err.byte_length()]
+            )
+            for k in known:
+                if k == nm:
+                    return v_top()
+        return out.copy()
+    if out.kind == K_STRUCT:
+        for nm in out.names:
+            out.vals[nm] = _resolve_undefined(out.vals[nm].copy(), known.copy())
+        return out.copy()
+    if out.kind == K_LIST:
+        for i in range(len(out.items)):
+            out.items[i] = _resolve_undefined(out.items[i].copy(), known.copy())
+        return out.copy()
+    if out.kind == K_DISJ:
+        for i in range(len(out.items)):
+            out.items[i] = _resolve_undefined(out.items[i].copy(), known.copy())
+        return out.copy()
+    return out.copy()
+
+
 def eval_struct(fields: List[Field], env: Env) raises -> Value:
     # Fresh struct per iteration: a bottom produced by an early iteration
     # (e.g. a forward reference not yet in scope) must not stick via
@@ -703,6 +843,20 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
         if same_st and same_lets:
             break
     var result = st.copy()
+    var known = List[String]()
+    for f in fields:
+        if (
+            f.kind == F_FIELD
+            and f.label_expr.kind == E_NULL
+            and f.name.byte_length() > 0
+        ):
+            known.append(f.name.copy())
+    for scope in env:
+        for nm in scope:
+            known.append(nm.copy())
+    for nm in lets:
+        known.append(nm.copy())
+    result = _resolve_undefined(result.copy(), known.copy())
     _ = apply_patterns(result)
     return result.copy()
 

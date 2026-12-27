@@ -1,0 +1,32 @@
+-- in.cue --
+S: {
+	A: {
+		a: 1
+	}
+	B: A & {
+		b: 2
+	}
+	@test(eq, {A: {a: 1}, B: {b: 2, a: 1}})
+}
+T: S & {// S == { A: { a:1 }, B: { a:1, b:2 } }
+	A: {
+		c: 3
+	}
+	B: {
+		d: 4 // Combines constraints S.A, S.B, T.A, and T.B // S.B & A
+	}
+} @test(eq, {A: {c: 3, a: 1}, B: {d: 4, b: 2, c: 3, a: 1}})
+-- out/todo.txt --
+Reordering
+-- out/eval/stats --
+Leaks:  0
+Freed:  16
+Reused: 7
+Allocs: 9
+Retain: 0
+
+Unifications: 16
+Conjuncts:    25
+Disjuncts:    0
+
+NumCloseIDs: 3

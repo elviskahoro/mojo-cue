@@ -1,0 +1,597 @@
+# Tests comparing a struct built only by a comprehension, read from an inline
+# unification before it is finalized. A comprehension whose body adds no value
+# of its own, such as one with only dynamic, optional or pattern fields, cannot
+# make the struct a scalar, but the operand is only known to be a struct, rather
+# than _, once the comprehension has run.
+# Its fields are another matter: they are not known until the comprehension
+# has run, so reading them before that is incomplete.
+# https://cuelang.org/issue/4602
+# https://cuelang.org/issue/4603
+-- in.cue --
+dynamic: {
+	#M:     {b: {...}, c: {for K, V in b {(K): V}}}
+	eq:     (#M & {b: {a: 1}}).c == {a: 1} @test(err, code=incomplete, contains="non-concrete value _ in operand to ==") @test(eq:todo, true)
+	neq:    (#M & {b: {a: 1}}).c != {a: 2} @test(err, code=incomplete, contains="non-concrete value _ in operand to !=") @test(eq:todo, true)
+	length: len((#M & {b: {a: 1}}).c) == 1 @test(eq, true)
+
+	// The same struct, read directly rather than from a definition.
+	literal: ({b: {a: 1}, c: {for K, V in b {(K): V}}}).c == {a: 1} @test(err, code=incomplete, contains="non-concrete value _ in operand to ==") @test(eq:todo, true)
+
+	// The same struct, in a field declared after its readers.
+	rooted: {
+		eq:     x.c == {a: 1} @test(err, code=incomplete, contains="non-concrete value _") @test(eq:todo, true)
+		length: len(x.c)      @test(err, code=incomplete) @test(eq:todo, 1)
+		x: {b: {a: 1}, c: {for K, V in b {(K): V}}} @test(eq, {b: {a: 1}, c: {a: 1}})
+	}
+}
+
+optional: {
+	#M: {b: {...}, c: {for K, V in b {(K)?: V}}}
+	eq: (#M & {b: {a: 1}}).c == {} @test(err, code=incomplete, contains="non-concrete value _ in operand to ==") @test(eq:todo, true)
+}
+
+pattern: {
+	#M: {b: {...}, c: {for K, V in b {[string]: V}}}
+	eq: (#M & {b: {a: 1}}).c == {} @test(err, code=incomplete, contains="non-concrete value _ in operand to ==") @test(eq:todo, true)
+}
+
+hidden: {
+	#M: {b: {...}, c: {for K, V in b {let y = V, _h: y}}}
+	eq: (#M & {b: {a: 1}}).c == {} @test(err, code=incomplete, contains="non-concrete value _ in operand to ==") @test(eq:todo, true)
+}
+
+// A regular field with a static label already makes the struct one.
+static: {
+	#M: {b: {...}, c: {for K, V in b {a: V}}}
+	eq: (#M & {b: {a: 1}}).c == {a: 1} @test(eq, true)
+}
+
+// A comprehension embedding a value may make the node a scalar, so the
+// comparison waits for it.
+embedded: {
+	#M:     {b: _, c: {if true {b}}}
+	scalar: (#M & {b: 3}).c == 3           @test(eq, true)
+	struct: (#M & {b: {a: 1}}).c == {a: 1} @test(eq, true)
+}
+
+// An error in the comprehension is reported when the operand is compared.
+errors: {
+	#M:         {b: _, c: {for K, V in b {(K): V}}}
+	incomplete: (#M & {}).c == {}     @test(err, code=incomplete, contains="non-concrete value _ in operand to ==") @test(err:todo, code=incomplete, contains="cannot range over b")
+	wrongKind:  (#M & {b: 1}).c == {} @test(err, code=incomplete, contains="non-concrete value _ in operand to ==") @test(err:todo, code=eval, contains="cannot range over b")
+}
+-- fields.cue --
+import "encoding/json"
+
+// Reading the fields of such a struct runs its comprehension.
+fields: {
+	#M:       {b: _, c: {for K, V in b {(K): V}}}
+	ranged:   {for K, V in (#M & {b: {a: 1}}).c {(K): V}} @test(eq, {a: 1})
+	marshal:  json.Marshal((#M & {b: {a: 1}}).c)          @test(eq, #"{"a":1}"#)
+	rangeErr: {for K, V in (#M & {b: 1}).c {(K): V}}      @test(err, code=eval, contains="cannot range over b")
+	lenErr:   len((#M & {b: 1}).c)                        @test(err, code=eval, contains="cannot range over b")
+
+	#H:           {b: _, c: {for K, V in b {_h: V}}}
+	hiddenLen:    len((#H & {b: {a: 1}}).c) @test(err, code=incomplete, contains="incomplete argument _") @test(eq:todo, 0)
+	hiddenEq:     (#H & {b: {a: 1}}).c == {} @test(err, code=incomplete, contains="non-concrete value _ in operand to ==") @test(eq:todo, true)
+	hiddenRanged: {for K, V in (#H & {b: {a: 1}}).c {(K): V}} @test(err, code=incomplete, contains="cannot range over") @test(eq:todo, {})
+}
+
+// A comprehension with an empty body adds neither a value nor a field, but
+// it may still fail.
+emptyBody: {
+	#M:         {b: _, c: {if b {}}}
+	eq:         (#M & {b: true}).c == {} @test(err, code=incomplete, contains="non-concrete value _ in operand to ==") @test(eq:todo, true)
+	incomplete: (#M & {}).c == {}        @test(err, code=incomplete, contains="non-concrete value _ in operand to ==") @test(err:todo, code=incomplete, contains="incomplete bool")
+	wrongKind:  (#M & {b: 1}).c == {}    @test(err, code=incomplete, contains="non-concrete value _ in operand to ==") @test(err:todo, code=eval, contains="cannot use 1 (type int) as type bool")
+	length:     len((#M & {b: true}).c)  @test(err, code=incomplete) @test(eq:todo, 0)
+	lengthErr:  len((#M & {b: 1}).c)     @test(err, code=incomplete) @test(err:todo, code=eval, contains="as type bool")
+
+	// A for clause does not run it, so the fields are not known.
+	ranged:    {for K, V in (#M & {b: true}).c {(K): V}} @test(err, code=incomplete, contains="cannot range over") @test(eq:todo, {})
+	rangedErr: {for K, V in (#M & {b: 1}).c {(K): V}}    @test(err, code=incomplete, contains="cannot range over") @test(err:todo, code=eval, contains="as type bool")
+
+	// Beside a static field, neither a for clause nor len runs it, and its
+	// error is lost.
+	#S:              {b: _, c: {a: 1, if b {}}}
+	staticEqErr:     (#S & {b: 1}).c == {a: 1}              @test(err, code=eval, contains="as type bool")
+	staticLengthErr: len((#S & {b: 1}).c)                   @test(eq, 1, incorrect) @test(err:todo, code=eval, contains="as type bool")
+	staticRangedErr: {for K, V in (#S & {b: 1}).c {(K): V}} @test(eq, {a: 1}, incorrect) @test(err:todo, code=eval, contains="as type bool")
+}
+
+// The fields of a struct are not known while its comprehension runs, so a
+// cycle through its length or its fields is incomplete, rather than reading
+// the struct as an empty one.
+cycles: {
+	ownLength: {
+		k: "x"
+		e: {if len(e) == 0 {(k): 1}} @test(err, code=incomplete)
+	}
+	ownMarshal: {
+		k: "x"
+		e: {if json.Marshal(e) == "{}" {(k): 1}} @test(err, code=incomplete)
+	}
+	ownFields: {
+		k: "x"
+		e: {if [for kk, _ in e {kk}] == [] {(k): 1}} @test(err, code=incomplete, contains="cannot range over e")
+	}
+	ownRange: e: {for k, v in e {"\(k)2": v}} @test(err, code=incomplete, contains="cannot range over e")
+	ownEq: {
+		k: "x"
+		e: {if e == {} {(k): 1}} @test(err, code=cycle, contains="cycle with field")
+	}
+	length: {
+		a:   {for kk, v in src {(kk): v}}
+		src: {if n == 0 {p: 1}}
+		n:   len(a) @test(err, code=incomplete)
+	}
+	// The struct may be read through a value sharing it.
+	lengthViaLet: {
+		a:   {for kk, v in src {(kk): v}}
+		src: {if n == 0 {p: 1}}
+		let A = a
+		n: len(A) @test(err, code=incomplete)
+	}
+	lengthViaList: {
+		a:   {for kk, v in src {(kk): v}}
+		src: {if n == 0 {p: 1}}
+		n:   len([a][0]) @test(err, code=incomplete)
+	}
+	eq: {
+		a:   {for k, v in src {(k): v}} @test(err, code=cycle)
+		src: {if a == {} {x: 1}}       @test(err, code=cycle)
+	}
+	// A static field makes the struct one before its comprehension has run,
+	// so a guard which only needs to know that can be decided.
+	neqStatic: {
+		a:   {z: 1, for k, v in src {(k): v}} @test(eq, {z: 1, x: 1})
+		src: {if a != 1 {x: 1}}              @test(eq, {x: 1})
+	}
+	// The guard holds whether or not the iteration adds anything.
+	neqStaticEmpty: {
+		a:   {z: 1, for k, v in src {}} @test(eq, {z: 1})
+		src: {if a != 1 {x: 1}}         @test(eq, {x: 1})
+	}
+	mutual: {
+		a: {for k, v in b if k != "y" {"a\(k)": v}}        @test(err, code=incomplete) @test(eq:todo, {ax: 1}, hint="open question: each iteration only adds fields, so this is the smallest answer; or should two structs iterating over each other be incomplete in either order?")
+		b: {x: 1, for k, v in a if k != "ax" {"b\(k)": v}} @test(err, code=incomplete, contains="cannot range over a", incorrect) @test(eq:todo, {x: 1})
+	}
+
+	// The same cycles give another result with the fields in another order,
+	// where the struct read first has a field with a static label.
+	lengthSrcFirst: {
+		src: {if n == 0 {p: 1}} @test(eq, {p: 1}, incorrect) @test(err:todo, code=incomplete)
+		a:   {for kk, v in src {(kk): v}}
+		n:   len(a) @test(eq, 0, incorrect) @test(err:todo, code=incomplete)
+	}
+	eqSrcFirst: {
+		src: {if a == {} {x: 1}}       @test(err, code=incomplete)
+		a:   {for k, v in src {(k): v}} @test(err, code=incomplete)
+	}
+	mutualStaticFirst: {
+		b: {x: 1, for k, v in a if k != "ax" {"b\(k)": v}} @test(eq, {x: 1})
+		a: {for k, v in b if k != "y" {"a\(k)": v}}        @test(eq, {ax: 1})
+	}
+	neqStaticSrcFirst: {
+		src: {if a != 1 {x: 1}}              @test(eq, {x: 1})
+		a:   {z: 1, for k, v in src {(k): v}} @test(eq, {z: 1}) @test(eq:todo, {z: 1, x: 1})
+	}
+	neqStaticEmptySrcFirst: {
+		src: {if a != 1 {x: 1}}         @test(eq, {x: 1})
+		a:   {z: 1, for k, v in src {}} @test(eq, {z: 1})
+	}
+	// The guard may read another struct after the one it compares by kind, or
+	// be followed by another guard doing the same.
+	neqStaticAnd: {
+		a:   {z: 1, for k, v in src {(k): v}}   @test(eq, {z: 1, x: 1})
+		src: {if a != 1 && len(b) == 2 {x: 1}} @test(eq, {x: 1})
+		b:   {c: 1, for k, v in {d: 1} {(k): v}}
+	}
+	neqStaticAndSrcFirst: {
+		src: {if a != 1 && len(b) == 2 {x: 1}} @test(eq, {x: 1})
+		a:   {z: 1, for k, v in src {(k): v}}   @test(eq, {z: 1}) @test(eq:todo, {z: 1, x: 1})
+		b:   {c: 1, for k, v in {d: 1} {(k): v}}
+	}
+	neqStaticElse: {
+		a:   {z: 1, for k, v in src {(k): v}}           @test(eq, {z: 1, x: 1})
+		src: {if a != 1 {x: 1}, if !(a != 1) {w: 1}} @test(eq, {x: 1})
+	}
+	neqStaticElseSrcFirst: {
+		src: {if a != 1 {x: 1}, if !(a != 1) {w: 1}} @test(eq, {x: 1})
+		a:   {z: 1, for k, v in src {(k): v}}           @test(eq, {z: 1}) @test(eq:todo, {z: 1, x: 1})
+	}
+	// A comparison to another struct depends on the fields which the iteration
+	// adds, also when it follows one decided by kind.
+	eqStatic: {
+		a:   {z: 1, for k, v in src {(k): v}} @test(eq, {z: 1, x: 1}, incorrect) @test(err:todo, code=cycle)
+		src: {if a == {z: 1} {x: 1}}         @test(eq, {x: 1}, incorrect) @test(err:todo, code=cycle)
+	}
+	eqStaticSrcFirst: {
+		src: {if a == {z: 1} {x: 1}}         @test(eq, {x: 1}, incorrect) @test(err:todo, code=incomplete)
+		a:   {z: 1, for k, v in src {(k): v}} @test(eq, {z: 1}, incorrect) @test(err:todo, code=incomplete)
+	}
+	neqStaticThenEq: {
+		a:   {z: 1, for k, v in src {(k): v}}   @test(eq, {z: 1, x: 1}, incorrect) @test(err:todo, code=cycle)
+		src: {if a != 1 && a == {z: 1} {x: 1}} @test(eq, {x: 1}, incorrect) @test(err:todo, code=cycle)
+	}
+	neqStaticThenEqSrcFirst: {
+		src: {if a != 1 && a == {z: 1} {x: 1}} @test(eq, {x: 1}, incorrect) @test(err:todo, code=incomplete)
+		a:   {z: 1, for k, v in src {(k): v}}   @test(eq, {z: 1}, incorrect) @test(err:todo, code=incomplete)
+	}
+	// The guard may go on to read a field of the struct it compared by kind,
+	// which runs the iteration again.
+	neqStaticField: {
+		a:   {z: 1, for k, v in src {(k): v}}                    @test(eq, {z: 1, x: 1})
+		src: {if a != 1 && a.z == 1 {x: 1}, if !(a != 1) {w: 1}} @test(eq, {x: 1})
+	}
+	neqStaticFieldSrcFirst: {
+		src: {if a != 1 && a.z == 1 {x: 1}, if !(a != 1) {w: 1}} @test(eq, {x: 1})
+		a:   {z: 1, for k, v in src {(k): v}}                    @test(eq, {z: 1}) @test(eq:todo, {z: 1, x: 1})
+	}
+	// Reading another struct after that leaves the iteration waiting for the
+	// guard while that struct is finalized.
+	neqStaticFieldAnd: {
+		a:   {z: 1, for k, v in src {(k): v}}                 @test(eq, {z: 1, x: 1})
+		src: {if a != 1 && a.z == 1 && len(b) == 2 {x: 1}} @test(eq, {x: 1})
+		b:   {c: 1, for k, v in {d: 1} {(k): v}}
+	}
+	neqStaticFieldAndSrcFirst: {
+		src: {if a != 1 && a.z == 1 && len(b) == 2 {x: 1}} @test(eq, {x: 1})
+		a:   {z: 1, for k, v in src {(k): v}}                 @test(eq, {z: 1}) @test(eq:todo, {z: 1, x: 1})
+		b:   {c: 1, for k, v in {d: 1} {(k): v}}
+	}
+	// A guard checking for a field which the iteration adds.
+	fieldSrcFirst: {
+		src: {if a.p == _|_ {p: 1}}    @test(eq, {p: 1}, incorrect) @test(err:todo, code=cycle, contains="circular dependency")
+		a:   {for k, v in src {(k): v}}
+	}
+	fieldSrcLast: {
+		a:   {for k, v in src {(k): v}}
+		src: {if a.p == _|_ {p: 1}}    @test(err, code=cycle, contains="circular dependency")
+	}
+	// The field which the iteration adds may hold an error below it, which
+	// the guard still sees as one.
+	fieldSubErrSrcFirst: {
+		src: {if a.p == _|_ {p: 1}}             @test(eq, {p: 1})
+		a:   {for k, v in src {(k): {x: v & 2}}} @test(eq, {}, incorrect) @test(eq:todo, {p: {x: _|_}})
+	}
+	fieldSubErrSrcLast: {
+		a:   {for k, v in src {(k): {x: v & 2}}} @test(eq, {p: {x: _|_ @test(err, code=eval, contains="conflicting values 1 and 2")}})
+		src: {if a.p == _|_ {p: 1}}             @test(eq, {p: 1})
+	}
+	// A guard which makes an optional field regular is not waited for.
+	optional: {
+		src: {q: 1, p?: int, if n == 1 {p: 1}} @test(eq, {q: 1, p: 1}, incorrect) @test(err:todo, code=incomplete)
+		a:   {for kk, v in src {(kk): v}}
+		n:   len(a) @test(eq, 1, incorrect) @test(err:todo, code=incomplete)
+	}
+	optionalSrcLast: {
+		a:   {for kk, v in src {(kk): v}}
+		src: {q: 1, p?: int, if n == 1 {p: 1}} @test(err, code=incomplete)
+		n:   len(a) @test(err, code=incomplete)
+	}
+	fieldOptionalSrcFirst: {
+		src: {q: 1, p?: int, if a.p == _|_ {p: 1}} @test(eq, {q: 1, p: 1}, incorrect) @test(err:todo, code=cycle, contains="circular dependency")
+		a:   {for k, v in src {(k): v}}
+	}
+	fieldOptionalSrcLast: {
+		a:   {for k, v in src {(k): v}}
+		src: {q: 1, p?: int, if a.p == _|_ {p: 1}} @test(err, code=cycle, contains="circular dependency")
+	}
+}
+
+// A comparison between values of different kinds still reports what the
+// comprehensions of a struct add to it, with the struct declared after the
+// comparison: an error, a value which is not concrete, or a field which a
+// definition does not allow.
+kindCompare: {
+	conflict: {
+		b: a != 1 @test(err, code=eval, contains="conflicting values 1 and 2")
+		a: {z: 1, for k, v in {y: 1} {(k): v & 2}}
+	}
+	nonConcrete: {
+		b: a != 1 @test(err, code=incomplete)
+		a: {z: 1, for k, v in {y: int} {(k): v}}
+	}
+	source: {
+		b: a != 1 @test(err, code=incomplete, contains="cannot range over s")
+		a: {z: 1, for k, v in s {(k): v}}
+		s: _
+	}
+	closed: {
+		#D: z: int
+		b:  a != 1 @test(err, code=eval, contains="field not allowed")
+		a:  #D & {z: 1, for k, v in {y: 2} {(k): v}}
+	}
+}
+
+// A node with a scalar or list value is read as that value without running its
+// other comprehensions, which here range over a struct that depends on the
+// reader.
+scalar: {
+	literal: {
+		n:   len(a) @test(err, code=eval, contains="cannot use 5 (type int)")
+		a:   {5, for k, v in src {}}
+		src: {y: 2, if n == 6 {x: 1}}
+	}
+	// The scalar may only be known once a reference is resolved.
+	viaRef: {
+		five: 5
+		n:    len(a) @test(err, code=eval, contains="cannot use 5 (type int)")
+		a:    {five, for k, v in src {}}
+		src:  {y: 2, if n == 6 {x: 1}}
+	}
+	list: {
+		n:   len(a) @test(eq, 2)
+		a:   {[1, 2], for k, v in src if k == "never" {}}
+		src: {y: 2, if n == 6 {x: 1}}
+	}
+}
+
+// The length of such a struct read from an inline unification may be compared,
+// whether its comprehension adds a regular or a hidden field, and whether or
+// not a static field stands beside it.
+lengthEq: {
+	#S:     {b: _, c: {for K, V in b {a: V}}}
+	#H:     {b: _, c: {for K, V in b {_h: V}}}
+	static: len((#S & {b: {a: 1}}).c) == 1 @test(eq, true)
+	hidden: len((#H & {b: {a: 1}}).c) == 0 @test(err, code=incomplete) @test(eq:todo, true)
+
+	#SZ:          {b: _, c: {z: 1, for K, V in b {a: V}}}
+	#HZ:          {b: _, c: {z: 1, for K, V in b {_h: V}}}
+	staticBeside: len((#SZ & {b: {a: 1}}).c) == 2 @test(eq, true)
+	hiddenBeside: len((#HZ & {b: {a: 1}}).c) == 1 @test(eq, true)
+
+	// The same struct, read directly rather than from a definition.
+	literalBeside: len(({b: {a: 1}, c: {z: 1, for K, V in b {a: V}}}).c) == 2 @test(eq, true)
+	// The comprehension may add an optional or a required field instead,
+	// which the length does not count.
+	#O:             {b: _, c: {for K, V in b {a?: V}}}
+	#R:             {b: _, c: {for K, V in b {a!: V}}}
+	#OZ:            {b: _, c: {z: 1, for K, V in b {a?: V}}}
+	#RZ:            {b: _, c: {z: 1, for K, V in b {a!: V}}}
+	optional:       len((#O & {b: {a: 1}}).c) == 0  @test(eq, true)
+	required:       len((#R & {b: {a: 1}}).c) == 0  @test(eq, true)
+	optionalBeside: len((#OZ & {b: {a: 1}}).c) == 1 @test(eq, true)
+	requiredBeside: len((#RZ & {b: {a: 1}}).c) == 1 @test(eq, true)
+
+	// So may a comprehension with a guard, one which also adds a regular
+	// field, or one which adds a hidden field or a struct.
+	#OG:            {b: _, c: {z: 1, if b.a == 1 {a?: 1}}}
+	#OM:            {b: _, c: {for K, V in b {a?: V, y: V}}}
+	#OH:            {b: _, c: {z: 1, for K, V in b {_h?: V}}}
+	#OS:            {b: _, c: {for K, V in b {a?: {v: V}}}}
+	optionalGuard:  len((#OG & {b: {a: 1}}).c) == 1 @test(eq, true)
+	optionalMixed:  len((#OM & {b: {a: 1}}).c) == 1 @test(eq, true)
+	optionalHidden: len((#OH & {b: {a: 1}}).c) == 1 @test(eq, true)
+	optionalStruct: len((#OS & {b: {a: 1}}).c) == 0 @test(eq, true)
+
+	// The comprehension may add nothing at all, or only a hidden optional
+	// field.
+	#OHO:               {b: _, c: {for K, V in b {_h?: V}}}
+	optionalEmpty:      len((#O & {b: {}}).c) == 0       @test(eq, true)
+	optionalHiddenOnly: len((#OHO & {b: {a: 1}}).c) == 0 @test(err, code=incomplete) @test(eq:todo, true)
+
+	// Another comprehension may still make such a field a regular one,
+	// whichever of the two comes first.
+	#U:           {b: _, c: {z: 1, for K, V in b {a?: V}, if b.a == 1 {a: 1}}}
+	#UL:          {b: _, c: {z: 1, if b.a == 1 {a: 1}, for K, V in b {a?: V}}}
+	upgraded:     len((#U & {b: {a: 1}}).c) == 2  @test(eq, true)
+	upgradedLast: len((#UL & {b: {a: 1}}).c) == 2 @test(eq, true)
+	selected:     (#U & {b: {a: 1}}).c.a          @test(eq, 1)
+	selectedLast: (#UL & {b: {a: 1}}).c.a         @test(eq, 1)
+
+	// It stays optional where the guard of the other one does not hold.
+	notUpgraded:     len((#U & {b: {a: 2}}).c) == 1  @test(eq, true)
+	notUpgradedLast: len((#UL & {b: {a: 2}}).c) == 1 @test(eq, true)
+}
+-- out/errors.txt --
+[incomplete] fields.#M.c: cannot range over b (incomplete type _):
+    ./fields.cue:5:35
+[eval] c: cannot range over b (found int, want list or struct):
+    ./fields.cue:5:35
+[eval] c: cannot range over b (found int, want list or struct):
+    ./fields.cue:5:35
+[incomplete] fields.#H.c: cannot range over b (incomplete type _):
+    ./fields.cue:11:39
+[incomplete] fields.hiddenLen: error in call to len: incomplete argument _ (type _):
+    ./fields.cue:12:16
+[incomplete] fields.hiddenEq: non-concrete value _ in operand to ==:
+    ./fields.cue:13:16
+    ./fields.cue:11:26
+[incomplete] fields.hiddenRanged: cannot range over (#H & {b:{a:1}}).c (incomplete type _):
+    ./fields.cue:14:29
+[incomplete] emptyBody.#M.c: incomplete bool: _
+[incomplete] emptyBody.eq: non-concrete value _ in operand to ==:
+    ./fields.cue:21:14
+    ./fields.cue:20:24
+[incomplete] emptyBody.incomplete: non-concrete value _ in operand to ==:
+    ./fields.cue:22:14
+    ./fields.cue:20:24
+[incomplete] emptyBody.wrongKind: non-concrete value _ in operand to ==:
+    ./fields.cue:23:14
+    ./fields.cue:20:24
+[incomplete] emptyBody.length: error in call to len: incomplete argument _ (type _):
+    ./fields.cue:24:14
+[incomplete] emptyBody.lengthErr: error in call to len: incomplete argument _ (type _):
+    ./fields.cue:25:14
+[incomplete] emptyBody.ranged: cannot range over (#M & {b:true}).c (incomplete type _):
+    ./fields.cue:28:26
+[incomplete] emptyBody.rangedErr: cannot range over (#M & {b:1}).c (incomplete type _):
+    ./fields.cue:29:26
+[incomplete] emptyBody.#S.c: incomplete bool: _
+[eval] emptyBody.staticEqErr: invalid left-hand value to '==' (type struct): c: cannot use 1 (type int) as type bool:
+    ./fields.cue:34:19
+[incomplete] cycles.ownLength.e: error in call to len: incomplete argument _ (type _):
+    ./fields.cue:45:10
+[incomplete] cycles.ownMarshal.e: error in call to encoding/json.Marshal: non-concrete argument 0:
+    ./fields.cue:49:10
+[incomplete] cannot range over e (incomplete type _):
+    ./fields.cue:53:24
+[incomplete] cycles.ownRange.e: cannot range over e (incomplete type _):
+    ./fields.cue:55:28
+[cycle] cycles.ownEq.e: cycle with field: e:
+    ./fields.cue:58:10
+[incomplete] cycles.length.n: error in call to len: incomplete argument _ (type _):
+    ./fields.cue:63:8
+[incomplete] cycles.length.n: error in call to len: incomplete argument _ (type _):
+    ./fields.cue:63:8
+[incomplete] cycles.length.n: error in call to len: incomplete argument _ (type _):
+    ./fields.cue:63:8
+[incomplete] cycles.lengthViaLet.n: error in call to len: incomplete argument _ (type _):
+    ./fields.cue:70:6
+[incomplete] cycles.lengthViaLet.n: error in call to len: incomplete argument _ (type _):
+    ./fields.cue:70:6
+[incomplete] cycles.lengthViaLet.n: error in call to len: incomplete argument _ (type _):
+    ./fields.cue:70:6
+[incomplete] cycles.lengthViaList.n: error in call to len: incomplete argument _ (type _):
+    ./fields.cue:75:8
+[incomplete] cycles.lengthViaList.n: error in call to len: incomplete argument _ (type _):
+    ./fields.cue:75:8
+[incomplete] cycles.lengthViaList.n: error in call to len: incomplete argument _ (type _):
+    ./fields.cue:75:8
+[cycle] cycles.eq.src: cycle with field: a:
+    ./fields.cue:79:12
+[cycle] cycles.eq.src: cycle with field: a:
+    ./fields.cue:79:12
+[incomplete] cycles.mutual.b: cannot range over a (incomplete type _):
+    ./fields.cue:94:25
+[incomplete] cycles.mutual.b: cannot range over a (incomplete type _):
+    ./fields.cue:94:25
+[incomplete] cycles.eqSrcFirst.src: non-concrete value _ in operand to ==:
+    ./fields.cue:105:12
+    ./fields.cue:106:8
+[incomplete] cycles.eqSrcFirst.src: non-concrete value _ in operand to ==:
+    ./fields.cue:105:12
+    ./fields.cue:106:8
+[cycle] cycles.fieldSrcLast.src: circular dependency in evaluation of conditionals: a.p changed after evaluation:
+    ./fields.cue:187:12
+[eval] cycles.fieldSubErrSrcLast.a.p.x: conflicting values 1 and 2:
+    ./fields.cue:196:35
+    ./fields.cue:196:39
+    ./fields.cue:197:27
+[incomplete] cycles.optionalSrcLast.n: error in call to len: incomplete argument _ (type _):
+    ./fields.cue:208:8
+[incomplete] cycles.optionalSrcLast.n: error in call to len: incomplete argument _ (type _):
+    ./fields.cue:208:8
+[cycle] cycles.fieldOptionalSrcLast.src: circular dependency in evaluation of conditionals: a.p changed after evaluation:
+    ./fields.cue:216:27
+[eval] kindCompare.conflict.b: invalid left-hand value to '!=' (type struct): kindCompare.conflict.a.y: conflicting values 1 and 2:
+    ./fields.cue:226:6
+[eval] kindCompare.conflict.a.y: conflicting values 1 and 2:
+    ./fields.cue:227:29
+    ./fields.cue:227:38
+    ./fields.cue:227:42
+[incomplete] kindCompare.nonConcrete.b: invalid left-hand value to '!=' (type struct): kindCompare.nonConcrete.a.y: incomplete value int:
+    ./fields.cue:230:6
+[incomplete] kindCompare.source.b: invalid left-hand value to '!=' (type struct): kindCompare.source.a: cannot range over s (incomplete type _):
+    ./fields.cue:234:6
+[incomplete] kindCompare.source.a: cannot range over s (incomplete type _):
+    ./fields.cue:235:25
+[eval] kindCompare.closed.b: invalid left-hand value to '!=' (type struct): kindCompare.closed.a.y: field not allowed:
+    ./fields.cue:240:7
+[eval] kindCompare.closed.a.y: field not allowed:
+    ./fields.cue:240:7
+    ./fields.cue:241:39
+[eval] scalar.literal.n: cannot use 5 (type int) as (string|bytes|list|struct) in argument 1 to len:
+    ./fields.cue:251:9
+    ./fields.cue:250:8
+[eval] scalar.literal.n: cannot use 5 (type int) as (string|bytes|list|struct) in argument 1 to len:
+    ./fields.cue:251:9
+    ./fields.cue:250:8
+[eval] scalar.literal.n: cannot use 5 (type int) as (string|bytes|list|struct) in argument 1 to len:
+    ./fields.cue:251:9
+    ./fields.cue:250:8
+[eval] scalar.viaRef.n: cannot use 5 (type int) as (string|bytes|list|struct) in argument 1 to len:
+    ./fields.cue:256:9
+    ./fields.cue:257:9
+[eval] scalar.viaRef.n: cannot use 5 (type int) as (string|bytes|list|struct) in argument 1 to len:
+    ./fields.cue:256:9
+    ./fields.cue:257:9
+[eval] scalar.viaRef.n: cannot use 5 (type int) as (string|bytes|list|struct) in argument 1 to len:
+    ./fields.cue:256:9
+    ./fields.cue:257:9
+[incomplete] lengthEq.#S.c: cannot range over b (incomplete type _):
+    ./fields.cue:272:33
+[incomplete] lengthEq.#H.c: cannot range over b (incomplete type _):
+    ./fields.cue:273:33
+[incomplete] lengthEq.hidden: error in call to len: incomplete argument _ (type _):
+    ./fields.cue:275:10
+[incomplete] lengthEq.#SZ.c: cannot range over b (incomplete type _):
+    ./fields.cue:277:45
+[incomplete] lengthEq.#HZ.c: cannot range over b (incomplete type _):
+    ./fields.cue:278:45
+[incomplete] lengthEq.#O.c: cannot range over b (incomplete type _):
+    ./fields.cue:286:41
+[incomplete] lengthEq.#R.c: cannot range over b (incomplete type _):
+    ./fields.cue:287:41
+[incomplete] lengthEq.#OZ.c: cannot range over b (incomplete type _):
+    ./fields.cue:288:47
+[incomplete] lengthEq.#RZ.c: cannot range over b (incomplete type _):
+    ./fields.cue:289:47
+[incomplete] lengthEq.#OG.c: b.a undefined as b is incomplete (type _):
+    ./fields.cue:297:38
+[incomplete] lengthEq.#OM.c: cannot range over b (incomplete type _):
+    ./fields.cue:298:41
+[incomplete] lengthEq.#OH.c: cannot range over b (incomplete type _):
+    ./fields.cue:299:47
+[incomplete] lengthEq.#OS.c: cannot range over b (incomplete type _):
+    ./fields.cue:300:41
+[incomplete] lengthEq.#OHO.c: cannot range over b (incomplete type _):
+    ./fields.cue:308:45
+[incomplete] lengthEq.optionalHiddenOnly: error in call to len: incomplete argument _ (type _):
+    ./fields.cue:310:22
+[incomplete] lengthEq.#U.c: cannot range over b (incomplete type _):
+    ./fields.cue:314:45
+lengthEq.#U.c: b.a undefined as b is incomplete (type _):
+    ./fields.cue:314:59
+[incomplete] lengthEq.#UL.c: b.a undefined as b is incomplete (type _):
+    ./fields.cue:315:36
+lengthEq.#UL.c: cannot range over b (incomplete type _):
+    ./fields.cue:315:65
+[incomplete] dynamic.eq: non-concrete value _ in operand to ==:
+    ./in.cue:3:10
+    ./in.cue:2:24
+[incomplete] dynamic.neq: non-concrete value _ in operand to !=:
+    ./in.cue:4:10
+    ./in.cue:2:24
+[incomplete] dynamic.literal: non-concrete value _ in operand to ==:
+    ./in.cue:8:11
+    ./in.cue:8:27
+[incomplete] dynamic.rooted.eq: non-concrete value _ in operand to ==:
+    ./in.cue:12:11
+    ./in.cue:14:21
+[incomplete] dynamic.rooted.length: error in call to len: incomplete argument struct (type struct):
+    ./in.cue:13:11
+    ./in.cue:14:36
+[incomplete] optional.eq: non-concrete value _ in operand to ==:
+    ./in.cue:20:6
+    ./in.cue:19:20
+[incomplete] pattern.eq: non-concrete value _ in operand to ==:
+    ./in.cue:25:6
+    ./in.cue:24:20
+[incomplete] hidden.eq: non-concrete value _ in operand to ==:
+    ./in.cue:30:6
+    ./in.cue:29:20
+[incomplete] errors.#M.c: cannot range over b (incomplete type _):
+    ./in.cue:49:37
+[incomplete] errors.incomplete: non-concrete value _ in operand to ==:
+    ./in.cue:50:14
+    ./in.cue:49:24
+[incomplete] errors.wrongKind: non-concrete value _ in operand to ==:
+    ./in.cue:51:14
+    ./in.cue:49:24
+-- out/eval/stats --
+Leaks:  158
+Freed:  557
+Reused: 521
+Allocs: 194
+Retain: 0
+
+Unifications: 663
+Conjuncts:    882
+Disjuncts:    0
+
+GenerationMismatch: 3
+
+NumCloseIDs: 78

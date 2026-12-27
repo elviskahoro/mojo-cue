@@ -1,0 +1,185 @@
+# A struct may guard a field on one of its own fields read through self.
+# It evaluates the same whether a field holds it or a list comprehension
+# yields it into a list which no field holds, such as the argument of a
+# builtin: its comprehensions add their fields, and siblings can read them.
+#
+# A guard which reads the field it declares is an error.
+# https://cuelang.org/issue/4622
+-- in.cue --
+import (
+	"encoding/json"
+	"encoding/yaml"
+	"list"
+)
+
+oneGuard: {
+	t: {
+		let X = self
+		_on: true
+		if X._on {l: [1]}
+	}
+	out: list.Concat([[if true {t}]]) @test(eq, [{_on: true, l: [1]}])
+}
+
+// A second comprehension, whose guard is false, declares the same field.
+twoGuards: {
+	t: {
+		let X = self
+		_on: true
+		if X._on {l: [1]}
+		if false {l: []}
+	}
+	out: list.Concat([[if true {t}]]) @test(eq, [{_on: true, l: [1]}])
+}
+
+branches: {
+	#T: {
+		let X = self
+		on: bool
+		if X.on {list: [1]}
+		if !X.on {list: []}
+	}
+	items: [#T & {on: true}, #T & {on: false}]
+	marshal: json.Marshal([for t in items {t}])       @test(eq, #"[{"list":[1],"on":true},{"list":[],"on":false}]"#)
+	stream:  yaml.MarshalStream([for t in items {t}]) @test(eq, "list:\n  - 1\n\"on\": true\n---\nlist: []\n\"on\": false\n")
+}
+
+// An index reads the elements of the list like a builtin does.
+index: {
+	t: {
+		let X = self
+		_on: true
+		if X._on {l: [1]}
+		if false {l: []}
+	}
+	out: [if true {t}][0].l[0] @test(eq, 1)
+}
+
+structField: {
+	t: {
+		let X = self
+		_in: ["a", "b"]
+		for i, v in X._in {s: (v): [i]}
+	}
+	out: list.Concat([[if true {t}]]) @test(eq, [{_in: ["a", "b"], s: {a: [0], b: [1]}}])
+}
+
+nestedGuards: {
+	t: {
+		let X = self
+		_on: true
+		if X._on {
+			if X._on {l: [1]}
+		}
+	}
+	out: list.Concat([[if true {t}]]) @test(eq, [{_on: true, l: [1]}])
+}
+
+// The comprehension iterates over a regular field of self.
+iterateMember: {
+	t: {
+		let X = self
+		l: [1]
+		for i, v in X.l {m: "\(i)": v}
+	}
+	out: list.Concat([[if true {t}]]) @test(eq, [{l: [1], m: {"0": 1}}])
+}
+
+// Sibling comprehensions read the list which the guard declares.
+siblingsRead: {
+	t: {
+		let X = self
+		_on: true
+		if X._on {l: [1]}
+		if len(X.l) > 0 {m: [2]}
+		for i, v in X.l {n: "\(i)": [v]}
+	}
+	out: json.Marshal([if true {t}]) @test(eq, #"[{"l":[1],"m":[2],"n":{"0":[1]}}]"#)
+}
+
+// The siblings come before the guard. The result is read back, so that the
+// order of its fields is not asserted.
+siblingsReadFirst: {
+	t: {
+		let X = self
+		for i, v in X.l {n: "\(i)": [v]}
+		if len(X.l) > 0 {m: [2]}
+		if X._on {l: [1]}
+		_on: true
+	}
+	out: json.Unmarshal(json.Marshal([if true {t}])) @test(eq, [{l: [1], m: [2], n: {"0": [1]}}])
+}
+
+// The guard reads a struct which is declared, and the comprehension adds a
+// list to it.
+nestedField: {
+	t: {
+		let X = self
+		a: {k: 1}
+		if X.a.k == 1 {a: l: [1]}
+	}
+	out: list.Concat([[if true {t}]]) @test(eq, [{a: {k: 1, l: [1]}}])
+}
+
+// The guard reads the field which only it can declare.
+readsOwnField: {
+	t: {
+		let X = self
+		if len(X.l) == 0 {l: [1]}
+		@test(err, code=cycle, contains="cyclic reference to field l")
+	}
+	out: json.Marshal([if true {t}]) @test(err, code=cycle, contains="cyclic reference to field l")
+}
+
+iteratesOwnField: {
+	t: {
+		let X = self
+		for v in X.l {l: [1, 2]}
+		@test(err, code=cycle, contains="cyclic reference to field l")
+	}
+	out: json.Marshal([if true {t}]) @test(err, code=cycle, contains="cyclic reference to field l")
+}
+
+// The guard holds only while the list is empty, and the comprehension adds
+// an element to it, so no value satisfies both.
+readsDeclaredField: {
+	t: {
+		let X = self
+		l: [...]
+		if len(X.l) == 0 {l: [1]}
+		@test(err, at=l, code=eval, contains="adding field 0 not allowed as field set was already referenced")
+	}
+	out: json.Marshal([if true {t}]) @test(err, code=eval, contains="adding field 0 not allowed as field set was already referenced")
+}
+-- out/errors.txt --
+[incomplete] branches.#T: incomplete bool: bool:
+    ./in.cue:30:7
+[cycle] readsOwnField.t: cyclic reference to field l:
+    ./in.cue:120:12
+[cycle] readsOwnField.out: error in call to encoding/json.Marshal: cyclic reference to field l:
+    ./in.cue:123:7
+    ./in.cue:120:12
+[cycle] iteratesOwnField.t: cyclic reference to field l:
+    ./in.cue:129:14
+[cycle] iteratesOwnField.out: error in call to encoding/json.Marshal: cyclic reference to field l:
+    ./in.cue:132:7
+    ./in.cue:129:14
+[eval] readsDeclaredField.t.l: adding field 0 not allowed as field set was already referenced:
+    ./in.cue:141:24
+[eval] readsDeclaredField.out: error in call to encoding/json.Marshal: adding field 0 not allowed as field set was already referenced:
+    ./in.cue:144:7
+    ./in.cue:141:24
+-- out/eval/stats --
+Leaks:  0
+Freed:  162
+Reused: 141
+Allocs: 21
+Retain: 0
+
+Unifications: 160
+Conjuncts:    234
+Disjuncts:    0
+
+GenerationMismatch: 10
+
+NumCloseIDs: 24

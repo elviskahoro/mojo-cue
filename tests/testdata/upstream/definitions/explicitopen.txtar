@@ -1,0 +1,961 @@
+# Tests the explicitopen experiment: allows using the spread operator (...) to
+# explicitly open closed structs. NewClosed1: {#A} is closed; NewOpen1: {#A...}
+# is open. The test covers interactions between old and new style closedness.
+-- cue.mod/module.cue --
+module: "mod.test"
+
+language: version: "v0.15.0"
+
+-- old.cue --
+package foo
+
+@test(shareID=AOpen2, at=#A)
+#A: a: 1
+Old1: {
+	{
+		#A
+		b: 1
+	}
+}
+
+#Old2: {
+	{
+		#A
+		b: 1
+	}
+}
+
+useNewClosed1: {
+	t1: err: NewClosed1 & {c: 3} @test(err, code=eval, contains="field not allowed", pos=[0:25])
+	t2: ok:  {NewClosed1, c: 3} @test(eq, { a: 1, c: 3 })
+}
+
+useNewClosed2: {
+	t1: err: #NewClosed2 & {c: 3} @test(err, code=eval, contains="field not allowed", pos=[0:26])
+	t2: ok:  {#NewClosed2, c: 3} @test(eq, { a: 1, b: 1, c: 3 })
+}
+
+useNewOpen1: {
+	t1: ok: NewOpen1 & {c: 3} @test(eq, { a: 1, b: 1, c: 3 })
+	t2: ok: {NewOpen1, c: 3} @test(eq, { a: 1, b: 1, c: 3 })
+}
+
+useNewOpen2: {
+	t1: ok: NewOpen2 & {c: 3} @test(eq, { a: 1, c: 3 })
+	t2: ok: {NewOpen2, c: 3} @test(eq, { a: 1, c: 3 })
+}
+
+combineold: {
+	// all {a: 1}
+	a0: ok: #A & NewClosed1 @test(eq, { a: 1 })
+	a1: ok: {#A, NewClosed1} @test(eq, { a: 1 })
+
+	a2: ok: NewClosed1 & NewOpen2 @test(eq, { a: 1 })
+	a3: ok: {NewClosed1, NewOpen2} @test(eq, { a: 1 })
+
+	// all {a: 1, b: 2}
+	b0: ok: Old1 & #NewClosed2 @test(eq, { a: 1, b: 1 })
+	b1: ok: #Old2 & #NewClosed2 @test(eq, { a: 1, b: 1 })
+
+	c1: ok: {#NewClosed2,  Old1} @test(eq, { a: 1, b: 1 })
+	c2: ok: {#NewClosed2,  #Old2} @test(eq, { a: 1, b: 1 })
+
+	// {a: 1} and {a: 1, b: 2}
+	e0: err: #A & Old1 @test(err, code=eval, contains="field not allowed", pos=[-47:3])
+	e1: err: #A & #Old2 @test(err, code=eval, contains="field not allowed", pos=[-41:3])
+	e2: err: #A & #NewClosed2 @test(err, code=eval, contains="field not allowed", pos=[new.cue:12:2])
+	e3: err: #A & NewOpen1 @test(err, code=eval, contains="field not allowed", pos=[new.cue:17:2])
+
+	e4: ok: {#A, Old1} @test(eq, { a: 1, b: 1 })
+	e5: ok: {#A, #Old2} @test(eq, { a: 1, b: 1 })
+	e6: ok: {#A, #NewClosed2} @test(eq, { a: 1, b: 1 })
+	e7: ok: {#A, NewOpen1} @test(eq, { a: 1, b: 1 })
+
+	f0: err: NewClosed1 & Old1 @test(err, code=eval, contains="field not allowed", pos=[-57:3])
+	f1: err: NewClosed1 & #Old2 @test(err, code=eval, contains="field not allowed", pos=[-51:3])
+	f2: err: NewClosed1 & #NewClosed2 @test(err, code=eval, contains="field not allowed", pos=[new.cue:12:2])
+	f3: err: NewClosed1 & NewOpen1 @test(err, code=eval, contains="field not allowed", pos=[new.cue:17:2])
+
+	f4: ok: {NewClosed1, Old1} @test(eq, { a: 1, b: 1 })
+	f5: ok: {NewClosed1, #Old2} @test(eq, { a: 1, b: 1 })
+	f6: ok: {NewClosed1, NewClosed1} @test(eq, { a: 1 })
+	f7: ok: {NewClosed1, #NewClosed2} @test(eq, { a: 1, b: 1 })
+	f8: ok: {NewClosed1, NewOpen1} @test(eq, { a: 1, b: 1 })
+}
+
+// A regular field holding a definition closes a node only through its
+// conjuncts. Unified within an embedding, which fields declared outside of it
+// satisfy, it still closes the node when it is unified directly after. v is
+// unified with __no_sharing so that no reference to it is shared.
+directAfterEmbedded: {
+	#V: a: int
+	v: #V & __no_sharing
+	embed: {{v}, b: 1} & v @test(err, code=eval, contains="field not allowed")
+	embedReverse: v & {{v}, b: 1} @test(err, code=eval, contains="field not allowed")
+}
+
+// As directAfterEmbedded, where what closes the node lies within a
+// disjunction: its disjuncts, those of a field, or those of an embedding.
+directAfterEmbeddedDisjunction: {
+	#A: {k: "a", a: int}
+	#B: {k: "b", b: int}
+
+	v: (#A | #B) & __no_sharing
+	defs: {{v}, k: "a", c: 1} & v @test(err, code=eval, contains="empty disjunction")
+	defsReverse: v & {{v}, k: "a", c: 1} @test(err, code=eval, contains="empty disjunction")
+
+	u: (close({k: "a"}) | close({k: "b"})) & __no_sharing
+	closed: {{u}, k: "a", c: 1} & u @test(err, code=eval, contains="empty disjunction")
+	closedReverse: u & {{u}, k: "a", c: 1} @test(err, code=eval, contains="empty disjunction")
+
+	// TODO: a field of w does not close the field of the node yet, as a node
+	// does not add a conjunct which its field holds already.
+	w: {f: #A | #B} & __no_sharing
+	field: {{w}, f: {k: "a", c: 1}} & w @test(eq, {f: {k: "a", a: int, c: 1}}, incorrect) @test(err:todo, code=eval, contains="empty disjunction")
+	fieldReverse: w & {{w}, f: {k: "a", c: 1}} @test(err, code=eval, contains="empty disjunction")
+
+	s: {{#A | #B}, z: 1} & __no_sharing
+	embedded: {{s}, k: "a", c: 1} & s @test(err, code=eval, contains="empty disjunction")
+	embeddedReverse: s & {{s}, k: "a", c: 1} @test(err, code=eval, contains="empty disjunction")
+}
+
+-- new.cue --
+@experiment(explicitopen)
+
+package foo
+
+NewClosed1: {
+	@test(shareID=NC1)
+	#A
+}
+
+#NewClosed2: {
+	#A...
+	b: 1
+}
+
+NewOpen1: {
+	#A...
+	b: 1
+}
+
+NewOpen2: #A... @test(shareID=AOpen2)
+
+useOld1: {
+	t1: err: Old1 & {c: 3} @test(err, code=eval, contains="field not allowed", pos=[0:19])
+	t2: err: {Old1, c: 3} @test(err, code=eval, contains="field not allowed", pos=[0:18]) // TODO
+	t3: ok:  {Old1..., c: 3} @test(eq, {a: 1, b: 1, c: 3})
+}
+
+useOld2: {
+	t1: err: #Old2 & {c: 3} @test(err, code=eval, contains="field not allowed", pos=[0:20])
+	t2: err: {#Old2, c: 3} @test(err, code=eval, contains="field not allowed", pos=[0:19])
+	t3: ok:  {#Old2..., c: 3} @test(eq, {a: 1, b: 1, c: 3})
+}
+
+combinenew: {
+	// all {a: 1}
+	a0: ok: #A & NewClosed1 @test(eq, {a: 1})
+	a1: ok: {#A, NewClosed1} @test(eq, {a: 1})
+
+	a2: ok: NewClosed1 & NewOpen2 @test(eq, {a: 1})
+	a3: ok: {NewClosed1, NewOpen2} @test(eq, {a: 1})
+	a4: ok: {NewClosed1..., NewOpen2} @test(eq, {a: 1})
+
+	a5: ok: NewOpen2 & NewClosed1 @test(eq, {a: 1})
+	a6: ok: {NewOpen2, NewClosed1} @test(eq, {a: 1})
+	a7: ok: {NewOpen2..., NewClosed1} @test(eq, {a: 1})
+
+	// all {a: 1, b: 2}
+	b0: ok: Old1 & #NewClosed2 @test(eq, {a: 1, b: 1})
+	b1: ok: #Old2 & #NewClosed2 @test(eq, {a: 1, b: 1})
+	b2: ok: #NewClosed2 & Old1 @test(eq, {a: 1, b: 1})
+	b3: ok: #NewClosed2 & #Old2 @test(eq, {a: 1, b: 1})
+
+	c1: ok: {#NewClosed2,  Old1} @test(eq, {a: 1, b: 1})
+	c2: ok: {#NewClosed2,  #Old2} @test(eq, {a: 1, b: 1})
+	c3: ok: {Old1, #NewClosed2} @test(eq, {a: 1, b: 1})
+	c4: ok: {#Old2, #NewClosed2} @test(eq, {a: 1, b: 1})
+
+	d0: ok: {#NewClosed2,  Old1...} @test(eq, {a: 1, b: 1})
+	d1: ok: {#NewClosed2,  #Old2...} @test(eq, {a: 1, b: 1})
+	d2: ok: {#NewClosed2...,  Old1} @test(eq, {a: 1, b: 1})
+	d3: ok: {#NewClosed2...,  #Old2} @test(eq, {a: 1, b: 1})
+	d4: ok: {#NewClosed2...,  Old1...} @test(eq, {a: 1, b: 1})
+	d5: ok: {#NewClosed2...,  #Old2...} @test(eq, {a: 1, b: 1})
+
+	d6: ok: {Old1..., #NewClosed2} @test(eq, {a: 1, b: 1})
+	d7: ok: {#Old2..., #NewClosed2} @test(eq, {a: 1, b: 1})
+	d8: ok: {Old1, #NewClosed2...,} @test(eq, {a: 1, b: 1})
+	d9: ok: {#Old2, #NewClosed2...,} @test(eq, {a: 1, b: 1})
+	d10: ok: {Old1..., #NewClosed2...,} @test(eq, {a: 1, b: 1})
+	d11: ok: {#Old2..., #NewClosed2...,} @test(eq, {a: 1, b: 1})
+
+	// {a: 1} and {a: 1, b: 2}
+	e0: err: #A & Old1 @test(err, code=eval, contains="field not allowed", pos=[old.cue:8:3])
+	e1: err: #A & #Old2 @test(err, code=eval, contains="field not allowed", pos=[old.cue:15:3])
+	e2: err: #A & #NewClosed2 @test(err, code=eval, contains="field not allowed", pos=[-63:2])
+	e3: err: #A & NewOpen1 @test(err, code=eval, contains="field not allowed", pos=[-59:2])
+
+	e4: err: {#A, Old1} @test(err, code=eval, contains="field not allowed", pos=[old.cue:8:3])
+	e5: err: {#A, #Old2} @test(err, code=eval, contains="field not allowed", pos=[old.cue:15:3])
+	e6: err: {#A, #NewClosed2} @test(err, code=eval, contains="field not allowed", pos=[-68:2])
+	e7: err: {#A, NewOpen1} @test(err, code=eval, contains="field not allowed", pos=[-64:2])
+
+	e8: ok: {#A..., Old1} @test(eq, {a: 1, b: 1})
+	e9: ok: {#A..., #Old2} @test(eq, {a: 1, b: 1})
+	e10: ok: {#A..., #NewClosed2} @test(eq, {a: 1, b: 1})
+	e11: ok: {#A..., NewOpen1} @test(eq, {a: 1, b: 1})
+
+	f0: err: NewClosed1 & Old1 @test(err, code=eval, contains="field not allowed", pos=[old.cue:8:3])
+	f1: err: NewClosed1 & #Old2 @test(err, code=eval, contains="field not allowed", pos=[old.cue:15:3])
+	f2: err: NewClosed1 & #NewClosed2 @test(err, code=eval, contains="field not allowed", pos=[-78:2])
+	f3: err: NewClosed1 & NewOpen1 @test(err, code=eval, contains="field not allowed", pos=[-74:2])
+	f4: ok: NewClosed1 & NewClosed1 @test(eq, {a: 1}) @test(shareID=NC1)
+
+	f5: err: {NewClosed1, Old1} @test(err, code=eval, contains="field not allowed", pos=[old.cue:8:3])
+	f6: err: {NewClosed1, #Old2} @test(err, code=eval, contains="field not allowed", pos=[old.cue:15:3])
+	f7: err: {NewClosed1, #NewClosed2} @test(err, code=eval, contains="field not allowed", pos=[-84:2])
+	f8: err: {NewClosed1, NewOpen1} @test(err, code=eval, contains="field not allowed", pos=[-80:2])
+	f9a: ok: {NewClosed1, NewClosed1} @test(eq, {a: 1})
+
+	f9: ok:  {NewClosed1..., Old1} @test(eq, {a: 1, b: 1})
+	f10: ok: {NewClosed1..., #Old2} @test(eq, {a: 1, b: 1})
+	f11: ok: {NewClosed1..., NewClosed1} @test(eq, {a: 1})
+	f12: ok: {NewClosed1..., #NewClosed2} @test(eq, {a: 1, b: 1})
+	f13: ok: {NewClosed1..., NewOpen1} @test(eq, {a: 1, b: 1})
+
+	f14: err: Old1 & NewClosed1 @test(err, code=eval, contains="field not allowed", pos=[old.cue:8:3])
+	f15: err: #Old2 & NewClosed1 @test(err, code=eval, contains="field not allowed", pos=[old.cue:15:3])
+	f16: err: #NewClosed2 & NewClosed1 @test(err, code=eval, contains="field not allowed", pos=[-96:2])
+	f17: err: NewOpen1 & NewClosed1 @test(err, code=eval, contains="field not allowed", pos=[-92:2])
+	f18: ok: NewClosed1 & NewClosed1 @test(eq, {a: 1}) @test(shareID=NC1)
+}
+-- issues.cue --
+@experiment(explicitopen)
+// explicitopen experiment: postfix `...` spread cannot directly combine with
+// `&`; tests open-struct spread behavior and non-struct operand tolerance.
+// https://cuelang.org/issue/4150
+issue4150: {
+	#Def: a: int
+
+	x: #Def... & {
+			a: 42
+			b: 42
+	} @test(eq, {a: 42, b: 42}) @test(closed, incorrect) @test(closed:todo=false)
+
+	foo: {a: int}
+	bar: {b: int}
+	y: foo... & bar... @test(eq, {a: int, b: int})
+
+	// NOTE: we allow this, even though it doesn't mean anything. The benefit
+	// of this is that code doesn't become brittle using the spread operator
+	// for references. Consider this example:
+	//
+	//  #Def: a: int
+	//	foo: 1 | #Def
+	//	bar: foo...
+	//
+	// Not allowing ... on any expression would mean #foo... may or may not be
+	// erroneous, depending on the value foo is set to.
+	z: 1... @test(eq, 1)
+}
+
+// A definition re-closes a reference opened with `...`, even when the
+// referenced value is itself an instance of that definition and is shared.
+reclose: {
+	#D: a: int
+	x: #D & {a: 1}
+	y: x... & #D @test(eq, {a: 1})
+	t1: err: y & {b: 2} @test(err, code=eval, contains="field not allowed")
+}
+
+// A reference opened with `...` stays open when the only disjunct left of a
+// disjunction opened alike shares it.
+sharedDisjunct: {
+	#A: {x: 1}
+	#B: {x: 2}
+	D: #A | #B
+	c: #B...
+	c: D...
+	m: c & {y: 3} @test(eq, {x: 2, y: 3})
+
+	// The definition closes a field reading such a reference again, also
+	// when read through another field.
+	Z: c
+	Z: #B
+	n: Z & {y: 3} @test(err, code=eval, contains="empty disjunction")
+	o: c
+	o: Z
+	p: o & {y: 3} @test(err, code=eval, contains="empty disjunction")
+}
+
+// A field sharing a forward reference to an opened definition stays open
+// when unshared after the reference was evaluated.
+forwardShared: {
+	#A: {x: 1}
+	#B: {x: 2}
+
+	direct: {
+		c: b @test(eq, {x: 2, y: 3}) @test(kind=struct)
+		c: F
+		c: G
+		F: *#A | {x: 2}
+		G: {y: 3}
+		b: #B...
+	}
+	indirect: {
+		c: b @test(eq, {x: 2, y: 3}) @test(kind=struct)
+		c: F
+		c: G
+		F: *#A | {x: 2}
+		G: {y: 3}
+		b: X
+		X: #B...
+	}
+	// A field already sharing a reference to an opened field queues the
+	// conjuncts of a closed forward reference instead. Only a is opened
+	// here: b closes the field as in recloseSame.field below, even when
+	// the reference is evaluated before its conjuncts run.
+	queued: {
+		c: a @test(err, code=eval, contains="empty disjunction")
+		c: b
+		c: F
+		a: b...
+		b: #B
+		F: *#A | {x: 2, y: 3}
+	}
+}
+
+// A definition re-closes a reference to itself opened with `...` in either
+// order, also when reached through another field or through the only
+// disjunct left of a disjunction. A field holding the definition does the
+// same.
+recloseSame: {
+	#A: {x: 1}
+	#B: {x: 2}
+	D: #A | #B
+	X: #B
+
+	same: {
+		c: #B... @test(permute)
+		c: #B    @test(permute, count=2)
+		m: c & {y: 3} @test(err, code=eval, contains="field not allowed")
+	}
+	sameField: {
+		c: X... @test(permute)
+		c: X    @test(permute, count=2)
+		m: c & {y: 3} @test(err, code=eval, contains="field not allowed")
+	}
+	field: {
+		c: #B...
+		c: X
+		m: c & {y: 3} @test(err, code=eval, contains="field not allowed")
+	}
+	conjunction: {
+		c: (#B & #B)...
+		c: #B
+		m: c & {y: 3} @test(err, code=eval, contains="field not allowed")
+	}
+	disjunct: {
+		c: #B...
+		c: D
+		m: c & {y: 3} @test(err, code=eval, contains="empty disjunction")
+	}
+	readDisjunct: {
+		v: #B...
+		v: D
+		c: #B...
+		c: v
+		m: c & {y: 3} @test(err, code=eval, contains="empty disjunction")
+	}
+
+	// A reference stays open when it reaches the opened vertex through
+	// fields that share it before it is evaluated.
+	forward: {
+		Z: w
+		w: #B...
+		c: #B...
+		c: Z
+		m: c & {y: 3} @test(eq, {x: 2, y: 3})
+	}
+	forwardSelf: {
+		Z: c
+		c: #B...
+		c: Z
+		m: c & {y: 3} @test(eq, {x: 2, y: 3})
+	}
+	forwardRead: {
+		n: c
+		c: #B...
+		m: n & {y: 3} @test(eq, {x: 2, y: 3})
+	}
+	// A reference stays open when the only disjunct left of the field it
+	// reads shares the opened vertex.
+	readOpenedDisjunct: {
+		v: #B...
+		v: D...
+		c: #B...
+		c: v
+		m: c & {y: 3} @test(eq, {x: 2, y: 3})
+	}
+
+	// Only the definition the opened vertex is unified with closes it again,
+	// not the other definitions that vertex is closed by.
+	otherDefs: {
+		#P: {x?: int}
+		#Q: {x?: int, [=~"^z"]: int}
+		w: #P & #Q
+		c: w...
+		c: #Q
+		m: c & {z: 1} @test(eq, {x?: int, z: 1})
+		n: c & {q: 1} @test(err, code=eval, contains="field not allowed")
+	}
+
+	// A reference to a definition closes it, even when the definition shares
+	// a vertex through an opened reference, in either order.
+	def: {
+		#C: #B...
+		c: #C
+		m: c & {y: 3} @test(err, code=eval, contains="field not allowed")
+
+		w: #B...
+		#D: w
+		d: #D
+		n: d & {y: 3} @test(err, code=eval, contains="field not allowed")
+
+		e: #E
+		#E: #B...
+		o: e & {y: 3} @test(err, code=eval, contains="field not allowed")
+
+		// Also when the field embeds the opened definition in a struct, or
+		// is unified with an opened disjunction, and when a field holding
+		// such a definition is reached through another field.
+		v: {#B..., z?: int}
+		#F: v
+		f: #F
+		p: f & {y: 3} @test(err, code=eval, contains="field not allowed")
+		f2: f
+		r: f2 & {y: 3} @test(err, code=eval, contains="field not allowed")
+		k: s: #F
+		h: k.s & {y: 3} @test(err, code=eval, contains="field not allowed")
+
+		u: #B...
+		u: D...
+		#G: u
+		g: #G
+		q: g & {y: 3} @test(err, code=eval, contains="empty disjunction")
+		g2: g
+		t: g2 & {y: 3} @test(err, code=eval, contains="empty disjunction")
+	}
+
+	// A definition re-closes a field it opens with `...`, so selecting the
+	// field closes it however the definition is reached: through a reference
+	// naming it, or through a regular field holding it, possibly unified with
+	// something else, or opened through a conjunction. An ellipsis in the
+	// field keeps it open, as does a spread beside the definition, whose
+	// fields the definition does not declare.
+	crossing: {
+		#D: s: #B...
+		m: #D.s & {y: 3} @test(err, code=eval, contains="field not allowed")
+		c: #D.s
+		n: c & {y: 3} @test(err, code=eval, contains="field not allowed")
+		t: c
+		o: t & {y: 3} @test(err, code=eval, contains="field not allowed")
+		u: v
+		v: #D.s
+		p: u & {y: 3} @test(err, code=eval, contains="field not allowed")
+		d: #D
+		q: d.s & {y: 3} @test(err, code=eval, contains="field not allowed")
+		w: d.s
+		r: w & {y: 3} @test(err, code=eval, contains="field not allowed")
+		du: #D & {}
+		h: du.s & {y: 3} @test(eq, {x: 2, y: 3}, incorrect) @test(err:todo, code=eval, contains="field not allowed")
+
+		#E: s: (#B & {})...
+		e: #E
+		x: e.s & {y: 3} @test(err, code=eval, contains="field not allowed")
+
+		#F: s: {#B..., ...}
+		f: #F
+		g: f.s & {y: 3} @test(eq, {x: 2, y: 3})
+
+		#Open: {...}
+		#Extra: s: t: {a: 1}
+		dx: #Open & #Extra...
+		mx: dx & {s: b: 2} @test(eq, {s: {t: {a: 1}, b: 2}})
+		nx: dx.s & {b: 2} @test(eq, {t: {a: 1}, b: 2})
+		ox: dx.s.t & {b: 2} @test(eq, {a: 1, b: 2})
+		dy: #Open & (#Extra & {})...
+		ny: dy.s & {b: 2} @test(eq, {t: {a: 1}, b: 2})
+
+		// The same holds when the selected field does not share the
+		// definition's vertex. A spread within the definition is re-closed
+		// at every level, also at the definition's own level and when the
+		// definition is unified inline.
+		#H: s: {x: 1, ...}
+		dh: #H & #Extra...
+		eh: dh.s & {}
+		ph: eh.t & {b: 2} @test(eq, {a: 1, b: 2})
+		#Z: {#Extra..., s: {x: 1}}
+		dz: #Z & {}
+		pz: dz.s.t & {b: 2} @test(eq, {a: 1, b: 2}, incorrect) @test(err:todo, code=eval, contains="field not allowed")
+		#Y: {#Extra...}
+		dw: #Y & {}
+		pw: dw.s & {b: 2} @test(eq, {t: {a: 1}, b: 2}, incorrect) @test(err:todo, code=eval, contains="field not allowed")
+		#K: s: {x: 1}
+		ik: (#K & #Extra...).s @test(eq, {x: 1, t: {a: 1}}, incorrect) @test(err:todo, code=eval, contains="field not allowed")
+	}
+}
+// A definition re-closes a conjunction it is an operand of, opened with
+// `...`, in either order, also when the conjuncts sit on a single field or
+// the definition is embedded in a struct.
+recloseConjunction: {
+	#B: {x: 2}
+	#C: {x: 2}
+	field: {
+		c: (#B & #C)... @test(permute)
+		c: #B           @test(permute, count=2)
+		m: c & {y: 3} @test(err, code=eval, contains="field not allowed")
+	}
+	inline:    (#B & {})... & #B & {y: 3} @test(err, code=eval, contains="field not allowed")
+	inlineRev: #B & (#B & {})... & {y: 3} @test(err, code=eval, contains="field not allowed")
+	embedded: {
+		c: (#B & #B)... @test(permute)
+		c: {#B}         @test(permute, count=2)
+		m: c & {y: 3} @test(err, code=eval, contains="field not allowed")
+	}
+}
+// A spread opens the definition it spreads, so the struct admits any field.
+// The API instead reports it as closed, even though unifying the field
+// succeeds.
+spreadDefClosed: {
+	#D: {a: {}}
+	v: {#D...}
+	t1: v @test(closed:todo=false) @test(allows, z)
+	t2: v & {z: 1} @test(eq, {a: {}, z: 1})
+	// The same holds for a spread of a __reclose literal which a definition
+	// closes.
+	w: {__reclose({#D...})...}
+	t3: w @test(closed:todo=false) @test(allows, z)
+	t4: w & {z: 1} @test(eq, {a: {}, z: 1})
+}
+// Selecting a field that a struct does not have is an incomplete error if
+// the field may still be added, and a permanent one otherwise. A spread
+// opens the definition, so the field may still be added.
+//
+// TODO: a field that shares the spread definition, rather than unifying it
+// with a struct, still reports a field that can never be added.
+spreadSelectMissing: {
+	#D: {a: {}}
+	unified: {
+		v: #D... & {b: 1}
+		x: v.z @test(err, code=incomplete, contains="undefined field: z")
+	}
+	shared: {
+		v: #D...
+		x: v.z @test(err, code=eval, contains="undefined field: z", incorrect) @test(err:todo, code=incomplete, contains="undefined field: z", p=1)
+	}
+	open: {
+		v: {b: 1}
+		x: v.z @test(err, code=incomplete, contains="undefined field: z")
+	}
+	closed: {
+		x: #D.z @test(err, code=eval, contains="undefined field: z")
+	}
+}
+// A spread opens the value it spreads, whether a definition or close closes
+// that value, and whether the field shares it or unifies it with a struct:
+// the result is not closed and admits any field. Without a spread it is
+// closed.
+//
+// The API instead reports the result as closed, unless the field unifies a
+// struct closed by close.
+spreadNotClosed: {
+	#D: a: {b: 1}
+	C: close({a: {b: 1}})
+
+	sharedDef:   #D...   @test(closed:todo=false) @test(allows, z)
+	embedDef:    {#D...} @test(closed:todo=false) @test(allows, z)
+	sharedClose: C...    @test(closed:todo=false) @test(allows, z)
+	embedClose:  {C...}  @test(closed=false) @test(allows, z)
+
+	noSpread: {
+		sharedDef:   #D   @test(closed) @test(allows=false, z)
+		embedDef:    {#D} @test(closed) @test(allows=false, z)
+		sharedClose: C    @test(closed) @test(allows=false, z)
+		embedClose:  {C}  @test(closed) @test(allows=false, z)
+	}
+
+	// A field reading an opened value is open as well, as is a field
+	// selected from one.
+	read:   sharedDef  @test(closed:todo=false) @test(allows, z)
+	nested: embedDef.a @test(closed:todo=false) @test(allows, z)
+	// So is a field selected from a value which shares the definition.
+	nestedShared: sharedDef.a @test(closed:todo=false) @test(allows:todo, z)
+	// An ellipsis beside the spread closes nothing either.
+	ellipsis: {#D..., ...} @test(closed:todo=false) @test(allows, z)
+
+	// A definition closes again what a spread opens within it, as does
+	// unifying with the definition which the spread opens.
+	#Z: {d: #D..., e: {#D...}}
+	inDef: {
+		shared: #Z.d @test(closed) @test(allows=false, z)
+		embed:  #Z.e @test(closed) @test(allows=false, z)
+	}
+	reclosed: #D... & #D @test(closed) @test(allows=false, z)
+
+	// So does a definition which refers to an opened struct. A spread of a
+	// field holding that definition opens it again, also for a field read
+	// through the spread.
+	#Refers:            embedDef
+	refersDef:          #Refers                 @test(closed) @test(allows=false, z)
+	holdRefers: f:      #Refers
+	spreadRefers:       holdRefers...
+	readSpreadRefers:   spreadRefers.f          @test(allows:todo, z)
+	extendSpreadRefers: spreadRefers.f & {z: 1} @test(err, code=eval, contains="field not allowed") @test(eq:todo, {a: {b: 1}, z: 1})
+
+	// So does a field holding the definition, whether it shares,
+	// embeds or unifies it, or a comprehension adds it.
+	holdDef: {
+		shared: #Z
+		embed: {#Z}
+		unify: #Z & {}
+		comprehension: {for k, v in {a: 1} {#Z}}
+	}
+	heldDef: {
+		shared:        holdDef.shared.d        @test(closed) @test(allows=false, z)
+		embed:         holdDef.embed.d         @test(closed) @test(allows:todo=false, z)
+		unify:         holdDef.unify.d         @test(closed) @test(allows:todo=false, z)
+		comprehension: holdDef.comprehension.d @test(closed) @test(allows:todo=false, z)
+	}
+	extendHeldDef: {
+		shared:        holdDef.shared.d & {z: 1}        @test(err, code=eval, contains="field not allowed")
+		embed:         holdDef.embed.d & {z: 1}         @test(eq, {a: {b: 1}, z: 1}, incorrect) @test(err:todo, code=eval, contains="field not allowed")
+		unify:         holdDef.unify.d & {z: 1}         @test(eq, {a: {b: 1}, z: 1}, incorrect) @test(err:todo, code=eval, contains="field not allowed")
+		comprehension: holdDef.comprehension.d & {z: 1} @test(eq, {a: {b: 1}, z: 1}, incorrect) @test(err:todo, code=eval, contains="field not allowed")
+	}
+
+	// A spread opens the elements of a list as well. The list itself keeps
+	// its length, which is not reported as closed for any list.
+	#L: [{b: 1}]
+	sharedList: #L... @test(closed:todo=false) @test(allows=false, int)
+	elemShared: sharedList[0] @test(closed:todo=false) @test(allows:todo, z)
+}
+
+// As directAfterEmbedded, with v unified first through an opened reference or
+// within an opened embedding.
+directAfterOpened: {
+	#V: a: int
+	v: #V & __no_sharing
+	spread: v... & v & {b: 1} @test(err, code=eval, contains="field not allowed")
+	embed: {v...} & v & {b: 1} @test(err, code=eval, contains="field not allowed")
+	spreadReverse: v & v... & {b: 1} @test(err, code=eval, contains="field not allowed")
+	embedReverse: v & {v...} & {b: 1} @test(err, code=eval, contains="field not allowed")
+}
+
+-- out/errors.txt --
+[eval] reclose.t1.err.b: field not allowed:
+    ./issues.cue:36:16
+[eval] sharedDisjunct.n: 2 errors in empty disjunction:
+sharedDisjunct.n.x: conflicting values 1 and 2:
+    ./issues.cue:42:10
+    ./issues.cue:43:10
+    ./issues.cue:44:5
+    ./issues.cue:46:5
+    ./issues.cue:51:5
+    ./issues.cue:52:5
+    ./issues.cue:53:5
+sharedDisjunct.n.y: field not allowed:
+    ./issues.cue:53:10
+[eval] sharedDisjunct.p: 2 errors in empty disjunction:
+sharedDisjunct.p.x: conflicting values 1 and 2:
+    ./issues.cue:42:10
+    ./issues.cue:43:10
+    ./issues.cue:44:5
+    ./issues.cue:45:5
+    ./issues.cue:46:5
+    ./issues.cue:54:5
+    ./issues.cue:56:5
+sharedDisjunct.p.y: field not allowed:
+    ./issues.cue:56:10
+[eval] forwardShared.queued.c: 2 errors in empty disjunction:
+forwardShared.queued.c.x: conflicting values 1 and 2:
+    ./issues.cue:62:10
+    ./issues.cue:63:10
+    ./issues.cue:88:6
+    ./issues.cue:89:6
+    ./issues.cue:91:6
+    ./issues.cue:92:7
+forwardShared.queued.c.y: field not allowed:
+    ./issues.cue:92:19
+[eval] recloseSame.same.m.y: field not allowed:
+    ./issues.cue:109:11
+[eval] recloseSame.sameField.m.y: field not allowed:
+    ./issues.cue:114:11
+[eval] recloseSame.field.m.y: field not allowed:
+    ./issues.cue:119:11
+[eval] recloseSame.conjunction.m.y: field not allowed:
+    ./issues.cue:124:11
+[eval] recloseSame.disjunct.m: 2 errors in empty disjunction:
+recloseSame.disjunct.m.x: conflicting values 1 and 2:
+    ./issues.cue:101:10
+    ./issues.cue:102:10
+    ./issues.cue:103:5
+    ./issues.cue:127:6
+    ./issues.cue:128:6
+    ./issues.cue:129:6
+recloseSame.disjunct.m.y: field not allowed:
+    ./issues.cue:129:11
+[eval] recloseSame.readDisjunct.m: 2 errors in empty disjunction:
+recloseSame.readDisjunct.m.x: conflicting values 1 and 2:
+    ./issues.cue:101:10
+    ./issues.cue:102:10
+    ./issues.cue:103:5
+    ./issues.cue:133:6
+    ./issues.cue:134:6
+    ./issues.cue:135:6
+    ./issues.cue:136:6
+recloseSame.readDisjunct.m.y: field not allowed:
+    ./issues.cue:136:11
+[eval] recloseSame.otherDefs.n.q: field not allowed:
+    ./issues.cue:178:11
+[eval] recloseSame.def.m.y: field not allowed:
+    ./issues.cue:186:11
+[eval] recloseSame.def.n.y: field not allowed:
+    ./issues.cue:191:11
+[eval] recloseSame.def.o.y: field not allowed:
+    ./issues.cue:195:11
+[eval] recloseSame.def.p.y: field not allowed:
+    ./issues.cue:203:11
+[eval] recloseSame.def.r.y: field not allowed:
+    ./issues.cue:205:12
+[eval] recloseSame.def.h.y: field not allowed:
+    ./issues.cue:207:13
+[eval] recloseSame.def.q: 2 errors in empty disjunction:
+recloseSame.def.q.x: conflicting values 1 and 2:
+    ./issues.cue:101:10
+    ./issues.cue:102:10
+    ./issues.cue:103:5
+    ./issues.cue:209:6
+    ./issues.cue:210:6
+    ./issues.cue:213:6
+recloseSame.def.q.y: field not allowed:
+    ./issues.cue:213:11
+[eval] recloseSame.def.t: 2 errors in empty disjunction:
+recloseSame.def.t.x: conflicting values 1 and 2:
+    ./issues.cue:101:10
+    ./issues.cue:102:10
+    ./issues.cue:103:5
+    ./issues.cue:209:6
+    ./issues.cue:210:6
+    ./issues.cue:215:6
+recloseSame.def.t.y: field not allowed:
+    ./issues.cue:215:12
+[eval] recloseSame.crossing.m.y: field not allowed:
+    ./issues.cue:226:14
+[eval] recloseSame.crossing.n.y: field not allowed:
+    ./issues.cue:228:11
+[eval] recloseSame.crossing.o.y: field not allowed:
+    ./issues.cue:230:11
+[eval] recloseSame.crossing.p.y: field not allowed:
+    ./issues.cue:233:11
+[eval] recloseSame.crossing.q.y: field not allowed:
+    ./issues.cue:235:13
+[eval] recloseSame.crossing.r.y: field not allowed:
+    ./issues.cue:237:11
+[eval] recloseSame.crossing.x.y: field not allowed:
+    ./issues.cue:243:13
+[eval] recloseConjunction.field.m.y: field not allowed:
+    ./issues.cue:285:11
+[eval] recloseConjunction.inline.y: field not allowed:
+    ./issues.cue:287:34
+[eval] recloseConjunction.inlineRev.y: field not allowed:
+    ./issues.cue:288:34
+[eval] recloseConjunction.embedded.m.y: field not allowed:
+    ./issues.cue:292:11
+[incomplete] spreadSelectMissing.unified.x: undefined field: z:
+    ./issues.cue:319:8
+    ./issues.cue:318:3
+[eval] spreadSelectMissing.shared.x: undefined field: z:
+    ./issues.cue:323:8
+    ./issues.cue:316:2
+[incomplete] spreadSelectMissing.open.x: undefined field: z:
+    ./issues.cue:327:8
+    ./issues.cue:326:3
+[eval] spreadSelectMissing.closed.x: undefined field: z:
+    ./issues.cue:330:9
+    ./issues.cue:316:2
+[eval] spreadNotClosed.extendSpreadRefers.z: field not allowed:
+    ./issues.cue:382:40
+[eval] spreadNotClosed.extendHeldDef.shared.z: field not allowed:
+    ./issues.cue:399:38
+[eval] directAfterOpened.spread.b: field not allowed:
+    ./issues.cue:417:22
+[eval] directAfterOpened.embed.b: field not allowed:
+    ./issues.cue:418:23
+[eval] directAfterOpened.spreadReverse.b: field not allowed:
+    ./issues.cue:419:29
+[eval] directAfterOpened.embedReverse.b: field not allowed:
+    ./issues.cue:420:30
+[eval] useOld1.t1.err.c: field not allowed:
+    ./new.cue:23:19
+[eval] useOld1.t2.err.c: field not allowed:
+    ./new.cue:24:18
+[eval] useOld2.t1.err.c: field not allowed:
+    ./new.cue:29:20
+[eval] useOld2.t2.err.c: field not allowed:
+    ./new.cue:30:19
+[eval] combinenew.e0.err.b: field not allowed:
+    ./old.cue:8:3
+[eval] combinenew.e1.err.b: field not allowed:
+    ./old.cue:15:3
+[eval] combinenew.e2.err.b: field not allowed:
+    ./new.cue:12:2
+[eval] combinenew.e3.err.b: field not allowed:
+    ./new.cue:17:2
+[eval] combinenew.e4.err.b: field not allowed:
+    ./old.cue:8:3
+[eval] combinenew.e5.err.b: field not allowed:
+    ./old.cue:15:3
+[eval] combinenew.e6.err.b: field not allowed:
+    ./new.cue:12:2
+[eval] combinenew.e7.err.b: field not allowed:
+    ./new.cue:17:2
+[eval] combinenew.f0.err.b: field not allowed:
+    ./old.cue:8:3
+[eval] combinenew.f1.err.b: field not allowed:
+    ./old.cue:15:3
+[eval] combinenew.f2.err.b: field not allowed:
+    ./new.cue:12:2
+[eval] combinenew.f3.err.b: field not allowed:
+    ./new.cue:17:2
+[eval] combinenew.f5.err.b: field not allowed:
+    ./old.cue:8:3
+[eval] combinenew.f6.err.b: field not allowed:
+    ./old.cue:15:3
+[eval] combinenew.f7.err.b: field not allowed:
+    ./new.cue:12:2
+[eval] combinenew.f8.err.b: field not allowed:
+    ./new.cue:17:2
+[eval] combinenew.f14.err.b: field not allowed:
+    ./old.cue:8:3
+[eval] combinenew.f15.err.b: field not allowed:
+    ./old.cue:15:3
+[eval] combinenew.f16.err.b: field not allowed:
+    ./new.cue:12:2
+[eval] combinenew.f17.err.b: field not allowed:
+    ./new.cue:17:2
+[eval] useNewClosed1.t1.err.c: field not allowed:
+    ./old.cue:20:25
+[eval] useNewClosed2.t1.err.c: field not allowed:
+    ./old.cue:25:26
+[eval] combineold.e0.err.b: field not allowed:
+    ./old.cue:8:3
+[eval] combineold.e1.err.b: field not allowed:
+    ./old.cue:15:3
+[eval] combineold.e2.err.b: field not allowed:
+    ./new.cue:12:2
+[eval] combineold.e3.err.b: field not allowed:
+    ./new.cue:17:2
+[eval] combineold.f0.err.b: field not allowed:
+    ./old.cue:8:3
+[eval] combineold.f1.err.b: field not allowed:
+    ./old.cue:15:3
+[eval] combineold.f2.err.b: field not allowed:
+    ./new.cue:12:2
+[eval] combineold.f3.err.b: field not allowed:
+    ./new.cue:17:2
+[eval] directAfterEmbedded.embed.b: field not allowed:
+    ./old.cue:84:15
+[eval] directAfterEmbedded.embedReverse.b: field not allowed:
+    ./old.cue:85:26
+[eval] directAfterEmbeddedDisjunction.defs: 2 errors in empty disjunction:
+directAfterEmbeddedDisjunction.defs.c: field not allowed:
+    ./old.cue:95:22
+directAfterEmbeddedDisjunction.defs.k: conflicting values "b" and "a":
+    ./old.cue:92:10
+    ./old.cue:94:11
+    ./old.cue:95:8
+    ./old.cue:95:9
+    ./old.cue:95:10
+    ./old.cue:95:17
+[eval] directAfterEmbeddedDisjunction.defsReverse: 2 errors in empty disjunction:
+directAfterEmbeddedDisjunction.defsReverse.c: field not allowed:
+    ./old.cue:96:33
+directAfterEmbeddedDisjunction.defsReverse.k: conflicting values "b" and "a":
+    ./old.cue:92:10
+    ./old.cue:94:11
+    ./old.cue:96:15
+    ./old.cue:96:19
+    ./old.cue:96:28
+[eval] directAfterEmbeddedDisjunction.closed: 2 errors in empty disjunction:
+directAfterEmbeddedDisjunction.closed.c: field not allowed:
+    ./old.cue:99:24
+directAfterEmbeddedDisjunction.closed.k: conflicting values "b" and "a":
+    ./old.cue:98:30
+    ./old.cue:98:34
+    ./old.cue:99:10
+    ./old.cue:99:11
+    ./old.cue:99:12
+    ./old.cue:99:19
+[eval] directAfterEmbeddedDisjunction.closedReverse: 2 errors in empty disjunction:
+directAfterEmbeddedDisjunction.closedReverse.c: field not allowed:
+    ./old.cue:100:35
+directAfterEmbeddedDisjunction.closedReverse.k: conflicting values "b" and "a":
+    ./old.cue:98:30
+    ./old.cue:98:34
+    ./old.cue:100:17
+    ./old.cue:100:21
+    ./old.cue:100:30
+[eval] directAfterEmbeddedDisjunction.fieldReverse.f: 2 errors in empty disjunction:
+directAfterEmbeddedDisjunction.fieldReverse.f.c: field not allowed:
+    ./old.cue:106:38
+directAfterEmbeddedDisjunction.fieldReverse.f.k: conflicting values "b" and "a":
+    ./old.cue:92:10
+    ./old.cue:104:14
+    ./old.cue:106:16
+    ./old.cue:106:20
+    ./old.cue:106:33
+[eval] directAfterEmbeddedDisjunction.embedded: 2 errors in empty disjunction:
+directAfterEmbeddedDisjunction.embedded.c: field not allowed:
+    ./old.cue:109:26
+directAfterEmbeddedDisjunction.embedded.k: conflicting values "b" and "a":
+    ./old.cue:92:10
+    ./old.cue:108:5
+    ./old.cue:108:6
+    ./old.cue:108:7
+    ./old.cue:108:12
+    ./old.cue:109:12
+    ./old.cue:109:13
+    ./old.cue:109:14
+    ./old.cue:109:21
+[eval] directAfterEmbeddedDisjunction.embeddedReverse: 2 errors in empty disjunction:
+directAfterEmbeddedDisjunction.embeddedReverse.c: field not allowed:
+    ./old.cue:110:37
+directAfterEmbeddedDisjunction.embeddedReverse.k: conflicting values "b" and "a":
+    ./old.cue:92:10
+    ./old.cue:108:5
+    ./old.cue:108:6
+    ./old.cue:108:7
+    ./old.cue:108:12
+    ./old.cue:110:19
+    ./old.cue:110:23
+    ./old.cue:110:32
+-- out/eval/stats --
+Leaks:  2
+Freed:  1154
+Reused: 1061
+Allocs: 95
+Retain: 0
+
+Unifications: 993
+Conjuncts:    2426
+Disjuncts:    74
+
+NumCloseIDs: 818
+
+ConjunctInfos:       1646
+MaxConjunctInfos:    10
+MaxReqSets:          10
+MaxRedirect:         3

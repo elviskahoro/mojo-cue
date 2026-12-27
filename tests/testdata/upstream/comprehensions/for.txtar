@@ -1,0 +1,75 @@
+-- in.cue --
+b: {for k, v in a {"\(k)": v + 1}} @test(eq, {b: 2, c: 3})
+a: {b: 1, c: 2}                    @test(eq, {b: 1, c: 2})
+
+x: {for k, v in y {"\(k)": v}} @test(eq, {})
+y: {} // check that empty struct after reference works.
+
+k: {for v in e {v}} @test(err, code=eval, pos=[0:14], contains="cannot range")
+e: int @test(eq, int)
+
+comprehensionBinds: {
+	@test(eq, {a: a: _, b: a: _})
+	a: {for _ in [1] {a: _}}
+	b: {for _, _ in [1] {a: _}}
+}
+-- guard.cue --
+import "encoding/json"
+
+// A guard which finalizes the struct being ranged over, dropping its
+// pending arc p, must not disturb the loop over the remaining fields.
+guardFinalizesSource: {
+	out: [for k, _ in src if json.Marshal(src) != "" {k}] @test(eq, ["a", "b"])
+	src: {
+		a: 1
+		if a > 5 {p: 1}
+		b: 2
+	}
+}
+-- key.cue --
+// A for clause binds its key wherever it is referenced, however indirectly.
+forKey: {
+	src: {a: {x: 1, y: 2}, b: {x: 3}}
+	lst: [10, 20, 30]
+
+	unused:      [for k, v in src {v.x}]                        @test(eq, [1, 3])
+	nestedSrc:   [for k, _ in src for x in src[k] {x}]          @test(eq, [1, 2, 3])
+	guard:       [for k, v in src if k == "a" {v.x}]            @test(eq, [1])
+	viaLet:      {for k, v in src let K = k {(K): v.x}}         @test(eq, {a: 1, b: 3})
+	nestedBody:  {for k, v in src {(k): [for _ in [1, 2] {k}]}} @test(eq, {a: ["a", "a"], b: ["b", "b"]})
+	alias:       {for k, v in src {(k)~(K, _): label: K}}       @test(eq, {a: label: "a", b: label: "b"})
+	index:       [for i, x in lst {i * x}]                      @test(eq, [0, 20, 60])
+	indexUnused: [for i, x in lst {x}]                          @test(eq, [10, 20, 30])
+	// An inner key shadows an outer one of the same name.
+	shadowed: [for k, v in src for k, _ in v {k}] @test(eq, ["x", "y", "x"])
+	// The label k is not a reference to the key.
+	label: [for k, v in src {k: v.x}] @test(eq, [{k: 1}, {k: 3}])
+
+	// A required field is an error whether or not the key is used.
+	req: {a!: int, b: 2}
+	reqUnused: [for k, v in req {v}] @test(err, code=incomplete, contains="missing required field in for comprehension: a")
+	reqUsed:   [for k, v in req {k}] @test(err, code=incomplete, contains="missing required field in for comprehension: a")
+}
+-- out/errors.txt --
+[eval] k: cannot range over e (found int, want list or struct):
+    ./in.cue:7:14
+[incomplete] forKey.reqUnused: missing required field in for comprehension: a:
+    ./key.cue:21:14
+    ./key.cue:20:8
+    ./key.cue:21:26
+[incomplete] forKey.reqUsed: missing required field in for comprehension: a:
+    ./key.cue:22:14
+    ./key.cue:20:8
+    ./key.cue:22:26
+-- out/eval/stats --
+Leaks:  0
+Freed:  20
+Reused: 7
+Allocs: 13
+Retain: 0
+
+Unifications: 20
+Conjuncts:    24
+Disjuncts:    0
+
+NumCloseIDs: 10

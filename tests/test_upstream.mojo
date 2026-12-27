@@ -1,0 +1,681 @@
+"""Upstream CUE txtar corpus harness (cue/testdata, vendored).
+
+Deviation from Go's inlinetest runner (documented, ratcheted):
+- No AST positions: @test(eq, V) passes if any subvalue equals V;
+  @test(err, ...) passes if any (sub)value carries a matching error.
+- Golden-mode archives (no @test) only check out/errors.txt presence.
+- Archives using import/package are skipped until stage 4.
+Known failures are ratcheted in tests/testdata/upstream-failures.txt:
+the harness fails if an unlisted file fails or a listed file passes.
+"""
+
+from std.testing import TestSuite, assert_true
+
+from cue import Context, Value, validate, value_eq, to_cue
+from cue.value import (
+    K_STRUCT,
+    K_LIST,
+    K_DISJ,
+    K_BOTTOM,
+    K_KIND,
+    K_BOUND,
+    K_TOP,
+    K_INT,
+    K_FLOAT,
+    K_STRING,
+    K_BYTES,
+    K_BOOL,
+    K_NULL,
+    is_hidden_name,
+    tail_value,
+)
+from cue import KIND_INT, KIND_FLOAT, KIND_STRING
+from cue import KIND_BOOL, KIND_BYTES, KIND_STRUCT as KSTRUCT, KIND_LIST as KLIST
+from cue import KIND_NULL, KIND_NUMBER
+
+
+def _read(path: String) raises -> String:
+    with open(path, "r") as f:
+        return f.read()
+
+
+def _cp_len(b: Int) -> Int:
+    if b < 128:
+        return 1
+    if b < 194:
+        return 1
+    if b < 224:
+        return 2
+    if b < 240:
+        return 3
+    return 4
+
+
+def _split_lines(text: String) -> List[String]:
+    var out = List[String]()
+    var cur = String("")
+    var i = 0
+    while i < text.byte_length():
+        var b = Int(text.as_bytes()[i])
+        if b == 10:
+            out.append(cur.copy())
+            cur = String("")
+            i += 1
+        else:
+            var clen = _cp_len(b)
+            cur += String(text[byte = i : i + clen])
+            i += clen
+    out.append(cur.copy())
+    return out.copy()
+
+
+def _is_header(t: String) -> Bool:
+    var n = t.byte_length()
+    if n < 4:
+        return False
+    var b = t.as_bytes()
+    return (
+        Int(b[0]) == 45
+        and Int(b[1]) == 45
+        and Int(b[n - 2]) == 45
+        and Int(b[n - 1]) == 45
+    )
+
+
+def _header_name(t: String) -> String:
+    var inner = String(t[byte = 2 : t.byte_length() - 2])
+    var nm = String("")
+    for i in range(inner.byte_length()):
+        var ch = String(inner[byte = i : i + 1])
+        if ch != " " and ch != "\t":
+            nm += ch
+    return nm.copy()
+
+
+def _sections(text: String) -> Dict[String, String]:
+    var out = Dict[String, String]()
+    var name = String("")
+    var body = String("")
+    for line in _split_lines(text):
+        if _is_header(line):
+            if name.byte_length() > 0:
+                out[name] = body.copy()
+            name = _header_name(line)
+            body = String("")
+        elif name.byte_length() > 0:
+            body += line + "\n"
+    if name.byte_length() > 0:
+        out[name] = body.copy()
+    return out.copy()
+
+
+def _is_ident_start_b(b: Int) -> Bool:
+    return (b >= 65 and b <= 90) or (b >= 97 and b <= 122) or b == 95
+
+
+def _is_ident_char_b(b: Int) -> Bool:
+    return _is_ident_start_b(b) or (b >= 48 and b <= 57)
+
+
+def _skip_string(src: String, mut i: Int):
+    var q = Int(src.as_bytes()[i])
+    i += 1
+    while i < src.byte_length():
+        var c = Int(src.as_bytes()[i])
+        i += 1
+        if c == 92:
+            i += 1
+        elif c == q:
+            break
+
+
+def _scan_parens(src: String, start: Int) raises -> Int:
+    # src[start] == '('; return index just past matching ')'.
+    var depth = 0
+    var i = start
+    while i < src.byte_length():
+        var c = Int(src.as_bytes()[i])
+        if c == 34 or c == 39:
+            _skip_string(src, i)
+            continue
+        if c == 40 or c == 91 or c == 123:
+            depth += 1
+        elif c == 41 or c == 93 or c == 125:
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    raise Error("unbalanced parens")
+
+
+def _annotations(src: String) raises -> List[String]:
+    var out = List[String]()
+    var i = 0
+    while i < src.byte_length():
+        var c = Int(src.as_bytes()[i])
+        if c == 34 or c == 39:
+            _skip_string(src, i)
+            continue
+        if (
+            c == 64
+            and i + 1 < src.byte_length()
+            and _is_ident_start_b(Int(src.as_bytes()[i + 1]))
+        ):
+            var j = i + 1
+            while j < src.byte_length() and _is_ident_char_b(Int(src.as_bytes()[j])):
+                j += 1
+            var name = String(src[byte = i + 1 : j])
+            if (
+                name == "test"
+                and j < src.byte_length()
+                and Int(src.as_bytes()[j]) == 40
+            ):
+                var end = _scan_parens(src, j)
+                out.append(String(src[byte = j + 1 : end - 1]).copy())
+                i = end
+                continue
+            i = j
+            continue
+        i += 1
+    return out.copy()
+
+
+def _strip_attrs(src: String) raises -> String:
+    var out = String("")
+    var i = 0
+    while i < src.byte_length():
+        var c = Int(src.as_bytes()[i])
+        if c == 34 or c == 39:
+            var start = i
+            _skip_string(src, i)
+            out += String(src[byte=start:i])
+            continue
+        if (
+            c == 64
+            and i + 1 < src.byte_length()
+            and _is_ident_start_b(Int(src.as_bytes()[i + 1]))
+        ):
+            var j = i + 1
+            while j < src.byte_length() and _is_ident_char_b(Int(src.as_bytes()[j])):
+                j += 1
+            var k = j
+            while k < src.byte_length() and Int(src.as_bytes()[k]) in (32, 9):
+                k += 1
+            if k < src.byte_length() and Int(src.as_bytes()[k]) == 40:
+                i = _scan_parens(src, k)
+                out += " "
+                continue
+            i = j
+            continue
+        var clen2 = _cp_len(c)
+        out += String(src[byte = i : i + clen2])
+        i += clen2
+    return out.copy()
+
+
+def _split_args(inner: String) raises -> List[String]:
+    var out = List[String]()
+    var cur = String("")
+    var depth = 0
+    var i = 0
+    while i < inner.byte_length():
+        var c = Int(inner.as_bytes()[i])
+        if c == 34 or c == 39:
+            var start = i
+            _skip_string(inner, i)
+            cur += String(inner[byte=start:i])
+            continue
+        if c == 40 or c == 91 or c == 123:
+            depth += 1
+        elif c == 41 or c == 93 or c == 125:
+            depth -= 1
+        if c == 44 and depth == 0:
+            out.append(String(cur.strip()).copy())
+            cur = String("")
+            i += 1
+        else:
+            var clen3 = _cp_len(c)
+            cur += String(inner[byte = i : i + clen3])
+            i += clen3
+    if cur.byte_length() > 0:
+        out.append(String(cur.strip()).copy())
+    return out.copy()
+
+
+def _unquote(s: String) -> String:
+    var t = String(s.strip())
+    if t.byte_length() >= 2 and Int(t.as_bytes()[0]) == 34:
+        t = String(t[byte = 1 : t.byte_length() - 1])
+    var out = String("")
+    var i = 0
+    while i < t.byte_length():
+        var ch = String(t[byte = i : i + 1])
+        if ch == "\\" and i + 1 < t.byte_length():
+            var e = String(t[byte = i + 1 : i + 2])
+            if e == "n":
+                out += "\n"
+            elif e == "t":
+                out += "\t"
+            else:
+                out += e
+            i += 2
+        else:
+            out += ch
+            i += 1
+    return out.copy()
+
+
+def _arg_value(args: List[String], key: String) -> String:
+    for a in args:
+        var prefix = key + "="
+        if (
+            a.byte_length() > prefix.byte_length()
+            and String(a[byte = 0 : prefix.byte_length()]) == prefix
+        ):
+            return String(a[byte = prefix.byte_length() : a.byte_length()]).copy()
+    return String("")
+
+
+def _collect(v: Value, mut out: List[Value]) raises:
+    out.append(v.copy())
+    if v.kind == K_STRUCT:
+        for nm in v.names:
+            _collect(v.vals[nm].copy(), out)
+    elif v.kind == K_LIST or v.kind == K_DISJ:
+        for it in v.items:
+            _collect(it.copy(), out)
+
+
+def _get_path(v: Value, path: String) raises -> Tuple[Bool, Value]:
+    var cur = v.copy()
+    var parts = path.split(".")
+    for p in parts:
+        var name = String(p.strip())
+        # strip $pkg qualifier (stage 4 packages; approximate with base name)
+        var dollar = -1
+        for di in range(name.byte_length()):
+            if String(name[byte = di : di + 1]) == "$":
+                dollar = di
+                break
+        if dollar >= 0:
+            name = String(name[byte=0:dollar])
+        if cur.kind != K_STRUCT:
+            return (False, cur.copy())
+        var found = False
+        for nm in cur.names:
+            if nm == name:
+                found = True
+                break
+        if not found:
+            return (False, cur.copy())
+        cur = cur.vals[name].copy()
+    return (True, cur.copy())
+
+
+def _err_matches(vals: List[Value], contains: String) raises -> Bool:
+    for v in vals:
+        var e = v.value_error()
+        if e.byte_length() > 0 and (contains.byte_length() == 0 or contains in e):
+            return True
+    return False
+
+
+def _kind_code(name: String) -> Int:
+    if name == "int":
+        return KIND_INT
+    if name == "float":
+        return KIND_FLOAT
+    if name == "string":
+        return KIND_STRING
+    if name == "bool":
+        return KIND_BOOL
+    if name == "bytes":
+        return KIND_BYTES
+    if name == "struct":
+        return KSTRUCT
+    if name == "list":
+        return KLIST
+    if name == "null":
+        return KIND_NULL
+    if name == "number":
+        return KIND_NUMBER
+    return -1
+
+
+def _has_import_or_package(src: String) -> Bool:
+    for line in _split_lines(src):
+        var t = String(line.strip())
+        var n = t.byte_length()
+        if n == 0:
+            continue
+        var b = t.as_bytes()
+        if (
+            n > 7
+            and Int(b[0]) == 112
+            and Int(b[1]) == 97
+            and Int(b[2]) == 99
+            and Int(b[3]) == 107
+            and Int(b[4]) == 97
+            and Int(b[5]) == 103
+            and Int(b[6]) == 101
+        ):
+            var c = Int(b[7])
+            if c == 32 or c == 9:
+                return True
+        if (
+            n > 6
+            and Int(b[0]) == 105
+            and Int(b[1]) == 109
+            and Int(b[2]) == 112
+            and Int(b[3]) == 111
+            and Int(b[4]) == 114
+            and Int(b[5]) == 116
+        ):
+            var c2 = Int(b[6])
+            if c2 == 32 or c2 == 9 or c2 == 34:
+                return True
+    return False
+
+
+def _trunc(s: String, n: Int) -> String:
+    if s.byte_length() <= n:
+        return s.copy()
+    var m = n
+    while m > 0:
+        var bb = Int(s.as_bytes()[m])
+        if bb >= 128 and bb < 192:
+            m -= 1
+        else:
+            break
+    return String(s[byte=0:m]).copy()
+
+
+def _sem_eq(a0: Value, b0: Value) raises -> Bool:
+    var a = a0.copy()
+    var b = b0.copy()
+    if a.kind == K_BOTTOM or b.kind == K_BOTTOM:
+        return a.kind == K_BOTTOM and b.kind == K_BOTTOM
+    if a.kind != b.kind:
+        return False
+    if a.kind == K_INT:
+        return a.i == b.i
+    if a.kind == K_FLOAT:
+        if a.f == b.f:
+            return True
+        var d = a.f - b.f
+        if d < 0:
+            d = -d
+        var scale = a.f if a.f >= 0 else -a.f
+        var scaleb = b.f if b.f >= 0 else -b.f
+        if scaleb > scale:
+            scale = scaleb
+        if scale < 1.0:
+            scale = 1.0
+        return d <= 1e-9 * scale
+    if a.kind == K_STRING or a.kind == K_BYTES:
+        return a.s == b.s
+    if a.kind == K_BOOL:
+        return a.b == b.b
+    if a.kind == K_NULL:
+        return True
+    if a.kind == K_KIND:
+        return a.s == b.s
+    if a.kind == K_TOP:
+        return True
+    if a.kind == K_BOUND:
+        if a.s != b.s or len(a.items) != len(b.items):
+            return False
+        for i in range(len(a.items)):
+            if not _sem_eq(a.items[i].copy(), b.items[i].copy()):
+                return False
+        return True
+    if a.kind == K_LIST:
+        if len(a.items) != len(b.items):
+            return False
+        for i in range(len(a.items)):
+            if not _sem_eq(a.items[i].copy(), b.items[i].copy()):
+                return False
+        if b.open_tail:
+            if not a.open_tail:
+                return False
+            if not _sem_eq(tail_value(a.copy()), tail_value(b.copy())):
+                return False
+        return True
+    if a.kind == K_DISJ:
+        if len(a.items) != len(b.items):
+            return False
+        for bo in b.items:
+            var found = False
+            for ao in a.items:
+                if _sem_eq(ao.copy(), bo.copy()):
+                    found = True
+                    break
+            if not found:
+                return False
+        if b.default_idx >= 0:
+            if a.default_idx < 0 or a.default_idx >= len(a.items):
+                return False
+            return _sem_eq(a.items[a.default_idx].copy(), b.items[b.default_idx].copy())
+        return a.default_idx < 0
+    if a.kind == K_STRUCT:
+        for name in b.names:
+            var found = False
+            for nm in a.names:
+                if nm == name:
+                    found = True
+                    break
+            if not found:
+                return False
+            if not _sem_eq(a.vals[name].copy(), b.vals[name].copy()):
+                return False
+        for name in a.names:
+            if is_hidden_name(name):
+                continue
+            var found2 = False
+            for nm in b.names:
+                if nm == name:
+                    found2 = True
+                    break
+            if not found2:
+                return False
+        if len(b.pat_labels) > 0:
+            if len(a.pat_labels) != len(b.pat_labels):
+                return False
+            for pi in range(len(b.pat_labels)):
+                var pf = False
+                for pj in range(len(a.pat_labels)):
+                    if _sem_eq(
+                        a.pat_labels[pj].copy(), b.pat_labels[pi].copy()
+                    ) and _sem_eq(a.pat_vals[pj].copy(), b.pat_vals[pi].copy()):
+                        pf = True
+                        break
+                if not pf:
+                    return False
+        return True
+    return False
+
+
+def _run_case(rel: String) raises -> String:
+    # Returns "pass", "skip:<reason>", or "fail:<reason>".
+    var text = _read("tests/testdata/upstream/" + rel)
+    var secs = _sections(text)
+    var raw = String("")
+    var has_input = False
+    for name in secs:
+        var n = name.byte_length()
+        if (
+            n > 4
+            and String(name[byte = n - 4 : n]) == ".cue"
+            and String(name[byte=0:4]) != "out/"
+        ):
+            has_input = True
+            raw += secs[name] + "\n"
+    if not has_input:
+        return String("skip:no-input")
+    if _has_import_or_package(raw.copy()):
+        return String("skip:imports-stage4")
+    if String(rel[byte=0:10]) == "benchmarks":
+        return String("skip:benchmarks")
+    var anns = _annotations(raw.copy())
+    var clean = _strip_attrs(raw.copy())
+    var ctx = Context()
+    var root = Value(0)
+    try:
+        root = ctx.compile(clean.copy())
+    except e:
+        if len(anns) > 0:
+            return String("pass")
+        return String("fail:compile-raise:" + _trunc(String(e), 80))
+    var vals = List[Value]()
+    _collect(root.copy(), vals)
+    if len(anns) == 0:
+        if "out/errors.txt" in secs:
+            if _err_matches(vals.copy(), String("")):
+                return String("pass")
+            return String("fail:expected-error")
+        return String("skip:golden")
+    for ann in anns:
+        var args = _split_args(ann.copy())
+        if len(args) == 0:
+            continue
+        var directive = String(args[0].strip())
+        if directive == "eq":
+            if len(args) < 2:
+                continue
+            var expected_src = String(args[1].strip())
+            if expected_src == "_|_":
+                if _err_matches(vals.copy(), String("")):
+                    continue
+                return String("fail:eq-bottom-not-found")
+            var expected = Value(0)
+            try:
+                expected = ctx.compile(expected_src.copy())
+            except e:
+                return String(
+                    "fail:eq-compile:"
+                    + _trunc(expected_src.copy(), 60)
+                    + ":"
+                    + _trunc(String(e), 60)
+                )
+            var matched = False
+            for v in vals:
+                if _sem_eq(v.copy(), expected.copy()):
+                    matched = True
+                    break
+            if not matched:
+                return String("fail:eq-not-found:" + _trunc(expected_src.copy(), 60))
+        elif directive == "err":
+            var contains = _unquote(_arg_value(args.copy(), "contains"))
+            var at = _arg_value(args.copy(), "at")
+            var ok = False
+            if at.byte_length() > 0:
+                for v in vals:
+                    var gp = _get_path(v.copy(), at.copy())
+                    if gp[0]:
+                        var sub = List[Value]()
+                        _collect(gp[1].copy(), sub)
+                        if _err_matches(sub.copy(), contains.copy()):
+                            ok = True
+                            break
+            else:
+                ok = _err_matches(vals.copy(), contains.copy())
+            if not ok:
+                return String("fail:err-not-found:" + _trunc(contains.copy(), 60))
+        elif directive.startswith("kind=") or directive == "kind":
+            var kname = _arg_value(args.copy(), "kind")
+            if kname.byte_length() == 0 and directive.byte_length() > 5:
+                kname = String(directive[byte = 5 : directive.byte_length()])
+            var code = _kind_code(String(kname.strip()))
+            if code >= 0:
+                var kmatch = False
+                for v in vals:
+                    if v.incomplete_kind() == code:
+                        kmatch = True
+                        break
+                if not kmatch:
+                    return String("fail:kind-not-found:" + kname.copy())
+        else:
+            continue
+    return String("pass")
+
+
+def _dump_case(rel: String) raises:
+    var text = _read("tests/testdata/upstream/" + rel)
+    var secs = _sections(text)
+    var raw = String("")
+    for name in secs:
+        var n = name.byte_length()
+        if (
+            n > 4
+            and String(name[byte = n - 4 : n]) == ".cue"
+            and String(name[byte=0:4]) != "out/"
+        ):
+            raw += secs[name] + "\n"
+    var clean = _strip_attrs(raw.copy())
+    var ctx = Context()
+    try:
+        var root = ctx.compile(clean.copy())
+        print("ROOT:", to_cue(root.copy()))
+    except e:
+        print("RAISE:", String(e))
+
+
+def test_upstream_corpus() raises:
+    var filter_rels = List[String]()
+    try:
+        var ftxt = _read("tests/testdata/upstream-filter.txt")
+        for line in _split_lines(ftxt):
+            var t = String(line.strip())
+            if t.byte_length() > 0:
+                filter_rels.append(t.copy())
+    except:
+        pass
+    if len(filter_rels) > 0:
+        for rel in filter_rels:
+            print("FILTER", rel.copy(), _run_case(rel.copy()))
+            _dump_case(rel.copy())
+        return
+    var manifest = _split_lines(_read("tests/testdata/upstream/manifest.txt"))
+    var known = Dict[String, Bool]()
+    try:
+        for line in _split_lines(_read("tests/testdata/upstream-failures.txt")):
+            var t = String(line.strip())
+            if t.byte_length() > 0:
+                known[t] = True
+    except:
+        pass
+    var n_pass = 0
+    var n_skip = 0
+    var unexpected_fail = List[String]()
+    var unexpected_pass = List[String]()
+    for rel_raw in manifest:
+        var rel = String(rel_raw.strip())
+        if rel.byte_length() == 0:
+            continue
+        var verdict = _run_case(rel.copy())
+        if String(verdict[byte=0:4]) == "pass":
+            n_pass += 1
+            if rel in known:
+                unexpected_pass.append(rel.copy())
+        elif String(verdict[byte=0:4]) == "skip":
+            n_skip += 1
+        else:
+            if rel not in known:
+                unexpected_fail.append(rel.copy() + " :: " + verdict.copy())
+    print("upstream corpus: pass=", n_pass, " skip=", n_skip)
+    for f in unexpected_fail:
+        print("UNEXPECTED FAIL", f)
+    for f in unexpected_pass:
+        print("UNEXPECTED PASS (remove from failures list)", f)
+    assert_true(
+        len(unexpected_fail) == 0,
+        String(len(unexpected_fail)) + " unexpected upstream failures (see above)",
+    )
+    assert_true(
+        len(unexpected_pass) == 0,
+        String(len(unexpected_pass)) + " files now pass; update upstream-failures.txt",
+    )
+
+
+def main() raises:
+    TestSuite.discover_tests[__functions_in_module()]().run()

@@ -21,6 +21,7 @@ comptime E_COMP: Int = 17
 comptime E_ELLIPSIS: Int = 18
 comptime E_ALIAS: Int = 19
 comptime E_INTERP: Int = 20
+comptime E_BOTTOMLIT: Int = 21
 
 comptime F_FIELD: Int = 0
 comptime F_EMBED: Int = 1
@@ -277,6 +278,10 @@ def expr_alias(name: String, x: Expr) -> Expr:
     e.children = List[Expr]()
     e.children.append(x.copy())
     return e.copy()
+
+
+def expr_bottomlit() -> Expr:
+    return _blank(E_BOTTOMLIT)
 
 
 def expr_interp(parts: List[Expr]) -> Expr:

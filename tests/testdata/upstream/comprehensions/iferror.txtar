@@ -1,0 +1,180 @@
+-- in.cue --
+@experiment(predicates)
+a: {b: 2, c: int}
+
+wrongConcreteType: {
+	if a.b {
+		2
+	}
+	@test(err, code=eval, contains="cannot use 2 (type int) as type bool", pos=[1:2, -2:8])
+}
+
+wrongType: {
+	if a.c {
+		2
+	}
+	@test(err, code=eval, contains="cannot use int (type int) as type bool", pos=[1:2, -9:14])
+}
+
+incomplete: err1: {
+	if a.d {
+		2
+	}
+	@test(err, code=incomplete, contains="undefined field: d", pos=[1:7, -16:1])
+}
+incomplete: err2: {
+	list: [1, 2, 3]
+	for x in list if a.d {
+		x
+	}
+	@test(err, code=incomplete, contains="undefined field: d", pos=[2:21, -22:1])
+}
+
+// issue809: Tests that comprehension guards using `!= _|_` work correctly
+// when the guarded field has a default value. In both cases below the field
+// being tested is non-bottom (it carries a default), so the guard should
+// pass and the comprehension should yield the entry.
+// https://cuelang.org/issue/809
+useDefault: {
+	a: {
+		x: *"foo" | string
+		if x != _|_ {
+			y: x
+		}
+	}
+
+	issue809a: {
+		#A: {
+			a: string
+			b: *a | string
+		}
+
+		s: [string]~(Name,_): #A & {a: Name}
+		s: bar:               _
+
+		foo: [
+			for _, a in s if a.b != _|_ {a},
+		]
+
+		@test(eq, {
+			#A: {
+				a: string
+				b: string
+			}
+			s: bar: {
+				a: "bar"
+				b: *"bar" | string
+			}
+			foo: [{
+				a: "bar"
+				b: *"bar" | string
+			}]
+		})
+	}
+	issue809b: {
+		#A: {
+			a: string
+			b: *a | string
+		}
+
+		s: [string]~(Name,_): #A & {a: Name}
+		s: bar:           _
+
+		foo: [
+			for _, a in s if exists(a.b) {a},
+		]
+
+		@test(eq, {
+			#A: {
+				a: string
+				b: string
+			}
+			s: bar: {
+				a: "bar"
+				b: *"bar" | string
+			}
+			foo: [{
+				a: "bar"
+				b: *"bar" | string
+			}]
+		})
+	}
+}
+
+// issue1972: Tests that mixing a list value with struct fields in a
+// comprehension correctly produces a conflict error rather than a panic.
+// https://cuelang.org/issue/1972
+issue1972: {
+	err1: {
+		#patchs: []
+		#patchs
+
+		#someCondition: _
+		if #someCondition {}
+	}
+	err1: {
+		someCondition: _
+		patchs:        [...{}]
+		patchs
+		if someCondition {
+			patchs: _
+		}
+	} @test(err, code=eval,
+		contains="conflicting values %s and %s (mismatched types %s and %s)",
+		pos=[0:8, 2:18, 3:3]
+	)
+	err2: {
+		#patchs: []
+		#patchs
+
+		#someCondition: _
+		if #someCondition {}
+	} @test(err, code=incomplete, contains="incomplete %s: %s", args=[bool, _], pos=[])
+	err3: {
+		someCondition: _
+		patchs:        [...{}]
+		patchs
+		if someCondition {
+			patchs: _
+		}
+
+		@test(err, code=eval, contains="conflicting values %s and %s (mismatched types %s and %s)",
+			pos=[0:8, 2:18, 3:3]
+		)
+	}
+}
+-- out/errors.txt --
+[eval] wrongConcreteType: cannot use 2 (type int) as type bool:
+    ./in.cue:5:2
+    ./in.cue:2:8
+[eval] wrongType: cannot use int (type int) as type bool:
+    ./in.cue:12:2
+    ./in.cue:2:14
+[incomplete] incomplete.err1: undefined field: d:
+    ./in.cue:19:7
+    ./in.cue:2:1
+[incomplete] incomplete.err2: undefined field: d:
+    ./in.cue:26:21
+    ./in.cue:2:1
+[eval] issue1972.err1: conflicting values {someCondition:_,patchs:[...{}],patchs,if someCondition {patchs:_}} and [...{}] (mismatched types struct and list):
+    ./in.cue:114:8
+    ./in.cue:116:18
+    ./in.cue:117:3
+[incomplete] issue1972.err2: incomplete bool: _
+[eval] issue1972.err3: conflicting values {someCondition:_,patchs:[...{}],patchs,if someCondition {patchs:_}} and [...{}] (mismatched types struct and list):
+    ./in.cue:132:8
+    ./in.cue:134:18
+    ./in.cue:135:3
+-- out/eval/stats --
+Leaks:  4
+Freed:  63
+Reused: 45
+Allocs: 22
+Retain: 0
+
+Unifications: 50
+Conjuncts:    107
+Disjuncts:    14
+Notifications: 4
+
+NumCloseIDs: 42
