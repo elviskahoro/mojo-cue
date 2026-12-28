@@ -104,7 +104,6 @@ fulleval/032_or_builtin_should_not_fail_on_non-concrete_empty_list.txtar
 fulleval/035_optionals_with_label_filters.txtar
 fulleval/040.txtar
 fulleval/041.txtar
-fulleval/042_cross-dependent_comprehension.txtar
 fulleval/049_alias_reuse_in_nested_scope.txtar
 fulleval/051_detectIncompleteYAML.txtar
 fulleval/052_detectIncompleteJSON.txtar

@@ -2799,7 +2799,32 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
     _ = apply_patterns(result)
     _apply_patterns_eval(result, env_in.copy())
     _apply_alias_deep(result, env_in.copy())
+    if result.kind == K_STRUCT:
+        # Closedness boundary must include fields an if-comprehension
+        # would contribute when its guard resolves (fulleval/042):
+        # they are absent from the snapshot while the guard is
+        # incomplete, but legitimately unifyable from outside.
+        var ynames = List[String]()
+        _yieldable_names(fields.copy(), ynames)
+        for yn in ynames:
+            if yn not in result.closed_names:
+                result.closed_names.append(yn.copy())
     return result.copy()
+
+
+def _yieldable_names(fields: List[Field], mut acc: List[String]):
+    for f in fields:
+        if f.kind == F_IF:
+            _yieldable_names_if(f.value.fields.copy(), acc)
+
+
+def _yieldable_names_if(fields: List[Field], mut acc: List[String]):
+    for f in fields:
+        if f.kind == F_IF:
+            _yieldable_names_if(f.value.fields.copy(), acc)
+        elif f.kind == F_FIELD and f.label_expr.kind == E_NULL:
+            if f.name.byte_length() > 0 and f.name not in acc:
+                acc.append(f.name.copy())
 
 
 def import_env(ast: Expr) raises -> Env:
