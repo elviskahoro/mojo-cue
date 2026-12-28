@@ -2765,6 +2765,15 @@ def _refresh_ident_conjunct_fields(mut st: Value, fields: List[Field], env: Env)
             continue
         if f.value.children[0].kind != E_IDENT or f.value.children[1].kind != E_STRUCT:
             continue
+        # Only single-field right conjuncts (e.g. s & {k: 1}); skip
+        # distribution-style structs (S & {A: ..., B: ...}, resolve/043).
+        if len(f.value.children[1].fields) != 1:
+            continue
+        var idn = f.value.children[0].sval.copy()
+        if idn.byte_length() > 0:
+            var c0 = String(idn[byte=0:1])
+            if c0 != String(c0.lower()) and c0 != "_":
+                continue
         if f.name not in st.vals:
             continue
         var scope = _struct_scope(st.copy(), Dict[String, Value]())
