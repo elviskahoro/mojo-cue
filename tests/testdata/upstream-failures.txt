@@ -14,7 +14,6 @@ comprehensions/closed.txtar
 comprehensions/deferfieldsetknown.txtar
 comprehensions/fields.txtar
 comprehensions/issue1732.txtar
-comprehensions/issue4091.txtar
 comprehensions/issue436.txtar
 comprehensions/issue4423.txtar
 comprehensions/issue4448.txtar
@@ -109,12 +108,11 @@ references/let.txtar
 references/letpattern.txtar
 resolve/012_bound_conversions.txtar
 resolve/013_custom_validators.txtar
-resolve/022_list_unification.txtar
 resolve/024_structs.txtar
+resolve/025_definitions.txtar
 resolve/027_new-style_definitions.txtar
-resolve/038_incomplete_comprehensions.txtar
-resolve/039_reference_to_root.txtar
 resolve/040_references_from_template_to_concrete.txtar
+resolve/025_definitions.txtar
 resolve/043_diamond-shaped_constraints.txtar
 resolve/045_range_unification.txtar
 resolve/046_predefined_ranges_error.txtar

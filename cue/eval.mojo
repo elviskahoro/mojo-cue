@@ -1665,12 +1665,8 @@ def _eval_call(e: Expr, env: Env) raises -> Value:
                 opts2.append(_close_deep(o2.copy(), True))
             return v_disj(opts2.copy(), av2.default_idx)
         var ca_out = _close_deep(av2.copy(), True)
-        if (
-            ca_out.kind == K_STRUCT
-            and e.args[0].kind == E_STRUCT
-            and len(ca_out.src_exprs) == 0
-        ):
-            ca_out.src_exprs.append(e.args[0].copy())
+        if ca_out.kind == K_STRUCT and len(ca_out.src_exprs) == 0:
+            ca_out.src_exprs.append(e.copy())
         return ca_out.copy()
     if name == "close":
         if len(e.args) != 1:
@@ -1684,12 +1680,8 @@ def _eval_call(e: Expr, env: Env) raises -> Value:
                 opts.append(_close_top(o.copy()))
             return v_disj(opts.copy(), cv_raw.default_idx)
         var ct_out = _close_top(cv_raw.copy())
-        if (
-            ct_out.kind == K_STRUCT
-            and e.args[0].kind == E_STRUCT
-            and len(ct_out.src_exprs) == 0
-        ):
-            ct_out.src_exprs.append(e.args[0].copy())
+        if ct_out.kind == K_STRUCT and len(ct_out.src_exprs) == 0:
+            ct_out.src_exprs.append(e.copy())
         return ct_out.copy()
     if name == "and":
         if len(e.args) != 1:
