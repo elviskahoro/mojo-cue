@@ -1120,13 +1120,34 @@ def _close_top(v: Value) raises -> Value:
 def _close_deep(v: Value, force: Bool = False) raises -> Value:
     var out = v.copy()
     if out.kind == K_STRUCT and (force or not out.open_tail):
+        if not out.closed:
+            for pi in range(len(out.pat_closed)):
+                out.pat_closed[pi] = True
         out.closed = True
         if force:
             out.open_tail = False
-        for pi in range(len(out.pat_closed)):
-            out.pat_closed[pi] = True
         for nm in out.names:
             out.vals[nm] = _close_deep(out.vals[nm].copy(), force)
+        var kept_names = List[String]()
+        var kept_vals = Dict[String, Value]()
+        var kept_opt = List[String]()
+        var kept_present = List[String]()
+        for nm in out.names:
+            var fv = out.vals[nm].copy()
+            if nm in out.optional and fv.kind == K_BOTTOM:
+                continue
+            kept_names.append(nm.copy())
+            kept_vals[nm] = fv.copy()
+        for onm in out.optional:
+            if onm in kept_names:
+                kept_opt.append(onm.copy())
+        for pnm in out.present_fields:
+            if pnm in kept_names:
+                kept_present.append(pnm.copy())
+        out.names = kept_names.copy()
+        out.vals = kept_vals.copy()
+        out.optional = kept_opt.copy()
+        out.present_fields = kept_present.copy()
     elif out.kind == K_LIST:
         for i in range(len(out.items)):
             out.items[i] = _close_deep(out.items[i].copy(), force)
@@ -1939,8 +1960,18 @@ def _copy_struct_fields(mut dest: Value, src: Value):
 
 def _set_field(mut st: Value, name: String, val: Value) raises -> Bool:
     if struct_has(st, name):
-        var u = unify(struct_get(st, name), val)
+        var prev_v = struct_get(st, name)
+        var u = unify(prev_v.copy(), val.copy())
         if u.kind == K_BOTTOM:
+            if (
+                ": field not allowed" in u.err
+                and prev_v.kind == K_STRUCT
+                and val.kind == K_STRUCT
+            ):
+                var pu = _unify_structs(prev_v.copy(), val.copy(), True)
+                if pu.kind == K_STRUCT:
+                    struct_set(st, name, pu.copy())
+                    return True
             struct_set(st, name, u)
             return True
         var prev = to_cue(struct_get(st, name))
@@ -2042,6 +2073,9 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
             if val.b:
                 return False
             struct_set(st, "_", v_bottom("embedded predicate is false"))
+            return True
+        if val.kind == K_DISJ and st.kind == K_STRUCT:
+            st.embed_vals.append(val.copy())
             return True
         var conj_expr = f.value.kind == E_BINARY and (
             f.value.sval == "&" or f.value.sval == "|"
@@ -2415,6 +2449,8 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
                     if picked3.kind == K_STRING and picked3.s in next_st.vals:
                         next_lets[f.name.copy()] = next_st.vals[picked3.s].copy()
         if pending_disj.kind != K_TOP:
+            if next_st.kind == K_STRUCT and next_st.closed:
+                next_st.closed = False
             next_st = unify(next_st.copy(), pending_disj.copy())
         _refresh_embeds(next_st, local.copy())
         if _node_count_over(next_st.copy(), 2000):

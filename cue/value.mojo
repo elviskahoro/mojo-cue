@@ -851,9 +851,20 @@ def apply_patterns(mut st: Value) raises -> Bool:
             )
             if has_alias and _contains_bottom(pval.copy()):
                 continue
+        var cpval = pval.copy()
+        if cpval.kind == K_STRUCT:
+            cpval.closed = True
+        elif cpval.kind == K_DISJ:
+            var calts = List[Value]()
+            for calt in cpval.items:
+                var cc = calt.copy()
+                if cc.kind == K_STRUCT:
+                    cc.closed = True
+                calts.append(cc.copy())
+            cpval.items = calts.copy()
         for name in st.names:
             if pattern_matches(label.copy(), name):
-                var u = unify(st.vals[name].copy(), pval.copy())
+                var u = unify(st.vals[name].copy(), cpval.copy())
                 if u.kind == K_BOTTOM:
                     st.vals[name] = v_bottom("field '" + name + "': " + u.err)
                     ok = False
@@ -937,6 +948,7 @@ def _unify_structs(a: Value, b: Value, partial: Bool = False) raises -> Value:
         emb = eu2.copy()
     if len(a.embed_vals) + len(b.embed_vals) > 0:
         out.embed_vals.append(emb.copy())
+    var defer_disj_embeds = emb.kind == K_DISJ and not partial
     for ee in a.embed_exprs:
         out.embed_exprs.append(ee.copy())
     for ee in b.embed_exprs:
@@ -1012,6 +1024,44 @@ def _unify_structs(a: Value, b: Value, partial: Bool = False) raises -> Value:
         )
         out.pat_closed[idx2] = b.pat_closed[pi]
     _ = apply_patterns(out)
+    if defer_disj_embeds:
+        var base = out.copy()
+        base.embed_vals = List[Value]()
+        var dresults = List[Value]()
+        var derr = String("")
+        for alt in emb.items:
+            var r0 = unify(base.copy(), alt.copy())
+            if r0.kind == K_BOTTOM:
+                if derr.byte_length() == 0:
+                    derr = r0.err.copy()
+                continue
+            dresults.append(r0.copy())
+        if len(dresults) == 0:
+            return v_bottom(derr.copy())
+        if len(dresults) == 1:
+            return dresults[0].copy()
+        return v_disj(dresults.copy(), -1).copy()
+    if out.closed:
+        var kept_n = List[String]()
+        var kept_v = Dict[String, Value]()
+        var kept_o = List[String]()
+        var kept_p = List[String]()
+        for nm in out.names:
+            var fv = out.vals[nm].copy()
+            if nm in out.optional and fv.kind == K_BOTTOM:
+                continue
+            kept_n.append(nm.copy())
+            kept_v[nm] = fv.copy()
+        for onm in out.optional:
+            if onm in kept_n:
+                kept_o.append(onm.copy())
+        for pnm in out.present_fields:
+            if pnm in kept_n:
+                kept_p.append(pnm.copy())
+        out.names = kept_n.copy()
+        out.vals = kept_v.copy()
+        out.optional = kept_o.copy()
+        out.present_fields = kept_p.copy()
     return out.copy()
 
 
