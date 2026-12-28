@@ -440,6 +440,8 @@ def describe(v: Value) -> String:
         return _format_float(v.f)
     if v.kind == K_STRING:
         return '"' + v.s + '"'
+    if v.kind == K_BYTES:
+        return "'" + v.s + "'"
     if v.kind == K_BOOL:
         return "true" if v.b else "false"
     if v.kind == K_NULL:
@@ -1095,6 +1097,13 @@ def _loose_eq(a: Value, b: Value) raises -> Bool:
 
 def _validator_detail(fname: String, other: Value) raises -> String:
     # Empty string: satisfied. "__nv__": not a validator name.
+    if (
+        other.kind == K_BOUND
+        or other.kind == K_TOP
+        or other.kind == K_KIND
+        or other.kind == K_DISJ
+    ):
+        return String("")
     if fname == "list.UniqueItems":
         if other.kind != K_LIST:
             return "not a list"
@@ -1362,6 +1371,22 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
     if a.kind == K_TOP:
         return b.copy()
     if b.kind == K_TOP:
+        return a.copy()
+    if (
+        a.kind == K_STRUCT
+        and len(a.names) == 0
+        and len(a.embed_vals) == 0
+        and len(a.embed_exprs) == 0
+        and (b.kind == K_FUNC or b.kind == K_BOUND or b.kind == K_KIND)
+    ):
+        return b.copy()
+    if (
+        b.kind == K_STRUCT
+        and len(b.names) == 0
+        and len(b.embed_vals) == 0
+        and len(b.embed_exprs) == 0
+        and (a.kind == K_FUNC or a.kind == K_BOUND or a.kind == K_KIND)
+    ):
         return a.copy()
     if a.kind == K_STRUCT and len(a.embed_vals) == 1 and b.kind != K_STRUCT:
         var eu3 = unify(a.embed_vals[0].copy(), b.copy())

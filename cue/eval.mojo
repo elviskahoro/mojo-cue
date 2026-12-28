@@ -1630,6 +1630,8 @@ def _eval_call(e: Expr, env: Env) raises -> Value:
         if len(e.args) != 1:
             return v_bottom("len expects 1 argument")
         var v = _barg(e.copy(), 0, env.copy())
+        if v.kind == K_BOTTOM:
+            return v.copy()
         if v.kind == K_LIST:
             return v_int(len(v.items))
         if v.kind == K_STRING or v.kind == K_BYTES:
