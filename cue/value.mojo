@@ -1712,6 +1712,10 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
         var def_a = -1
         var def_b = -1
         var hard_flags = List[Bool]()
+        var a_surv = False
+        var b_surv = False
+        var both_def_cues = List[String]()
+        var both_def_idx = List[Int]()
         for i in range(len(ao)):
             for j in range(len(bo)):
                 var u = unify(ao[i].copy(), bo[j].copy())
@@ -1724,16 +1728,21 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
                     if not seen:
                         pair_errs.append(u.err.copy())
                 if u.kind != K_BOTTOM:
-                    if (a.kind == K_DISJ and a.default_idx == ao_idx[i]) or ao[
-                        i
-                    ].is_default:
+                    var a_def_alt = (a.kind == K_DISJ and a.default_idx == ao_idx[i]) or ao[i].is_default
+                    var b_def_alt = (b.kind == K_DISJ and b.default_idx == bo_idx[j]) or bo[j].is_default
+                    if a_def_alt:
+                        a_surv = True
                         if def_a < 0:
                             def_a = len(results)
-                    if (b.kind == K_DISJ and b.default_idx == bo_idx[j]) or bo[
-                        j
-                    ].is_default:
+                    if b_def_alt:
+                        b_surv = True
                         if def_b < 0:
                             def_b = len(results)
+                    if a_def_alt and b_def_alt:
+                        var uc = to_cue(u.copy())
+                        if uc not in both_def_cues:
+                            both_def_cues.append(uc.copy())
+                            both_def_idx.append(len(results))
                     results.append(u.copy())
                     hard_flags.append(_contains_hard_bottom(u.copy()))
         var any_hard = False
@@ -1761,12 +1770,44 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
             results = kept.copy()
             def_a = ndef_a
             def_b = ndef_b
-        if def_a >= 0 and def_b >= 0 and def_a != def_b:
-            def_idx = -1
+        var a_has_def = False
+        var b_has_def = False
+        if a.kind == K_DISJ:
+            a_has_def = a.default_idx >= 0
+            if not a_has_def:
+                for alt0 in a.items:
+                    if alt0.is_default:
+                        a_has_def = True
+                        break
+        elif a.is_default:
+            a_has_def = True
+        if b.kind == K_DISJ:
+            b_has_def = b.default_idx >= 0
+            if not b_has_def:
+                for alt1 in b.items:
+                    if alt1.is_default:
+                        b_has_def = True
+                        break
+        elif b.is_default:
+            b_has_def = True
+        if a_has_def and b_has_def:
+            if a_surv and b_surv:
+                if len(both_def_cues) == 1:
+                    def_idx = both_def_idx[0]
+                else:
+                    def_idx = -1
+            elif b_surv:
+                def_idx = def_b
+            elif a_surv:
+                def_idx = def_a
+            else:
+                def_idx = -1
         elif def_a >= 0:
             def_idx = def_a
-        else:
+        elif def_b >= 0:
             def_idx = def_b
+        else:
+            def_idx = -1
         if len(results) == 0:
             var nerr = len(pair_errs)
             var emsg = String("")
