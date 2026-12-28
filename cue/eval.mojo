@@ -131,6 +131,40 @@ def _prev_seed_scope(prev_val: Value, field_name: String) raises -> Dict[String,
     return psc.copy()
 
 
+def _reeval_src_with_prev(
+    src_e: Expr, hit_ref: Value, env: Env, hint: Value, ident: String
+) raises -> Value:
+    var inner = src_e.copy()
+    var wrappers = List[String]()
+    while inner.kind == E_CALL and (
+        inner.sval == "close" or inner.sval == "__closeAll"
+    ):
+        wrappers.append(inner.sval.copy())
+        if len(inner.args) == 0:
+            break
+        inner = inner.args[0].copy()
+    var env_ref = _env_with(
+        env.copy(),
+        _prev_seed_scope(hint.copy(), ident.copy()).copy(),
+    )
+    if hint.kind == K_STRUCT:
+        env_ref = _env_with(
+            env_ref.copy(), _struct_scope(hint.copy(), Dict[String, Value]())
+        )
+    var l_ref = eval_expr(inner.copy(), env_ref.copy())
+    for wi in range(len(wrappers) - 1, -1, -1):
+        if wrappers[wi] == "__closeAll":
+            l_ref = _close_deep(l_ref.copy(), True)
+        elif wrappers[wi] == "close":
+            l_ref = _close_top(l_ref.copy())
+    if len(wrappers) == 0:
+        if hit_ref.deep_closed:
+            l_ref = _close_deep(l_ref.copy(), True)
+        elif hit_ref.closed:
+            l_ref = _close_top(l_ref.copy())
+    return l_ref.copy()
+
+
 def _render_interp_lenient(e: Expr, env: Env) raises -> String:
     var out_s2 = String("")
     for part in e.children:
@@ -777,15 +811,13 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
         if hit_ref.kind == K_STRUCT and len(hit_ref.src_exprs) > 0:
             var r_ref = eval_expr(e.children[1].copy(), env.copy())
             var hint = unify(hit_ref.copy(), r_ref.copy())
-            var env_ref = _env_with(
+            var l_ref = _reeval_src_with_prev(
+                hit_ref.src_exprs[0].copy(),
+                hit_ref.copy(),
                 env.copy(),
-                _prev_seed_scope(hint.copy(), e.children[0].sval.copy()).copy(),
+                hint.copy(),
+                e.children[0].sval.copy(),
             )
-            var l_ref = eval_expr(hit_ref.src_exprs[0].copy(), env_ref.copy())
-            if hit_ref.deep_closed:
-                l_ref = _close_deep(l_ref.copy(), True)
-            elif hit_ref.closed:
-                l_ref = _close_top(l_ref.copy())
             return unify(l_ref.copy(), r_ref.copy())
     var l = eval_expr(e.children[0].copy(), env.copy())
     var r = eval_expr(e.children[1].copy(), env.copy())
@@ -2812,6 +2844,17 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
                     _ = _apply_field(next_st, f.copy(), local.copy())
             else:
                 var env4 = local.copy()
+                if (
+                    f.kind == F_FIELD
+                    and f.value.kind == E_BINARY
+                    and f.value.sval == "&"
+                    and f.value.children[0].kind == E_IDENT
+                ):
+                    var sibn = f.value.children[0].sval.copy()
+                    if sibn in next_st.vals:
+                        var sc_sib = Dict[String, Value]()
+                        sc_sib[sibn] = next_st.vals[sibn].copy()
+                        env4 = _env_with(env4.copy(), sc_sib.copy())
                 if (
                     f.kind == F_FIELD
                     and f.label_expr.kind == E_NULL
