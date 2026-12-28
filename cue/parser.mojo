@@ -282,9 +282,12 @@ struct Parser(Copyable, Movable):
                 return field_named(t.text, optional, required, False, v)
             self.pos = save
         var e = self.parse_expr()
-        if self.at(T_ELLIPSIS):
-            _ = self.advance()
-            return field_embed(expr_ellipsis(e.copy()))
+        if self.at(T_ELLIPSIS) and self.pos > 0:
+            var prev_line = self.toks[self.pos - 1].line
+            var ell_line = self.toks[self.pos].line
+            if prev_line == ell_line:
+                _ = self.advance()
+                return field_embed(expr_ellipsis(e.copy()))
         return field_embed(e)
 
     def _parse_for_clause_header(mut self) raises -> Field:

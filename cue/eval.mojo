@@ -276,6 +276,13 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
                     "regex operand must be string, got " + describe(operand.copy())
                 )
             return v_bound(e.sval, operand)
+        if operand.kind == K_KIND or operand.kind == K_TOP:
+            return v_bottom(
+                "non-concrete value "
+                + _expr_text(e.children[0].copy())
+                + " for bound "
+                + e.sval.copy()
+            )
         if (
             operand.kind != K_INT
             and operand.kind != K_FLOAT
