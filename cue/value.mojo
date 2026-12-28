@@ -33,6 +33,7 @@ struct Value(Copyable, Movable):
     var names: List[String]
     var vals: Dict[String, Value]
     var closed: Bool
+    var deep_closed: Bool
     var optional: List[String]
     var required: List[String]
     var err: String
@@ -64,6 +65,7 @@ struct Value(Copyable, Movable):
         self.names = List[String]()
         self.vals = Dict[String, Value]()
         self.closed = False
+        self.deep_closed = False
         self.optional = List[String]()
         self.required = List[String]()
         self.err = String("")
@@ -894,6 +896,13 @@ def _closed_allows(st: Value, name: String) -> Bool:
         return True
     if name in st.closed_names:
         return True
+    for ev in st.embed_vals:
+        if ev.kind == K_DISJ:
+            for alt in ev.items:
+                if alt.kind == K_STRUCT and struct_has(alt, name.copy()):
+                    return True
+                if alt.kind == K_STRUCT and _closed_allows(alt.copy(), name.copy()):
+                    return True
     if len(st.pat_labels) == 0:
         return False
     # Group patterns by origin struct (pat_groups). A field is allowed iff
@@ -934,6 +943,7 @@ def _closed_allows(st: Value, name: String) -> Bool:
 def _unify_structs(a: Value, b: Value, partial: Bool = False) raises -> Value:
     var out = v_struct()
     out.closed = a.closed or b.closed
+    out.deep_closed = a.deep_closed or b.deep_closed
     out.open_tail = a.open_tail or b.open_tail
     var emb = v_top()
     for ev in a.embed_vals:
@@ -1030,12 +1040,48 @@ def _unify_structs(a: Value, b: Value, partial: Bool = False) raises -> Value:
         var dresults = List[Value]()
         var derr = String("")
         for alt in emb.items:
-            var r0 = unify(base.copy(), alt.copy())
-            if r0.kind == K_BOTTOM:
-                if derr.byte_length() == 0:
-                    derr = r0.err.copy()
+            if alt.kind != K_STRUCT:
+                var r0 = unify(base.copy(), alt.copy())
+                if r0.kind == K_BOTTOM:
+                    if derr.byte_length() == 0:
+                        derr = r0.err.copy()
+                    continue
+                dresults.append(r0.copy())
                 continue
-            dresults.append(r0.copy())
+            var merged = base.copy()
+            var alt_ok = True
+            for nm in alt.names:
+                if struct_has(merged, nm.copy()):
+                    var mu = unify(merged.vals[nm].copy(), alt.vals[nm].copy())
+                    if mu.kind == K_BOTTOM:
+                        if derr.byte_length() == 0:
+                            derr = mu.err.copy()
+                        alt_ok = False
+                        break
+                    struct_set(merged, nm.copy(), mu.copy())
+                elif merged.closed and not _closed_allows(merged.copy(), nm.copy()):
+                    if derr.byte_length() == 0:
+                        derr = nm.copy() + ": field not allowed"
+                    alt_ok = False
+                    break
+                else:
+                    struct_set(merged, nm.copy(), alt.vals[nm].copy())
+            if not alt_ok:
+                continue
+            for pi3 in range(len(alt.pat_labels)):
+                struct_add_pattern(
+                    merged,
+                    alt.pat_labels[pi3].copy(),
+                    alt.pat_vals[pi3].copy(),
+                    alt.pat_exprs[pi3].copy(),
+                    alt.pat_a1[pi3].copy(),
+                    alt.pat_a2[pi3].copy(),
+                )
+                var nidx = len(merged.pat_groups) - 1
+                merged.pat_groups[nidx] = alt.pat_groups[pi3]
+                merged.pat_closed[nidx] = alt.pat_closed[pi3]
+            _ = apply_patterns(merged)
+            dresults.append(merged.copy())
         if len(dresults) == 0:
             return v_bottom(derr.copy())
         if len(dresults) == 1:

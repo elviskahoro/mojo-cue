@@ -45,6 +45,7 @@ def _is_builtin_name(name: String) -> Bool:
     builtins.append("len")
     builtins.append("close")
     builtins.append("__closeAll")
+    builtins.append("__reclose")
     builtins.append("and")
     builtins.append("or")
     builtins.append("not")

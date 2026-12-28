@@ -1116,9 +1116,17 @@ def _index(mut base: Value, idx: Value) raises -> Value:
 
 
 def _close_top(v: Value) raises -> Value:
-    # close(): lists close one level (elements keep their own
-    # closedness); structs close deep as before.
+    # close(): closes one level only (structs and lists); nested
+    # structs keep their own closedness. Definitions and __closeAll
+    # close deep via _close_deep.
     var out = v.copy()
+    if out.kind == K_STRUCT:
+        if not out.closed:
+            for pi in range(len(out.pat_closed)):
+                out.pat_closed[pi] = True
+        out.closed = True
+        out.deep_closed = False
+        return out.copy()
     if out.kind == K_LIST:
         out.open_tail = False
         return out.copy()
@@ -1132,6 +1140,7 @@ def _close_deep(v: Value, force: Bool = False) raises -> Value:
             for pi in range(len(out.pat_closed)):
                 out.pat_closed[pi] = True
         out.closed = True
+        out.deep_closed = True
         if force:
             out.open_tail = False
         for nm in out.names:
@@ -1169,6 +1178,7 @@ def _open_deep(v: Value) raises -> Value:
     var out = v.copy()
     if out.kind == K_STRUCT:
         out.closed = False
+        out.deep_closed = False
         for pi in range(len(out.pat_closed)):
             out.pat_closed[pi] = False
         for nm in out.names:
@@ -1342,6 +1352,26 @@ def _eval_exists(e0: Expr, env: Env) raises -> Value:
     return v_bool(True)
 
 
+def _reclose_apply(v: Value, strength: Int) raises -> Value:
+    if strength == 0:
+        return v.copy()
+    if v.kind == K_STRUCT:
+        if strength == 2:
+            return _close_deep(v.copy())
+        var out = v.copy()
+        if not out.closed:
+            for pi in range(len(out.pat_closed)):
+                out.pat_closed[pi] = True
+        out.closed = True
+        return out.copy()
+    if v.kind == K_LIST:
+        var lout = v.copy()
+        for i in range(len(lout.items)):
+            lout.items[i] = _reclose_apply(lout.items[i].copy(), strength)
+        return lout.copy()
+    return v.copy()
+
+
 def _eval_call(e: Expr, env: Env) raises -> Value:
     var name = e.sval
     if name.byte_length() > 0:
@@ -1406,6 +1436,56 @@ def _eval_call(e: Expr, env: Env) raises -> Value:
         if av0.kind == K_STRING or av0.kind == K_BYTES:
             return v_user_bottom(av0.s.copy())
         return v_user_bottom(describe(av0.copy()))
+    if name == "__reclose":
+        if len(e.args) != 1:
+            return v_bottom("error in call to __reclose: wrong number of arguments")
+        var aexpr = e.args[0].copy()
+        var lit_fields = List[Field]()
+        var lit_ok = True
+        if aexpr.kind == E_STRUCT:
+            lit_fields = aexpr.fields.copy()
+        elif (
+            aexpr.kind == E_CALL
+            and aexpr.sval == "close"
+            and len(aexpr.args) == 1
+            and aexpr.args[0].kind == E_STRUCT
+        ):
+            lit_fields = aexpr.args[0].fields.copy()
+        else:
+            lit_ok = False
+        if not lit_ok:
+            return v_bottom(
+                "error in call to __reclose: argument must be a struct literal"
+            )
+        var strength = 0
+        var stack = List[Field]()
+        for lf in lit_fields:
+            stack.append(lf.copy())
+        while len(stack) > 0:
+            var curf = stack.pop()
+            if (
+                curf.kind == F_EMBED
+                and curf.value.kind == E_ELLIPSIS
+                and len(curf.value.children) > 0
+            ):
+                var sv = eval_expr(curf.value.children[0].copy(), env.copy())
+                if sv.kind == K_STRUCT and sv.deep_closed:
+                    strength = 2
+                elif sv.kind == K_STRUCT and sv.closed and strength < 1:
+                    strength = 1
+            elif curf.kind == F_IF:
+                for bf in curf.value.fields:
+                    stack.append(bf.copy())
+            elif curf.kind == F_FIELD and curf.value.kind == E_STRUCT:
+                for bf2 in curf.value.fields:
+                    stack.append(bf2.copy())
+        var rv = eval_expr(aexpr.copy(), env.copy())
+        if rv.kind == K_DISJ:
+            var opts9 = List[Value]()
+            for o9 in rv.items:
+                opts9.append(_reclose_apply(o9.copy(), strength))
+            return v_disj(opts9.copy(), rv.default_idx).copy()
+        return _reclose_apply(rv.copy(), strength).copy()
     if name == "__closeAll":
         if len(e.args) != 1:
             return v_bottom("error in call to __closeAll: wrong number of arguments")
@@ -1956,6 +2036,7 @@ def _copy_struct_fields(mut dest: Value, src: Value):
     dest.optional = src.optional.copy()
     dest.required = src.required.copy()
     dest.closed = src.closed
+    dest.deep_closed = src.deep_closed
     dest.open_tail = src.open_tail
     dest.embed_vals = src.embed_vals.copy()
     dest.embed_exprs = src.embed_exprs.copy()
@@ -2086,6 +2167,9 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
                     return True
                 return False
             var sval2 = eval_expr(f.value.children[0].copy(), env.copy())
+            if sval2.kind == K_DISJ:
+                st.embed_vals.append(sval2.copy())
+                return True
             if sval2.kind == K_STRUCT and sval2.closed:
                 sval2 = _open_deep(sval2.copy())
             if sval2.kind == K_STRUCT:
