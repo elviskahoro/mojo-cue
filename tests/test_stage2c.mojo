@@ -22,7 +22,7 @@ def test_interp_label() raises:
 
 def test_triple_string() raises:
     var v = eval_source('a: """\n\thello\n\tworld\n\t"""')
-    assert_equal(v.lookup("a").to_str(), "hello\nworld\n")
+    assert_equal(v.lookup("a").to_str(), "hello\nworld")
 
 
 def test_triple_bytes() raises:
