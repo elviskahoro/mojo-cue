@@ -564,6 +564,10 @@ def _sem_eq(a0: Value, b0: Value) raises -> Bool:
         var bf2: Float64 = Float64(b.i) if b.kind == K_INT else b.f
         return af2 == bf2
     if a.kind != b.kind:
+        if (a.kind == K_STRING and b.kind == K_BYTES) or (
+            a.kind == K_BYTES and b.kind == K_STRING
+        ):
+            return a.s == b.s
         return False
     if a.kind == K_INT:
         return a.i == b.i

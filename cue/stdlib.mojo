@@ -144,6 +144,10 @@ def _math_pkg() -> Value:
     f.append("math.LCM")
     n.append("MultipleOf")
     f.append("math.MultipleOf")
+    n.append("Exp")
+    f.append("math.Exp")
+    n.append("Ldexp")
+    f.append("math.Ldexp")
     var out = _pkg(n.copy(), f.copy())
     struct_set(out, "Pi", v_float(3.141592653589793))
     struct_set(out, "E", v_float(2.718281828459045))
@@ -1083,6 +1087,44 @@ def eval_stdlib_func(name: String, args: List[Value]) raises -> Value:
             adj = Float64(iv)
             return v_float(adj)
         return v_float(Float64(iv))
+    if name == "math.Exp":
+        var x = _farg(args.copy(), 0, name.copy())
+        if x != x:
+            return v_float(x)
+        if x > 709.0:
+            var big = 1.0
+            for _ in range(100000):
+                big *= 2.0
+                if big > 1e308:
+                    break
+            return v_float(big)
+        if x < -745.0:
+            return v_float(0.0)
+        var kk = Int(x + 0.5) if x >= 0 else -Int(-x + 0.5)
+        var r = x - Float64(kk)
+        var term = 1.0
+        var sum = 1.0
+        for i in range(1, 25):
+            term *= r / Float64(i)
+            sum += term
+        var ek = 1.0
+        var steps = kk if kk >= 0 else -kk
+        for _ in range(steps):
+            ek *= 2.718281828459045
+        if kk < 0:
+            ek = 1.0 / ek
+        return v_float(sum * ek)
+    if name == "math.Ldexp":
+        var x = _farg(args.copy(), 0, name.copy())
+        var e = _iarg(args.copy(), 1, name.copy())
+        var r = x
+        var steps2 = e if e >= 0 else -e
+        for _ in range(steps2):
+            if e >= 0:
+                r *= 2.0
+            else:
+                r /= 2.0
+        return v_float(r)
     if name == "math.Pow":
         var x = _farg(args.copy(), 0, name.copy())
         var yv = _arg(args.copy(), 1, name.copy())

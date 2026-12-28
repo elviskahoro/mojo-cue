@@ -760,6 +760,12 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
             )
         var lf = _float_of(l)
         var rf = _float_of(r)
+        if (
+            lf != lf
+            or rf != rf
+            or (op == "/" and lf == rf and (lf > 1e308 or lf < -1e308))
+        ):
+            return v_bottom("failed arithmetic: invalid operation")
         if op == "+":
             return _num_result(lf + rf, l.kind == K_INT and r.kind == K_INT)
         if op == "-":
@@ -1065,6 +1071,8 @@ def _index(mut base: Value, idx: Value) raises -> Value:
         return v_bottom("index on disjunction " + describe(base.copy()))
     if base.kind == K_STRUCT and idx.kind == K_STRING:
         if struct_has(base, idx.s):
+            if idx.s in base.optional and idx.s not in base.present_fields:
+                return v_bottom("cannot reference optional field: " + idx.s)
             return struct_get(base, idx.s.copy())
         return v_bottom("undefined field: " + idx.s)
     if base.kind == K_LIST and idx.kind == K_STRING:
@@ -1704,6 +1712,10 @@ def _struct_scope(st: Value, lets: Dict[String, Value]) raises -> Dict[String, V
             var fv = st.vals[name].copy()
             if _node_count_over(fv.copy(), 1000):
                 scope[name] = v_bottom("structural cycle detected")
+            elif name in st.optional and name not in st.present_fields:
+                scope[name] = v_bottom(
+                    "cannot reference optional field: " + name.copy()
+                )
             else:
                 scope[name] = fv.copy()
     for name in lets:
