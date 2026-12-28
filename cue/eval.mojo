@@ -296,7 +296,12 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
     if e.kind == E_INTERP:
         var out_s = String("")
         for part in e.children:
-            var pv = eval_expr(part.copy(), env.copy())
+            var pv = _scalar_of(eval_expr(part.copy(), env.copy()))
+            if pv.kind == K_STRUCT and len(pv.embed_exprs) > 0 and len(pv.embed_vals) == 0:
+                var sc9 = _struct_scope(pv.copy(), Dict[String, Value]())
+                var pv9 = eval_expr(pv.embed_exprs[0].copy(), _env_with(env.copy(), sc9.copy()))
+                if pv9.kind != K_STRUCT:
+                    pv = pv9.copy()
             if pv.kind == K_BOTTOM:
                 var tpref = String("undefined identifier: ")
                 var cpref = String("cycle with field: ")
@@ -817,7 +822,7 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
                 if lf == 0.0:
                     return v_bottom("failed arithmetic: division undefined")
                 return v_bottom("failed arithmetic: division by zero")
-            return _num_result(lf / rf, False)
+            return _num_result(lf / rf, l.kind == K_INT and r.kind == K_INT)
         # %
         if r.kind == K_INT:
             if r.i == 0:
