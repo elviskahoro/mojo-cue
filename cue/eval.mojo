@@ -288,6 +288,15 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
                     open_list = True
                     tail_val = eval_expr(el.children[0].copy(), env.copy())
                 break
+            if el.kind == E_COMP:
+                var cv2 = _eval_comp_all(
+                    el.fields.copy(), el.children[0].copy(), env.copy()
+                )
+                if cv2.kind == K_BOTTOM:
+                    return cv2.copy()
+                for ci2 in cv2.items:
+                    items.append(ci2.copy())
+                continue
             items.append(eval_expr(el.copy(), env.copy()))
         var lst = v_list(items)
         if open_list:
@@ -1688,6 +1697,15 @@ def _eval_comp_rec(
         out.append(eval_expr(body.copy(), env.copy()))
         return v_top()
     var clause = clauses[idx].copy()
+    if clause.kind == F_IF:
+        var cv = eval_expr(clause.cond.copy(), env.copy())
+        if cv.kind == K_BOTTOM:
+            return cv.copy()
+        if cv.kind == K_BOOL and cv.b:
+            return _eval_comp_rec(
+                clauses.copy(), idx + 1, body.copy(), env.copy(), out
+            ).copy()
+        return v_top()
     var r = _comp_scopes(clause.copy(), env.copy())
     if not r[0]:
         return r[2].copy()

@@ -344,8 +344,14 @@ struct Parser(Copyable, Movable):
 
     def _parse_comp_expr(mut self) raises -> Expr:
         var clauses = List[Field]()
-        while self.at_ident("for"):
-            clauses.append(self._parse_for_clause_header())
+        while self.at_ident("for") or self.at_ident("if"):
+            if self.at_ident("if"):
+                _ = self.advance()
+                var cond2 = self.parse_expr()
+                var no_fields = List[Field]()
+                clauses.append(field_if(cond2.copy(), no_fields.copy()))
+            else:
+                clauses.append(self._parse_for_clause_header())
         self.expect(T_LBRACE, "'{' after for clause")
         var body = expr_null()
         if self._looks_like_decl():
@@ -654,7 +660,7 @@ struct Parser(Copyable, Movable):
             return expr_struct(fields)
         if t.kind == T_LBRACK:
             _ = self.advance()
-            if self.at_ident("for"):
+            if self.at_ident("for") or self.at_ident("if"):
                 var comp = self._parse_comp_expr()
                 self.expect(T_RBRACK, "']' after comprehension")
                 return comp.copy()
@@ -667,6 +673,8 @@ struct Parser(Copyable, Movable):
                     if not self.at(T_RBRACK):
                         tail = self.parse_expr()
                     elems.append(expr_ellipsis(tail.copy()))
+                elif self.at_ident("if") or self.at_ident("for"):
+                    elems.append(self._parse_comp_expr())
                 else:
                     elems.append(self.parse_expr())
                 self.skip_seps()
