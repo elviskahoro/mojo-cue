@@ -47,6 +47,7 @@ cycle/issue502.txtar
 cycle/self.txtar
 cycle/with_defaults.txtar
 definitions/embedpackage.txtar
+definitions/files.txtar
 definitions/exclude.txtar
 definitions/hidden.txtar
 definitions/issue271.txtar
@@ -103,7 +104,8 @@ fulleval/049_alias_reuse_in_nested_scope.txtar
 fulleval/051_detectIncompleteYAML.txtar
 fulleval/054_issue312.txtar
 inlinetest/structural.txtar
-interpolation/issue487.txtar
+references/incomplete.txtar
+references/optional.txtar
 references/let.txtar
 references/letpattern.txtar
 resolve/012_bound_conversions.txtar
@@ -112,7 +114,6 @@ resolve/024_structs.txtar
 resolve/025_definitions.txtar
 resolve/027_new-style_definitions.txtar
 resolve/040_references_from_template_to_concrete.txtar
-resolve/025_definitions.txtar
 resolve/045_range_unification.txtar
 resolve/046_predefined_ranges_error.txtar
 resolve/047_struct_comprehensions.txtar
