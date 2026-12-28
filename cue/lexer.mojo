@@ -53,6 +53,100 @@ struct Token(Copyable, Movable):
         self.line = line
 
 
+def _raw_triple_post(raw0: String, nhash: Int) raises -> String:
+    var raw = raw0.copy()
+    if raw.byte_length() > 0 and String(raw[byte=0:1]) == "\n":
+        raw = String(raw[byte = 1 : raw.byte_length()])
+    var last_nl = -1
+    for i in range(raw.byte_length()):
+        if String(raw[byte = i : i + 1]) == "\n":
+            last_nl = i
+    var indent = String("")
+    var closing_own_line = False
+    if last_nl >= 0:
+        var suffix = String(raw[byte = last_nl + 1 : raw.byte_length()])
+        var all_ws = True
+        for i2 in range(suffix.byte_length()):
+            var ch = String(suffix[byte = i2 : i2 + 1])
+            if ch != " " and ch != "\t":
+                all_ws = False
+        if all_ws:
+            indent = suffix.copy()
+            closing_own_line = True
+    var text = raw.copy()
+    if indent.byte_length() > 0:
+        var out2 = String("")
+        var at_line_start = True
+        var i3 = 0
+        while i3 < text.byte_length():
+            if at_line_start and String(text[byte = i3 : i3 + 1]) == indent[byte=0:1]:
+                var matched = True
+                for j in range(indent.byte_length()):
+                    if i3 + j >= text.byte_length() or String(
+                        text[byte = i3 + j : i3 + j + 1]
+                    ) != String(indent[byte = j : j + 1]):
+                        matched = False
+                        break
+                if matched:
+                    i3 += indent.byte_length()
+                    at_line_start = False
+                    continue
+            var ch2 = String(text[byte = i3 : i3 + 1])
+            out2 += ch2
+            at_line_start = ch2 == "\n"
+            i3 += 1
+        text = out2.copy()
+    if (
+        closing_own_line
+        and text.byte_length() > 0
+        and String(text[byte = text.byte_length() - 1 : text.byte_length()]) == "\n"
+    ):
+        text = String(text[byte = 0 : text.byte_length() - 1])
+    # Raw processing: \<hashes>( interpolation and \<hashes> EOL joins.
+    var out3 = String("")
+    var i4 = 0
+    while i4 < text.byte_length():
+        var ch4 = String(text[byte = i4 : i4 + 1])
+        if ch4 == "\\":
+            var nh = 0
+            while (
+                i4 + 1 + nh < text.byte_length()
+                and String(text[byte = i4 + 1 + nh : i4 + 2 + nh]) == "#"
+            ):
+                nh += 1
+            if nh == nhash and i4 + 1 + nh < text.byte_length():
+                var after = String(text[byte = i4 + 1 + nh : i4 + 2 + nh])
+                if after == "(":
+                    var depth2 = 1
+                    var j4 = i4 + 2 + nh
+                    while j4 < text.byte_length() and depth2 > 0:
+                        var cj = String(text[byte = j4 : j4 + 1])
+                        if cj == "(":
+                            depth2 += 1
+                        elif cj == ")":
+                            depth2 -= 1
+                            if depth2 == 0:
+                                break
+                        j4 += 1
+                    out3 += chr(1)
+                    out3 += String(text[byte = i4 + 2 + nh : j4])
+                    out3 += chr(2)
+                    i4 = j4 + 1
+                    continue
+                var k4 = i4 + 1 + nh
+                while k4 < text.byte_length() and String(text[byte = k4 : k4 + 1]) in (
+                    " ",
+                    "\t",
+                ):
+                    k4 += 1
+                if k4 < text.byte_length() and String(text[byte = k4 : k4 + 1]) == "\n":
+                    i4 = k4 + 1
+                    continue
+        out3 += ch4
+        i4 += 1
+    return out3.copy()
+
+
 struct Lexer(Copyable, Movable):
     var src: String
     var bytes: List[UInt8]
@@ -233,6 +327,7 @@ struct Lexer(Copyable, Movable):
             if String(raw[byte = i : i + 1]) == "\n":
                 last_nl = i
         var indent = String("")
+        var closing_own_line = False
         if last_nl >= 0:
             var suffix = String(raw[byte = last_nl + 1 : raw.byte_length()])
             var all_ws = True
@@ -242,6 +337,7 @@ struct Lexer(Copyable, Movable):
                     all_ws = False
             if all_ws:
                 indent = suffix.copy()
+                closing_own_line = True
         var text = raw.copy()
         if indent.byte_length() > 0:
             var out2 = String("")
@@ -268,6 +364,25 @@ struct Lexer(Copyable, Movable):
                 at_line_start = ch2 == "\n"
                 i2 += 1
             text = out2.copy()
+        if (
+            closing_own_line
+            and text.byte_length() > 0
+            and String(text[byte = text.byte_length() - 1 : text.byte_length()]) == "\n"
+        ):
+            text = (
+                String(
+                    text[byte = 0 : text.byte_length() - 1 - indent.byte_length()]
+                ) if indent.byte_length()
+                > 0
+                and text.byte_length() > indent.byte_length()
+                and String(
+                    text[
+                        byte = text.byte_length()
+                        - indent.byte_length() : text.byte_length()
+                    ]
+                )
+                == indent else String(text[byte = 0 : text.byte_length() - 1])
+            )
         # Process escapes.
         var out3 = String("")
         var i3 = 0
@@ -275,7 +390,39 @@ struct Lexer(Copyable, Movable):
             var ch3 = String(text[byte = i3 : i3 + 1])
             if ch3 == "\\" and i3 + 1 < text.byte_length():
                 var e = String(text[byte = i3 + 1 : i3 + 2])
-                if e == "n":
+                if e == "(":
+                    var depth2 = 1
+                    var j3 = i3 + 2
+                    while j3 < text.byte_length() and depth2 > 0:
+                        var cj = String(text[byte = j3 : j3 + 1])
+                        if cj == "(":
+                            depth2 += 1
+                        elif cj == ")":
+                            depth2 -= 1
+                            if depth2 == 0:
+                                break
+                        j3 += 1
+                    out3 += chr(1)
+                    out3 += String(text[byte = i3 + 2 : j3])
+                    out3 += chr(2)
+                    i3 = j3 + 1
+                elif e == " " or e == "\t":
+                    var k3 = i3 + 1
+                    while k3 < text.byte_length() and String(
+                        text[byte = k3 : k3 + 1]
+                    ) in (" ", "\t"):
+                        k3 += 1
+                    if (
+                        k3 < text.byte_length()
+                        and String(text[byte = k3 : k3 + 1]) == "\n"
+                    ):
+                        i3 = k3 + 1
+                    else:
+                        out3 += e
+                        i3 += 2
+                elif e == "\n":
+                    i3 += 2
+                elif e == "n":
                     out3 += chr(10)
                     i3 += 2
                 elif e == "t":
@@ -302,6 +449,36 @@ struct Lexer(Copyable, Movable):
     def lex_raw(mut self, nhash: Int, quote: Int) raises -> String:
         # self.pos at first '#'; content raw until quote + nhash '#'.
         var content_start = self.pos + nhash + 1
+        var b0 = self.src.as_bytes()
+        var is_triple = (
+            content_start + 1 < len(b0)
+            and Int(b0[content_start]) == quote
+            and Int(b0[content_start + 1]) == quote
+        )
+        if is_triple:
+            var tstart = content_start + 2
+            var ti = tstart
+            while ti + 2 < len(b0):
+                if (
+                    Int(b0[ti]) == quote
+                    and Int(b0[ti + 1]) == quote
+                    and Int(b0[ti + 2]) == quote
+                ):
+                    var ok2 = True
+                    for k2 in range(nhash):
+                        if ti + 3 + k2 >= len(b0) or Int(b0[ti + 3 + k2]) != 35:
+                            ok2 = False
+                            break
+                    if ok2:
+                        var tcontent = self.slice_string(tstart, ti)
+                        self.pos = ti + 3 + nhash
+                        # Advance line counter past consumed newlines.
+                        for nch in tcontent.as_bytes():
+                            if Int(nch) == 10:
+                                self.line += 1
+                        return _raw_triple_post(tcontent.copy(), nhash)
+                ti += 1
+            raise Error("unterminated raw string")
         var i = content_start
         var b = self.src.as_bytes()
         while i < len(b):
