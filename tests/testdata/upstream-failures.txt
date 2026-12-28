@@ -90,7 +90,6 @@ eval/selectors.txtar
 eval/structs.txtar
 eval/unify.txtar
 export/issue2119.txtar
-fulleval/006_referencing_field_in_field_comprehension.txtar
 fulleval/008_nested_templates_in_one_field.txtar
 fulleval/018_recursive_evaluation_within_list.txtar
 fulleval/020_complex_interaction_of_groundness.txtar

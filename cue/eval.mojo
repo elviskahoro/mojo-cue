@@ -2264,7 +2264,16 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
             struct_add_optional(st, fname)
         if f.required:
             struct_add_required(st, fname)
-        var val = eval_expr(f.value.copy(), env.copy())
+        # Seed scope for a struct-literal value with this field's value
+        # from earlier conjuncts (already in st), so comprehensions and
+        # references inside see sibling-conjunct fields (fulleval/006).
+        # Scope-only seeding: the result is still built fresh below.
+        var env3 = env.copy()
+        if fname in st.vals and st.vals[fname].kind == K_STRUCT:
+            var psc0 = Dict[String, Value]()
+            psc0["__cue_prev__"] = st.vals[fname].copy()
+            env3 = _env_with(env.copy(), psc0.copy())
+        var val = eval_expr(f.value.copy(), env3.copy())
         if (
             fname.byte_length() > 0
             and String(fname[byte=0:1]) == "#"
@@ -2653,9 +2662,40 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
     var st = v_struct()
     var lets = Dict[String, Value]()
     var prev_nodes = 0
+    # Consume a "__cue_prev__" scope entry (seeded by _apply_field with
+    # this struct's value from earlier conjuncts): merged UNDER the
+    # fresh scope each iteration (scope-only; result built fresh).
+    var have_prev = False
+    var prev_st = v_struct()
+    var env_in = env.copy()
+    for i in range(len(env_in) - 1, -1, -1):
+        if "__cue_prev__" in env_in[i]:
+            var pv0 = env_in[i]["__cue_prev__"].copy()
+            if pv0.kind == K_STRUCT:
+                have_prev = True
+                prev_st = pv0.copy()
+            var env2 = Env()
+            for j in range(len(env_in)):
+                if j != i:
+                    env2.append(env_in[j].copy())
+            env_in = env2.copy()
+            break
     for _ in range(20):
         var scope = _struct_scope(st, lets)
-        var local = _env_with(env, scope)
+        if have_prev:
+            var psc2 = _struct_scope(prev_st.copy(), lets)
+            for kk in scope:
+                if (
+                    kk in psc2
+                    and psc2[kk].kind == K_STRUCT
+                    and scope[kk].kind == K_STRUCT
+                ):
+                    var u0 = unify(psc2[kk].copy(), scope[kk].copy())
+                    psc2[kk] = u0.copy() if u0.kind != K_BOTTOM else scope[kk].copy()
+                else:
+                    psc2[kk] = scope[kk].copy()
+            scope = psc2.copy()
+        var local = _env_with(env_in.copy(), scope)
         var next_st = v_struct()
         var pending_disj = v_top()
         var next_lets = Dict[String, Value]()
@@ -2750,15 +2790,15 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
             and f.name.byte_length() > 0
         ):
             known.append(f.name.copy())
-    for scope in env:
+    for scope in env_in:
         for nm in scope:
             known.append(nm.copy())
     for nm in lets:
         known.append(nm.copy())
     result = _resolve_undefined(result.copy(), known.copy())
     _ = apply_patterns(result)
-    _apply_patterns_eval(result, env.copy())
-    _apply_alias_deep(result, env.copy())
+    _apply_patterns_eval(result, env_in.copy())
+    _apply_alias_deep(result, env_in.copy())
     return result.copy()
 
 
