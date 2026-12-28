@@ -250,7 +250,17 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
         for part in e.children:
             var pv = eval_expr(part.copy(), env.copy())
             if pv.kind == K_BOTTOM:
-                return pv.copy()
+                var tpref = String("undefined identifier: ")
+                var cpref = String("cycle with field: ")
+                if (
+                    pv.err.byte_length() >= tpref.byte_length()
+                    and String(pv.err[byte = 0 : tpref.byte_length()]) == tpref
+                ) or (
+                    pv.err.byte_length() >= cpref.byte_length()
+                    and String(pv.err[byte = 0 : cpref.byte_length()]) == cpref
+                ):
+                    return pv.copy()
+                return v_bottom("invalid interpolation: " + pv.err.copy())
             if pv.kind == K_STRING or pv.kind == K_BYTES:
                 out_s += pv.s
             elif pv.kind == K_INT or pv.kind == K_FLOAT or pv.kind == K_BOOL:
@@ -319,10 +329,27 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
         return _eval_binary(e, env.copy())
     if e.kind == E_SELECT:
         var base = eval_expr(e.children[0].copy(), env.copy())
+        if base.kind == K_TOP:
+            return v_bottom(
+                _expr_text(e.copy()) + " undefined as top is incomplete (type _)"
+            )
         return _select(base, e.sval)
     if e.kind == E_INDEX:
         var base = eval_expr(e.children[0].copy(), env.copy())
         var idx = _scalar_of(eval_expr(e.children[1].copy(), env.copy()))
+        if idx.kind == K_TOP:
+            return v_bottom(
+                "invalid index "
+                + _expr_text(e.children[1].copy())
+                + " (invalid type _)"
+            )
+        if base.kind == K_TOP:
+            return v_bottom(
+                _expr_text(e.children[0].copy())
+                + "["
+                + describe(idx.copy())
+                + "] undefined as top is incomplete (type _)"
+            )
         var ires = _index(base, idx.copy())
         if (
             ires.kind == K_BOTTOM
@@ -916,6 +943,22 @@ def _select(base: Value, name: String) raises -> Value:
     if base.kind == K_BOTTOM:
         return base.copy()  # cycle wrap applied by caller via _eval_binary paths
     if base.kind == K_STRUCT:
+        if struct_has(base, "_"):
+            var ev0 = struct_get(base, "_")
+            var ibp = String("incomplete bool")
+            if ev0.kind == K_BOTTOM and not (
+                ev0.err.byte_length() >= ibp.byte_length()
+                and String(ev0.err[byte = 0 : ibp.byte_length()]) == ibp
+            ):
+                return ev0.copy()
+        if name in base.optional and not _is_present_field(base.copy(), name.copy()):
+            return v_bottom("optional field: " + name)
+        if name in base.required and struct_has(base, name):
+            var rv = struct_get(base, name.copy())
+            if rv.kind == K_STRUCT and len(rv.present_fields) == 0:
+                return v_bottom("required field missing: " + name)
+            if rv.kind == K_TOP:
+                return v_bottom("required field missing: " + name)
         if struct_has(base, name):
             return struct_get(base, name)
         return v_bottom("undefined field: " + name)
@@ -1700,12 +1743,16 @@ def _eval_comp_rec(
     if clause.kind == F_IF:
         var cv = eval_expr(clause.cond.copy(), env.copy())
         if cv.kind == K_BOTTOM:
+            if _is_temporal_bottom(cv.copy()):
+                return v_top()
             return cv.copy()
         if cv.kind == K_BOOL and cv.b:
             return _eval_comp_rec(
                 clauses.copy(), idx + 1, body.copy(), env.copy(), out
             ).copy()
-        return v_top()
+        if cv.kind == K_BOOL:
+            return v_top()
+        return v_bottom("incomplete bool: " + describe(cv.copy()))
     var r = _comp_scopes(clause.copy(), env.copy())
     if not r[0]:
         return r[2].copy()
@@ -1837,14 +1884,25 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
                     struct_set(
                         st,
                         "_",
-                        v_bottom("non-concrete computed label: " + describe(lv.copy())),
+                        v_bottom(
+                            "key value of dynamic field must be concrete, found "
+                            + describe(lv.copy())
+                        ),
                     )
                     return True
             elif lv.kind == K_INT:
                 struct_set(st, "_", v_bottom("integer fields not supported"))
                 return True
             else:
-                fname = describe(lv.copy())
+                struct_set(
+                    st,
+                    "_",
+                    v_bottom(
+                        "key value of dynamic field must be concrete, found "
+                        + describe(lv.copy())
+                    ),
+                )
+                return True
         if f.optional:
             struct_add_optional(st, fname)
         if f.required:
@@ -1923,6 +1981,8 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
     if f.kind == F_IF:
         var c = eval_expr(f.cond.copy(), env.copy())
         if c.kind == K_BOTTOM:
+            if _is_temporal_bottom(c.copy()):
+                return False
             struct_set(st, "_", _cycle_wrap(c.copy(), env.copy()))
             return True
         if c.kind == K_BOOL:
@@ -1934,7 +1994,8 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
                 if _apply_field(st, bf.copy(), env.copy()):
                     changed = True
             return changed
-        return False
+        struct_set(st, "_", v_bottom("incomplete bool: " + describe(c.copy())))
+        return True
     if f.kind == F_FOR:
         var r = _comp_scopes(f.copy(), env.copy())
         if not r[0]:

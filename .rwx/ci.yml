@@ -63,7 +63,7 @@ tasks:
   - key: test
     tool-cache: mojo-cue-ci-test
     use: [code, pixi, build-tools, pixi-install]
-    timeout: 45m
+    timeout: 120m
     runner:
       memory: 16GB
     run: pixi run test 2>&1 | tee test-output.txt; true

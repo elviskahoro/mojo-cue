@@ -1739,7 +1739,9 @@ def value_errors(v: Value, path: String) raises -> List[String]:
             if not struct_has(v, name):
                 out.append(path + "." + name + ": required field missing")
         for name in v.names:
-            var child_path = name if path == "" else path + "." + name
+            var child_path = path
+            if name != "_":
+                child_path = name if path == "" else path + "." + name
             var errs = value_errors(v.vals[name].copy(), child_path)
             for e in errs:
                 out.append(e.copy())

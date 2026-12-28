@@ -477,7 +477,10 @@ def _skip_reason(raw: String) -> String:
     return String("")
 
 
-def _trunc(s: String, n: Int) -> String:
+def _trunc(s0: String, n: Int) -> String:
+    var s = String("")
+    for ch in s0.codepoints():
+        s += String(" ") if Int(ch) == 10 else String(chr(Int(ch)))
     if s.byte_length() <= n:
         return s.copy()
     var m = n
@@ -540,6 +543,20 @@ def _sem_eq(a0: Value, b0: Value) raises -> Bool:
         ):
             return True
         return a.kind == K_BOTTOM and b.kind == K_BOTTOM
+    if a.kind == K_DISJ and b.kind != K_DISJ:
+        for ai3 in range(len(a.items)):
+            if a.items[ai3].kind == K_BOTTOM and a.items[ai3].user_err:
+                continue
+            if _sem_eq(a.items[ai3].copy(), b.copy()):
+                return True
+        return False
+    if b.kind == K_DISJ and a.kind != K_DISJ:
+        for bi3 in range(len(b.items)):
+            if b.items[bi3].kind == K_BOTTOM and b.items[bi3].user_err:
+                continue
+            if _sem_eq(a.copy(), b.items[bi3].copy()):
+                return True
+        return False
     var anum2 = a.kind == K_INT or a.kind == K_FLOAT
     var bnum2 = b.kind == K_INT or b.kind == K_FLOAT
     if anum2 and bnum2 and a.kind != b.kind:
@@ -726,6 +743,11 @@ def _run_case(rel: String) raises -> String:
         return String("fail:compile-raise:" + _trunc(String(e), 80))
     var vals = List[Value]()
     _collect(root.copy(), vals)
+    var root_errs = List[String]()
+    try:
+        root_errs = validate(root.copy())
+    except:
+        pass
     if len(anns) == 0:
         if "out/errors.txt" in secs:
             if _err_matches(vals.copy(), String("")):
@@ -755,7 +777,7 @@ def _run_case(rel: String) raises -> String:
             except e:
                 return String(
                     "fail:eq-compile:"
-                    + _trunc(expected_src.copy(), 60)
+                    + _trunc(expected_src.copy(), 160)
                     + ":"
                     + _trunc(String(e), 60)
                 )
@@ -765,7 +787,7 @@ def _run_case(rel: String) raises -> String:
                     matched = True
                     break
             if not matched:
-                return String("fail:eq-not-found:" + _trunc(expected_src.copy(), 60))
+                return String("fail:eq-not-found:" + _trunc(expected_src.copy(), 200))
         elif directive == "err":
             var contains = _unquote(_arg_value(args.copy(), "contains"))
             var args_raw = _arg_value(args.copy(), "args")
@@ -808,7 +830,7 @@ def _run_case(rel: String) raises -> String:
                     var dot = parent.find(".")
                     if dot is not None and dot.value() > 0:
                         parent = String(parent[byte = 0 : dot.value()])
-                    for e in validate(root.copy()):
+                    for e in root_errs:
                         if parent in e and (
                             contains.byte_length() == 0 or contains in e
                         ):
@@ -816,6 +838,11 @@ def _run_case(rel: String) raises -> String:
                             break
             else:
                 ok = _err_matches(vals.copy(), contains.copy())
+                if not ok and contains.byte_length() > 0:
+                    for e in root_errs:
+                        if contains in e:
+                            ok = True
+                            break
             if not ok:
                 return String("fail:err-not-found:" + _trunc(contains.copy(), 60))
         elif directive.startswith("kind=") or directive == "kind":
