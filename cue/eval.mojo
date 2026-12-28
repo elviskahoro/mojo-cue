@@ -2214,6 +2214,10 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
         if pending_disj.kind != K_TOP:
             next_st = unify(next_st.copy(), pending_disj.copy())
         _refresh_embeds(next_st, local.copy())
+        if _node_count_over(next_st.copy(), 2000):
+            st = next_st.copy()
+            lets = next_lets.copy()
+            break
         var same_st = _fingerprint(next_st.copy()) == _fingerprint(st.copy())
         var same_lets = len(next_lets) == len(lets)
         if same_lets:

@@ -1259,6 +1259,48 @@ def _scalar_of(v_in: Value) -> Value:
     return v.copy()
 
 
+def _nodes_over(v: Value, budget: Int) raises -> Bool:
+    var stack = List[Value]()
+    stack.append(v.copy())
+    var count = 0
+    while len(stack) > 0:
+        var cur = stack.pop()
+        count += 1
+        if count > budget:
+            return True
+        if cur.kind == K_STRUCT:
+            for nm in cur.names:
+                stack.append(cur.vals[nm].copy())
+            for pv in cur.pat_vals:
+                stack.append(pv.copy())
+            for ev in cur.embed_vals:
+                stack.append(ev.copy())
+        elif cur.kind == K_LIST or cur.kind == K_DISJ:
+            for it in cur.items:
+                stack.append(it.copy())
+    return False
+
+
+def _contains_nested_disj(v: Value, depth: Int) raises -> Bool:
+    if v.kind == K_DISJ and depth > 0:
+        return True
+    if v.kind == K_STRUCT:
+        for nm in v.names:
+            if _contains_nested_disj(v.vals[nm].copy(), depth + 1):
+                return True
+        for pv in v.pat_vals:
+            if _contains_nested_disj(pv.copy(), depth + 1):
+                return True
+        for ev in v.embed_vals:
+            if _contains_nested_disj(ev.copy(), depth + 1):
+                return True
+    elif v.kind == K_LIST or v.kind == K_DISJ:
+        for it in v.items:
+            if _contains_nested_disj(it.copy(), depth + 1):
+                return True
+    return False
+
+
 def _unify_main(a_in: Value, b_in: Value) raises -> Value:
     var a = a_in.copy()
     var b = b_in.copy()
@@ -1404,6 +1446,10 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
             + detail.copy()
         )
     if a.kind == K_DISJ or b.kind == K_DISJ:
+        if (_nodes_over(a.copy(), 250) and _contains_nested_disj(a.copy(), 0)) or (
+            _nodes_over(b.copy(), 250) and _contains_nested_disj(b.copy(), 0)
+        ):
+            return v_bottom("structural cycle detected")
         var ao = List[Value]()
         var bo = List[Value]()
         if a.kind == K_DISJ:
