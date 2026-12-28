@@ -92,11 +92,12 @@ def _compact(v: Value) raises -> String:
             var apos = rest.find(" and ")
             if apos is not None:
                 var ai = apos.value()
-                return (
-                    String(rest[byte=0:ai])
-                    + " & "
-                    + String(rest[byte = ai + 5 : rest.byte_length()])
-                )
+                var tail = String(rest[byte = ai + 5 : rest.byte_length()])
+                if tail.find("(mismatched types") is not None:
+                    return String(rest[byte=0:ai]) + " & " + tail.copy()
+                # Same-kind scalar conflicts report reversed ("b and a");
+                # Go renders the conjuncts in source order ("a & b").
+                return tail.copy() + " & " + String(rest[byte=0:ai])
         return "_|_"
     if v.kind == K_DISJ:
         for it2 in v.items:
@@ -352,7 +353,16 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
     if e.kind == E_BOTTOMLIT:
         return v_bottom("explicit error (_|_ literal) in source")
     if e.kind == E_IDENT:
-        return lookup(e.sval, env)
+        var hit = lookup(e.sval, env)
+        if hit.kind == K_STRUCT and len(hit.src_exprs) > 0:
+            var has_prev = False
+            for sc0 in env:
+                if "__cue_prev__" in sc0:
+                    has_prev = True
+                    break
+            if has_prev:
+                return eval_expr(hit.src_exprs[0].copy(), env.copy())
+        return hit.copy()
     if e.kind == E_LIST:
         var items = List[Value]()
         var open_list = False
@@ -383,7 +393,10 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
     if e.kind == E_ALIAS:
         return eval_expr(e.children[0].copy(), env.copy())
     if e.kind == E_STRUCT:
-        return eval_struct(e.fields.copy(), env.copy())
+        var sv9 = eval_struct(e.fields.copy(), env.copy())
+        if sv9.kind == K_STRUCT and len(sv9.src_exprs) == 0:
+            sv9.src_exprs.append(e.copy())
+        return sv9.copy()
     if e.kind == E_DEFAULT:
         var v = eval_expr(e.children[0].copy(), env.copy())
         v.is_default = True
@@ -2174,6 +2187,7 @@ def _copy_struct_fields(mut dest: Value, src: Value):
     dest.pat_exprs = src.pat_exprs.copy()
     dest.pat_a1 = src.pat_a1.copy()
     dest.pat_a2 = src.pat_a2.copy()
+    dest.src_exprs = src.src_exprs.copy()
 
 
 def _set_field(mut st: Value, name: String, val: Value) raises -> Bool:
@@ -2690,6 +2704,9 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
                 ):
                     var u0 = unify(psc2[kk].copy(), scope[kk].copy())
                     psc2[kk] = u0.copy() if u0.kind != K_BOTTOM else scope[kk].copy()
+                elif kk in psc2:
+                    var u1 = unify(psc2[kk].copy(), scope[kk].copy())
+                    psc2[kk] = u1.copy() if u1.kind != K_BOTTOM else scope[kk].copy()
                 else:
                     psc2[kk] = scope[kk].copy()
             scope = psc2.copy()
@@ -2733,7 +2750,17 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
                 else:
                     _ = _apply_field(next_st, f.copy(), local.copy())
             else:
-                _ = _apply_field(next_st, f.copy(), local.copy())
+                var env4 = local.copy()
+                if (
+                    f.kind == F_FIELD
+                    and f.label_expr.kind == E_NULL
+                    and f.name in st.vals
+                    and st.vals[f.name].kind == K_STRUCT
+                ):
+                    var psc9 = Dict[String, Value]()
+                    psc9["__cue_prev__"] = st.vals[f.name].copy()
+                    env4 = _env_with(local.copy(), psc9.copy())
+                _ = _apply_field(next_st, f.copy(), env4.copy())
                 if (
                     f.kind == F_FIELD
                     and f.label_expr.kind != E_NULL

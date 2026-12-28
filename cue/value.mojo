@@ -55,6 +55,7 @@ struct Value(Copyable, Movable):
     var embed_vals: List[Value]  # embedded scalar conjuncts (structs)
     var embed_exprs: List[Expr]  # embedded scalar exprs, re-evaled per fixpoint
     var closed_names: List[String]  # fields allowed by closed embeds (origins)
+    var src_exprs: List[Expr]  # struct-literal exprs producing this value
 
     def __init__(out self, kind: Int):
         self.kind = kind
@@ -88,6 +89,7 @@ struct Value(Copyable, Movable):
         self.embed_vals = List[Value]()
         self.embed_exprs = List[Expr]()
         self.closed_names = List[String]()
+        self.src_exprs = List[Expr]()
 
     # --- cue-py Value API mirror ---
     def unify(self, other: Value) raises -> Value:

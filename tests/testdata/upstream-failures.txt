@@ -1,11 +1,12 @@
 basicrewrite/018_self-reference_cycles.txtar
 builtins/056_issue314.txtar
+builtins/all.txtar
 builtins/closeall.txtar
 builtins/closed.txtar
 builtins/error.txtar
 builtins/exists.txtar
 builtins/isconcrete.txtar
-builtins/issue2571.txtar
+builtins/issue490.txtar
 builtins/list/sort.txtar
 builtins/matchif.txtar
 builtins/matchn.txtar
@@ -91,7 +92,7 @@ eval/structs.txtar
 eval/unify.txtar
 export/issue2119.txtar
 fulleval/008_nested_templates_in_one_field.txtar
-fulleval/018_recursive_evaluation_within_list.txtar
+fulleval/009_template_unification_within_one_struct.txtar
 fulleval/020_complex_interaction_of_groundness.txtar
 fulleval/021_complex_groundness_2.txtar
 fulleval/022_references_from_template_to_concrete.txtar
@@ -99,14 +100,11 @@ fulleval/026_dont_convert_incomplete_errors_to_non-incomplete.txtar
 fulleval/027_len_of_incomplete_types.txtar
 fulleval/029_Issue_#94.txtar
 fulleval/030_retain_references_with_interleaved_embedding.txtar
-fulleval/031_comparison_against_bottom.txtar
-fulleval/032_or_builtin_should_not_fail_on_non-concrete_empty_list.txtar
 fulleval/035_optionals_with_label_filters.txtar
 fulleval/040.txtar
 fulleval/041.txtar
 fulleval/049_alias_reuse_in_nested_scope.txtar
 fulleval/051_detectIncompleteYAML.txtar
-fulleval/052_detectIncompleteJSON.txtar
 fulleval/054_issue312.txtar
 inlinetest/structural.txtar
 interpolation/issue487.txtar

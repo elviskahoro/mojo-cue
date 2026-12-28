@@ -813,12 +813,12 @@ def _exp_seed(secs: Dict[String, String]) raises -> String:
         for line in _split_lines(text):
             var t = String(line.strip())
             if t.find("version:") is not None:
-                var vi = t.find("\"v0.")
+                var vi = t.find('"v0.')
                 if vi is not None:
                     var j = vi.value() + 4
                     var minor = String("")
                     while j < t.byte_length():
-                        var ch = String(t[byte=j : j + 1])
+                        var ch = String(t[byte = j : j + 1])
                         if ch == ".":
                             break
                         minor += ch
