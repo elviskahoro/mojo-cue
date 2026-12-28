@@ -62,6 +62,7 @@ tasks:
     run: pixi install --locked
   - key: test-local
     tool-cache: mojo-cue-ci-test-local
+    filter: [cue, tests, scripts/test.sh, pixi.toml, pixi.lock]
     use: [code, pixi, build-tools, pixi-install]
     timeout: 20m
     runner:
@@ -69,6 +70,7 @@ tasks:
     run: SKIP_UPSTREAM=1 pixi run test
   - key: test-upstream-cycle
     tool-cache: mojo-cue-ci-test-upstream-cycle
+    filter: [cue, tests, scripts/test.sh, pixi.toml, pixi.lock]
     use: [code, pixi, build-tools, pixi-install]
     timeout: 60m
     runner:
@@ -76,6 +78,7 @@ tasks:
     run: SKIP_LOCAL=1 UPSTREAM_CATS="cycle" pixi run test
   - key: test-upstream-eval
     tool-cache: mojo-cue-ci-test-upstream-eval
+    filter: [cue, tests, scripts/test.sh, pixi.toml, pixi.lock]
     use: [code, pixi, build-tools, pixi-install]
     timeout: 60m
     runner:
@@ -83,6 +86,7 @@ tasks:
     run: SKIP_LOCAL=1 UPSTREAM_CATS="eval" pixi run test
   - key: test-upstream-defs-comp
     tool-cache: mojo-cue-ci-test-upstream-defs-comp
+    filter: [cue, tests, scripts/test.sh, pixi.toml, pixi.lock]
     use: [code, pixi, build-tools, pixi-install]
     timeout: 45m
     runner:
@@ -90,6 +94,7 @@ tasks:
     run: SKIP_LOCAL=1 UPSTREAM_CATS="definitions comprehensions" pixi run test
   - key: test-upstream-fulleval-resolve
     tool-cache: mojo-cue-ci-test-upstream-fulleval-resolve
+    filter: [cue, tests, scripts/test.sh, pixi.toml, pixi.lock]
     use: [code, pixi, build-tools, pixi-install]
     timeout: 45m
     runner:
@@ -97,6 +102,7 @@ tasks:
     run: SKIP_LOCAL=1 UPSTREAM_CATS="fulleval resolve" pixi run test
   - key: test-upstream-export-builtins-bench
     tool-cache: mojo-cue-ci-test-upstream-export-builtins-bench
+    filter: [cue, tests, scripts/test.sh, pixi.toml, pixi.lock]
     use: [code, pixi, build-tools, pixi-install]
     timeout: 45m
     runner:
@@ -104,6 +110,7 @@ tasks:
     run: SKIP_LOCAL=1 UPSTREAM_CATS="export builtins benchmarks" pixi run test
   - key: test-upstream-disj-misc
     tool-cache: mojo-cue-ci-test-upstream-disj-misc
+    filter: [cue, tests, scripts/test.sh, pixi.toml, pixi.lock]
     use: [code, pixi, build-tools, pixi-install]
     timeout: 30m
     runner:
@@ -111,6 +118,7 @@ tasks:
     run: SKIP_LOCAL=1 UPSTREAM_CATS="disjunctions basicrewrite references compile" pixi run test
   - key: test-upstream-rest
     tool-cache: mojo-cue-ci-test-upstream-rest
+    filter: [cue, tests, scripts/test.sh, pixi.toml, pixi.lock]
     use: [code, pixi, build-tools, pixi-install]
     timeout: 30m
     runner:
