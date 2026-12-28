@@ -565,6 +565,52 @@ def _hex_decode(text: String) raises -> String:
     return out.copy()
 
 
+def _yaml_scalar(v: Value) raises -> String:
+    if v.kind == K_STRING or v.kind == K_BYTES:
+        return v.s.copy()
+    if v.kind == K_INT:
+        return String(v.i)
+    if v.kind == K_FLOAT:
+        return String(v.f)
+    if v.kind == K_BOOL:
+        return "true" if v.b else "false"
+    if v.kind == K_NULL:
+        return "null"
+    return to_cue(v.copy())
+
+
+def _yaml_block(v: Value, indent: String) raises -> String:
+    if v.kind == K_LIST:
+        if len(v.items) == 0:
+            return indent + "[]\n"
+        var out = String("")
+        for it in v.items:
+            var iv = it.copy()
+            if iv.kind == K_LIST or iv.kind == K_STRUCT:
+                var sub = _yaml_block(iv.copy(), indent + "  ")
+                var nl = sub.find("\n")
+                if nl is not None and nl.value() > 0:
+                    out += indent + "- " + String(sub[byte = indent.byte_length() + 2 : nl.value()]) + "\n"
+                    out += String(sub[byte = nl.value() + 1 : sub.byte_length()])
+                else:
+                    out += indent + "-\n" + sub.copy()
+            else:
+                out += indent + "- " + _yaml_scalar(iv.copy()) + "\n"
+        return out.copy()
+    if v.kind == K_STRUCT:
+        if len(v.names) == 0:
+            return indent + "{}\n"
+        var out2 = String("")
+        for nm in v.names:
+            var fv = v.vals[nm].copy()
+            if fv.kind == K_LIST or fv.kind == K_STRUCT:
+                out2 += indent + nm + ":\n" + _yaml_block(fv.copy(), indent + "  ")
+            else:
+                out2 += indent + nm + ": " + _yaml_scalar(fv.copy()) + "\n"
+        return out2.copy()
+    return indent + _yaml_scalar(v.copy()) + "\n"
+
+
 def eval_stdlib_func(name: String, args: List[Value]) raises -> Value:
     if name == "error":
         if len(args) == 0:
@@ -1171,7 +1217,7 @@ def eval_stdlib_func(name: String, args: List[Value]) raises -> Value:
     if name == "encoding/yaml.Marshal":
         var v = _arg(args.copy(), 0, name.copy())
         try:
-            return v_bytes(to_json(v.copy()))
+            return v_bytes(_yaml_block(v.copy(), ""))
         except e:
             return v_bottom(String(e))
     if name == "encoding/yaml.Unmarshal":
