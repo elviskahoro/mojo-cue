@@ -83,6 +83,20 @@ def _compact(v: Value) raises -> String:
             joined8 += parts7[pi6]
         return "[" + joined8.copy() + "]"
     if v.kind == K_BOTTOM:
+        var cp = String("conflicting values ")
+        var cpos = v.err.find(cp)
+        if cpos is not None:
+            var rest = String(
+                v.err[byte = cpos.value() + cp.byte_length() : v.err.byte_length()]
+            )
+            var apos = rest.find(" and ")
+            if apos is not None:
+                var ai = apos.value()
+                return (
+                    String(rest[byte=0:ai])
+                    + " & "
+                    + String(rest[byte = ai + 5 : rest.byte_length()])
+                )
         return "_|_"
     if v.kind == K_DISJ:
         for it2 in v.items:
@@ -195,7 +209,34 @@ def lookup(name: String, env: Env) raises -> Value:
         if name in scope:
             return scope[name].copy()
         i -= 1
+    if _is_callable_builtin(name):
+        return v_func(name.copy())
     return v_bottom("undefined identifier: " + name)
+
+
+def _is_callable_builtin(name: String) -> Bool:
+    var builtins = List[String]()
+    builtins.append("len")
+    builtins.append("close")
+    builtins.append("__closeAll")
+    builtins.append("and")
+    builtins.append("or")
+    builtins.append("not")
+    builtins.append("div")
+    builtins.append("mod")
+    builtins.append("quo")
+    builtins.append("rem")
+    builtins.append("isConcrete")
+    builtins.append("isValid")
+    builtins.append("error")
+    builtins.append("exists")
+    builtins.append("countN")
+    builtins.append("matchN")
+    builtins.append("matchIf")
+    for b in builtins:
+        if name == b:
+            return True
+    return False
 
 
 def _is_kind_name(name: String) -> Bool:
@@ -272,7 +313,7 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
             else:
                 return v_bottom(
                     "invalid interpolation: cannot use "
-                    + to_cue(pv.copy())
+                    + _compact(pv.copy())
                     + " (type "
                     + kind_name(pv.kind)
                     + ") as type (bool|string|bytes|number)"
@@ -494,7 +535,48 @@ def _merge_disj(lhs: Value, rhs: Value) raises -> Value:
         has_rhs_def = True
         rhs_def_cue = to_cue(rhs.copy())
     var def_idx = -1
-    if has_lhs_def or has_rhs_def:
+    var marked_cues = List[String]()
+    for oi9 in range(len(opts)):
+        if opts[oi9].kind != K_BOTTOM and opts[oi9].is_default:
+            var mc = to_cue(opts[oi9].copy())
+            if mc not in marked_cues:
+                marked_cues.append(mc.copy())
+    var depth1_cues = List[String]()
+    for opv in [lhs.copy(), rhs.copy()]:
+        if opv.kind == K_DISJ:
+            if opv.is_default:
+                if opv.default_idx >= 0 and opv.default_idx < len(opv.items):
+                    var dc = to_cue(opv.items[opv.default_idx].copy())
+                    if dc not in depth1_cues:
+                        depth1_cues.append(dc.copy())
+                else:
+                    for alt in opv.items:
+                        if alt.kind != K_BOTTOM:
+                            var ac = to_cue(alt.copy())
+                            if ac not in depth1_cues:
+                                depth1_cues.append(ac.copy())
+            elif opv.default_idx >= 0 and opv.default_idx < len(opv.items):
+                var dc2 = to_cue(opv.items[opv.default_idx].copy())
+                if dc2 not in marked_cues:
+                    marked_cues.append(dc2.copy())
+        elif opv.is_default:
+            var sc = to_cue(opv.copy())
+            if sc not in depth1_cues:
+                depth1_cues.append(sc.copy())
+    var final_cues = depth1_cues.copy()
+    if len(final_cues) == 0:
+        final_cues = marked_cues.copy()
+    for oi9 in range(len(opts)):
+        if opts[oi9].kind != K_BOTTOM:
+            opts[oi9].is_default = to_cue(opts[oi9].copy()) in final_cues
+    if len(final_cues) > 1:
+        def_idx = -1
+    elif len(final_cues) == 1:
+        for i in range(len(opts)):
+            if opts[i].kind != K_BOTTOM and to_cue(opts[i].copy()) == final_cues[0]:
+                def_idx = i
+                break
+    elif has_lhs_def or has_rhs_def:
         var want = lhs_def_cue.copy() if has_lhs_def else rhs_def_cue.copy()
         for i in range(len(opts)):
             if opts[i].kind != K_BOTTOM and to_cue(opts[i].copy()) == want:
@@ -1233,6 +1315,26 @@ def _eval_exists(e0: Expr, env: Env) raises -> Value:
 
 def _eval_call(e: Expr, env: Env) raises -> Value:
     var name = e.sval
+    if name.byte_length() > 0:
+        var lv0 = lookup(name.copy(), env.copy())
+        if lv0.kind == K_FUNC and lv0.s != name:
+            var fargs0 = List[Value]()
+            for aexpr0 in e.args:
+                var av0 = eval_expr(aexpr0.copy(), env.copy())
+                if av0.kind == K_BOTTOM:
+                    return _cycle_wrap(av0.copy(), env.copy())
+                if av0.kind == K_TOP:
+                    var anm0 = "_"
+                    if aexpr0.kind == E_IDENT:
+                        anm0 = aexpr0.sval.copy()
+                    return v_bottom("undefined identifier: " + anm0.copy())
+                fargs0.append(_barg_from(av0.copy()))
+            var fake = e.copy()
+            fake.sval = lv0.s.copy()
+            if lv0.s == "len":
+                var lvres = _eval_call(fake.copy(), env.copy())
+                return lvres.copy()
+            return eval_stdlib_func(lv0.s.copy(), fargs0.copy())
     if name.byte_length() == 0:
         var callee = eval_expr(e.children[0].copy(), env.copy())
         if callee.kind == K_BOTTOM:
@@ -1258,6 +1360,10 @@ def _eval_call(e: Expr, env: Env) raises -> Value:
                     anm = aexpr.sval.copy()
                 return v_bottom("undefined identifier: " + anm.copy())
             fargs.append(_barg_from(av.copy()))
+        if _is_callable_builtin(callee.s.copy()):
+            var fake2 = e.copy()
+            fake2.sval = callee.s.copy()
+            return _eval_call(fake2.copy(), env.copy()).copy()
         return eval_stdlib_func(callee.s.copy(), fargs.copy())
     if name == "error":
         if len(e.args) != 1:

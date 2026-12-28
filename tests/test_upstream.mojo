@@ -706,6 +706,54 @@ def _progress(rel: String):
         pass
 
 
+def _strip_dollar_tags(src0: String) -> String:
+    var out = String("")
+    var i = 0
+    var n = src0.byte_length()
+    while i < n:
+        var ch = String(src0[byte = i : i + 1])
+        if ch == "$" and i + 1 < n:
+            var j = i + 1
+            var isident = True
+            var cj = String(src0[byte = j : j + 1])
+            var cb = Int(src0.as_bytes()[j])
+            if not ((cb >= 65 and cb <= 90) or (cb >= 97 and cb <= 122) or cb == 95):
+                isident = False
+            if isident:
+                while j < n:
+                    var db = Int(src0.as_bytes()[j])
+                    if (
+                        (db >= 65 and db <= 90)
+                        or (db >= 97 and db <= 122)
+                        or (db >= 48 and db <= 57)
+                        or db == 95
+                    ):
+                        j += 1
+                    else:
+                        break
+                i = j
+                continue
+        out += ch
+        i += 1
+    return out.copy()
+
+
+def _expected_imports(src: String) -> String:
+    var pkgs = List[String]()
+    pkgs.append("list")
+    pkgs.append("strings")
+    pkgs.append("struct")
+    pkgs.append("math")
+    pkgs.append("net")
+    pkgs.append("regexp")
+    pkgs.append("reflect")
+    var pre = String("")
+    for p in pkgs:
+        if (p + ".") in src:
+            pre += 'import "' + p + '"\n'
+    return pre + src.copy()
+
+
 def _run_case(rel: String) raises -> String:
     # Returns "pass", "skip:<reason>", or "fail:<reason>".
     var text = _read("tests/testdata/upstream/" + rel)
@@ -766,14 +814,16 @@ def _run_case(rel: String) raises -> String:
         if directive == "eq":
             if len(args) < 2:
                 continue
-            var expected_src = _strip_at_test(String(args[1].strip()))
+            var expected_src = _strip_dollar_tags(
+                _strip_at_test(String(args[1].strip()))
+            )
             if expected_src == "_|_":
                 if _err_matches(vals.copy(), String("")):
                     continue
                 return String("fail:eq-bottom-not-found")
             var expected = Value(0)
             try:
-                expected = ctx.compile(expected_src.copy())
+                expected = ctx.compile(_expected_imports(expected_src.copy()))
             except e:
                 return String(
                     "fail:eq-compile:"
