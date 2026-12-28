@@ -595,6 +595,38 @@ def _sem_eq(a0: Value, b0: Value) raises -> Bool:
                 return False
         return True
     if a.kind == K_DISJ:
+        var a_items = List[Value]()
+        var a_def2 = -1
+        for ai2 in range(len(a.items)):
+            if a.items[ai2].kind == K_BOTTOM and a.items[ai2].user_err:
+                continue
+            if ai2 == a.default_idx:
+                a_def2 = len(a_items)
+            a_items.append(a.items[ai2].copy())
+        var b_items = List[Value]()
+        var b_def2 = -1
+        for bi2 in range(len(b.items)):
+            if b.items[bi2].kind == K_BOTTOM and b.items[bi2].user_err:
+                continue
+            if bi2 == b.default_idx:
+                b_def2 = len(b_items)
+            b_items.append(b.items[bi2].copy())
+        if len(a_items) != len(b_items):
+            return False
+        for bo2 in b_items:
+            var found2 = False
+            for ao2 in a_items:
+                if _sem_eq(ao2.copy(), bo2.copy()):
+                    found2 = True
+                    break
+            if not found2:
+                return False
+        if b_def2 >= 0:
+            if a_def2 < 0 or a_def2 >= len(a_items):
+                return False
+            return _sem_eq(a_items[a_def2].copy(), b_items[b_def2].copy())
+        return a_def2 < 0
+    if a.kind == K_DISJ:
         if len(a.items) != len(b.items):
             return False
         for bo in b.items:

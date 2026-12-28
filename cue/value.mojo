@@ -963,10 +963,8 @@ def _unify_structs(a: Value, b: Value, partial: Bool = False) raises -> Value:
         if _name_in(b.names, name):
             var u = unify(a.vals[name].copy(), b.vals[name].copy())
             if u.kind == K_BOTTOM:
-                if partial:
-                    struct_set(out, name, v_bottom("field '" + name + "': " + u.err))
-                    continue
-                return v_bottom("field '" + name + "': " + u.err)
+                struct_set(out, name, v_bottom("field '" + name + "': " + u.err))
+                continue
             struct_set(out, name, u)
         else:
             if b.closed and not a.closed and not _closed_allows(b.copy(), name):
@@ -1012,10 +1010,6 @@ def _unify_structs(a: Value, b: Value, partial: Bool = False) raises -> Value:
         )
         out.pat_closed[idx2] = b.pat_closed[pi]
     _ = apply_patterns(out)
-    if not partial:
-        for name in out.names:
-            if out.vals[name].kind == K_BOTTOM:
-                return out.vals[name].copy()
     return out.copy()
 
 
