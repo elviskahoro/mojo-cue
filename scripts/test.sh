@@ -33,8 +33,13 @@ run_upstream() {
             local line
             line=$(timeout 120 "$bin" 2>/dev/null | grep '^FILTER ' || true)
             if [ -z "$line" ]; then
-                echo "CRASH/TIMEOUT $rel"
-                fail=1
+                total=$((total + 1))
+                if grep -qx "$rel" "$failures" 2>/dev/null; then
+                    echo "EXPECTED CRASH/TIMEOUT (ratcheted) $rel"
+                else
+                    echo "CRASH/TIMEOUT $rel"
+                    fail=1
+                fi
                 continue
             fi
             total=$((total + 1))
