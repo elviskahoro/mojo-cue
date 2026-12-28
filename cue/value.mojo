@@ -1728,8 +1728,12 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
                     if not seen:
                         pair_errs.append(u.err.copy())
                 if u.kind != K_BOTTOM:
-                    var a_def_alt = (a.kind == K_DISJ and a.default_idx == ao_idx[i]) or ao[i].is_default
-                    var b_def_alt = (b.kind == K_DISJ and b.default_idx == bo_idx[j]) or bo[j].is_default
+                    var a_def_alt = (
+                        a.kind == K_DISJ and a.default_idx == ao_idx[i]
+                    ) or ao[i].is_default
+                    var b_def_alt = (
+                        b.kind == K_DISJ and b.default_idx == bo_idx[j]
+                    ) or bo[j].is_default
                     if a_def_alt:
                         a_surv = True
                         if def_a < 0:
