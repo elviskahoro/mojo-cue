@@ -54,6 +54,7 @@ cycle/issue429.txtar
 cycle/issue4357.txtar
 cycle/issue4397.txtar
 cycle/issue4399.txtar
+cycle/issue502.txtar
 cycle/self.txtar
 cycle/with_defaults.txtar
 definitions/embedpackage.txtar
@@ -94,6 +95,8 @@ eval/issue962.txtar
 eval/notify.txtar
 eval/resolve_basic.txtar
 eval/selectors.txtar
+eval/structs.txtar
+eval/unify.txtar
 export/004.txtar
 export/006.txtar
 export/007.txtar

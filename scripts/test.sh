@@ -73,7 +73,7 @@ fi
 
 if [ "${SKIP_UPSTREAM:-}" = "1" ]; then
     want=$(sed 's|/.*||' tests/testdata/upstream/manifest.txt | sort -u)
-    have=$(cat scripts/upstream-cats.txt)
+    have=$(sort -u scripts/upstream-cats.txt)
     if [ "$want" != "$have" ]; then
         echo "ERROR: scripts/upstream-cats.txt out of sync with manifest categories"
         fail=1
