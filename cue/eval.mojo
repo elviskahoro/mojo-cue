@@ -257,7 +257,26 @@ def _is_kind_name(name: String) -> Bool:
     return False
 
 
+def _depth_of(env: Env) raises -> Int:
+    for i in range(len(env) - 1, -1, -1):
+        if "__cue_depth__" in env[i]:
+            return env[i]["__cue_depth__"].i
+    return 0
+
+
 def eval_expr(e: Expr, env: Env) raises -> Value:
+    # Recursion guard: self-referential lets (let R = self ...) can cycle
+    # through ident/selection eval forever; bottom instead of overflowing
+    # the stack. Depth rides in a dedicated env scope.
+    var d = _depth_of(env.copy()) + 1
+    if d > 600:
+        return v_bottom("structural cycle detected")
+    var sc = Dict[String, Value]()
+    sc["__cue_depth__"] = v_int(d)
+    return _eval_expr_inner(e.copy(), _env_with(env.copy(), sc.copy()))
+
+
+def _eval_expr_inner(e: Expr, env: Env) raises -> Value:
     if e.kind == E_INT:
         return v_int(e.ival)
     if e.kind == E_FLOAT:

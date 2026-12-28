@@ -51,6 +51,8 @@ run_upstream() {
         echo "SHARD-DONE $cat $total/$expected_cat cases"
         if [ "$total" != "$expected_cat" ]; then
             echo "ERROR: shard $cat reported $total/$expected_cat cases (crash or timeout?)"
+            comm -23 <(grep "^$cat/" "$manifest" | sort) \
+                <(awk '{print $2}' "$verdicts" | sort) | sed 's/^/MISSING /'
             fail=1
         fi
     done
