@@ -51,10 +51,59 @@ tasks:
       - packages/mojo-cue/pixi.lock
     tool-cache: mojo-cue-ci-pixi-install
     run: cd packages/mojo-cue && pixi install --locked
-  - key: test
-    tool-cache: mojo-cue-ci-test
+  - key: test-local
+    tool-cache: mojo-cue-ci-test-local
     use: [code, pixi, build-tools, pixi-install]
-    timeout: 120m
+    timeout: 20m
     runner:
-      memory: 16GB
-    run: cd packages/mojo-cue && pixi run test 2>&1 | tee test-output.txt; true
+      memory: 8GB
+    run: cd packages/mojo-cue && SKIP_UPSTREAM=1 pixi run test
+  - key: test-upstream-cycle
+    tool-cache: mojo-cue-ci-test-upstream-cycle
+    use: [code, pixi, build-tools, pixi-install]
+    timeout: 60m
+    runner:
+      memory: 8GB
+    run: cd packages/mojo-cue && SKIP_LOCAL=1 UPSTREAM_CATS="cycle" pixi run test
+  - key: test-upstream-eval
+    tool-cache: mojo-cue-ci-test-upstream-eval
+    use: [code, pixi, build-tools, pixi-install]
+    timeout: 60m
+    runner:
+      memory: 8GB
+    run: cd packages/mojo-cue && SKIP_LOCAL=1 UPSTREAM_CATS="eval" pixi run test
+  - key: test-upstream-defs-comp
+    tool-cache: mojo-cue-ci-test-upstream-defs-comp
+    use: [code, pixi, build-tools, pixi-install]
+    timeout: 45m
+    runner:
+      memory: 8GB
+    run: cd packages/mojo-cue && SKIP_LOCAL=1 UPSTREAM_CATS="definitions comprehensions" pixi run test
+  - key: test-upstream-fulleval-resolve
+    tool-cache: mojo-cue-ci-test-upstream-fulleval-resolve
+    use: [code, pixi, build-tools, pixi-install]
+    timeout: 45m
+    runner:
+      memory: 8GB
+    run: cd packages/mojo-cue && SKIP_LOCAL=1 UPSTREAM_CATS="fulleval resolve" pixi run test
+  - key: test-upstream-export-builtins-bench
+    tool-cache: mojo-cue-ci-test-upstream-export-builtins-bench
+    use: [code, pixi, build-tools, pixi-install]
+    timeout: 45m
+    runner:
+      memory: 8GB
+    run: cd packages/mojo-cue && SKIP_LOCAL=1 UPSTREAM_CATS="export builtins benchmarks" pixi run test
+  - key: test-upstream-disj-misc
+    tool-cache: mojo-cue-ci-test-upstream-disj-misc
+    use: [code, pixi, build-tools, pixi-install]
+    timeout: 30m
+    runner:
+      memory: 8GB
+    run: cd packages/mojo-cue && SKIP_LOCAL=1 UPSTREAM_CATS="disjunctions basicrewrite references compile" pixi run test
+  - key: test-upstream-rest
+    tool-cache: mojo-cue-ci-test-upstream-rest
+    use: [code, pixi, build-tools, pixi-install]
+    timeout: 30m
+    runner:
+      memory: 8GB
+    run: cd packages/mojo-cue && SKIP_LOCAL=1 UPSTREAM_CATS="interpolation inlinetest lists functions scalars packages choosedefault" pixi run test

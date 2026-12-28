@@ -1,27 +1,38 @@
 #!/usr/bin/env bash
 # Run tests/test_*.mojo with `mojo run`; package root (cue/) is on the include path.
-# test_upstream.mojo is sharded by corpus category (one process per category)
-# because a single process over the whole corpus grows memory until OOM.
+# test_upstream.mojo is built once and sharded by corpus category (one process
+# per category) because a single process over the whole corpus grows memory
+# until OOM. CI runs shards as parallel RWX tasks via UPSTREAM_CATS.
+#   SKIP_UPSTREAM=1   local suites only
+#   SKIP_LOCAL=1      upstream shards only
+#   UPSTREAM_CATS="cycle eval"   restrict shards to these categories
 set -uo pipefail
 shopt -s nullglob
 fail=0
-for f in tests/test_*.mojo; do
-    echo "== $f"
-    if [ "$f" = "tests/test_upstream.mojo" ]; then
-        filter=tests/testdata/upstream-filter.txt
-        failures=tests/testdata/upstream-failures.txt
-        manifest=tests/testdata/upstream/manifest.txt
+
+run_upstream() {
+    local f=tests/test_upstream.mojo
+    local failures=tests/testdata/upstream-failures.txt
+    local manifest=tests/testdata/upstream/manifest.txt
+    local bin=/tmp/test_upstream_bin
+    if ! mojo build -I . "$f" -o "$bin" 2>/tmp/upstream-build.log; then
+        echo "ERROR: harness build failed"
+        cat /tmp/upstream-build.log
+        return 1
+    fi
+    local cats="${UPSTREAM_CATS:-$(sed 's|/.*||' "$manifest" | sort -u)}"
+    local filter=tests/testdata/upstream-filter.txt
+    for cat in $cats; do
+        grep "^$cat/" "$manifest" > "$filter"
+        local expected_cat
+        expected_cat=$(grep -c "^$cat/" "$manifest")
+        local verdicts
         verdicts=$(mktemp)
-        trap 'rm -f "$filter" "$verdicts"' EXIT
-        cats=$(sed 's|/.*||' "$manifest" | sort -u)
-        for cat in $cats; do
-            grep "^$cat/" "$manifest" > "$filter"
-            mojo run -I . "$f" 2>&1 | grep '^FILTER ' >> "$verdicts" || true
-        done
-        rm -f "$filter"
-        total=0
+        timeout 1200 "$bin" 2>&1 | grep '^FILTER ' > "$verdicts" || true
+        local total=0
         while IFS= read -r line; do
             total=$((total + 1))
+            local rel verdict
             rel=$(printf '%s' "$line" | awk '{print $2}')
             verdict=$(printf '%s' "$line" | cut -d' ' -f3-)
             if [ "${verdict%%:*}" = "pass" ]; then
@@ -36,14 +47,44 @@ for f in tests/test_*.mojo; do
                 fi
             fi
         done < "$verdicts"
-        expected=$(grep -c . "$manifest")
-        echo "upstream corpus sharded run done: $total/$expected cases"
-        if [ "$total" != "$expected" ]; then
-            echo "ERROR: harness did not report all manifest cases"
+        rm -f "$verdicts"
+        echo "SHARD-DONE $cat $total/$expected_cat cases"
+        if [ "$total" != "$expected_cat" ]; then
+            echo "ERROR: shard $cat reported $total/$expected_cat cases (crash or timeout?)"
             fail=1
         fi
-    else
+    done
+    rm -f "$filter"
+}
+
+if [ "${SKIP_LOCAL:-}" != "1" ]; then
+    for f in tests/test_*.mojo; do
+        if [ "$f" = "tests/test_upstream.mojo" ]; then
+            continue
+        fi
+        echo "== $f"
         mojo run -I . "$f" || fail=1
+    done
+fi
+
+if [ "${SKIP_UPSTREAM:-}" = "1" ]; then
+    want=$(sed 's|/.*||' tests/testdata/upstream/manifest.txt | sort -u)
+    have=$(cat scripts/upstream-cats.txt)
+    if [ "$want" != "$have" ]; then
+        echo "ERROR: scripts/upstream-cats.txt out of sync with manifest categories"
+        fail=1
     fi
-done
+    for c in $have; do
+        if ! grep -q "UPSTREAM_CATS=\"[^\"]*\\<$c\\>" .rwx/monorepo-ci.yml; then
+            echo "ERROR: category $c has no upstream CI task in .rwx/monorepo-ci.yml"
+            fail=1
+        fi
+    done
+fi
+
+if [ "${SKIP_UPSTREAM:-}" != "1" ]; then
+    echo "== tests/test_upstream.mojo"
+    run_upstream || fail=1
+fi
+
 exit $fail
