@@ -796,6 +796,20 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
         var ln = l.kind == K_INT or l.kind == K_FLOAT
         var rn = r.kind == K_INT or r.kind == K_FLOAT
         if not ln or not rn:
+            if l.kind == K_TOP or l.kind == K_KIND:
+                return v_bottom(
+                    "non-concrete value "
+                    + describe(l.copy())
+                    + " in operand to "
+                    + op
+                )
+            if r.kind == K_TOP or r.kind == K_KIND:
+                return v_bottom(
+                    "non-concrete value "
+                    + describe(r.copy())
+                    + " in operand to "
+                    + op
+                )
             return v_bottom(
                 "invalid operands "
                 + describe(l)
