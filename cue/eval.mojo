@@ -2658,9 +2658,7 @@ def import_env(ast: Expr) raises -> Env:
     return import_env_pkg(ast.copy(), Dict[String, String](), 0)
 
 
-def import_env_pkg(
-    ast: Expr, modules: Dict[String, String], depth: Int
-) raises -> Env:
+def import_env_pkg(ast: Expr, modules: Dict[String, String], depth: Int) raises -> Env:
     var scope = Dict[String, Value]()
     for f in ast.fields:
         if f.kind == F_IMPORT:

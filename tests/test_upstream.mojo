@@ -793,7 +793,7 @@ def _module_name_of(secs: Dict[String, String]) raises -> String:
     var text = secs["cue.mod/module.cue"]
     for line in _split_lines(text):
         var t = String(line.strip())
-        if t.byte_length() > 6 and String(t[byte = 0 : 6]) == "module":
+        if t.byte_length() > 6 and String(t[byte=0:6]) == "module":
             var qs = _quoted_in_line(t.copy())
             if len(qs) > 0:
                 return qs[0].copy()
@@ -825,7 +825,7 @@ def _run_case(rel: String) raises -> String:
                 var pkgname = String("")
                 for pline in _split_lines(secs[name]):
                     var pt = String(pline.strip())
-                    if pt.byte_length() > 8 and String(pt[byte = 0 : 8]) == "package ":
+                    if pt.byte_length() > 8 and String(pt[byte=0:8]) == "package ":
                         var rest2 = String(pt[byte = 8 : pt.byte_length()]).strip()
                         var nm2 = String("")
                         for ci in range(rest2.byte_length()):
@@ -871,7 +871,7 @@ def _run_case(rel: String) raises -> String:
         if imp not in registry:
             return String("skip:external-import:" + imp.copy())
     var skip_r = _skip_reason(raw.copy())
-    if skip_r.byte_length() > 0 and String(skip_r[byte = 0 : 20]) != "skip:external-import":
+    if skip_r.byte_length() > 0 and String(skip_r[byte=0:20]) != "skip:external-import":
         return skip_r.copy()
     if String(rel[byte=0:10]) == "benchmarks":
         return String("skip:benchmarks")
