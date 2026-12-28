@@ -76,6 +76,7 @@ if [ "${SKIP_UPSTREAM:-}" = "1" ]; then
     have=$(sort -u scripts/upstream-cats.txt)
     if [ "$want" != "$have" ]; then
         echo "ERROR: scripts/upstream-cats.txt out of sync with manifest categories"
+        diff <(printf '%s\n' "$want") <(printf '%s\n' "$have") || true
         fail=1
     fi
     for c in $have; do

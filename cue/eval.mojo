@@ -2626,6 +2626,7 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
         var next_lets = Dict[String, Value]()
         for name in lets:
             next_lets[name] = lets[name].copy()
+        var blown = False
         for f in fields:
             if f.kind == F_FIELD and f.is_let:
                 var nv = eval_expr(f.value.copy(), local.copy())
@@ -2661,6 +2662,16 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
                     var picked3 = _barg_from(lv2.copy())
                     if picked3.kind == K_STRING and picked3.s in next_st.vals:
                         next_lets[f.name.copy()] = next_st.vals[picked3.s].copy()
+            # Early budget cut: recursive-embed snapshots (e.g.
+            # #A: string | {#A}) can otherwise grow exponentially across
+            # nested fixpoints before the post-loop node check fires.
+            if _node_count_over(next_st.copy(), 2000):
+                blown = True
+                break
+        if blown:
+            st = next_st.copy()
+            lets = next_lets.copy()
+            break
         if pending_disj.kind != K_TOP:
             if next_st.kind == K_STRUCT and next_st.closed:
                 next_st.closed = False
