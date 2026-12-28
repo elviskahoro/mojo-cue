@@ -614,6 +614,236 @@ struct _RParser:
             return out^
         return base^
 
+    def _hex_val(self, c: Int) -> Int:
+        if c >= 48 and c <= 57:
+            return c - 48
+        if c >= 65 and c <= 70:
+            return c - 55
+        if c >= 97 and c <= 102:
+            return c - 87
+        return -1
+
+    def _read_hex_cp(mut self, kind_c: Int) -> Int:
+        # self.i is just past the x/u/U letter.
+        if self.peek() == 123:  # {
+            self.i += 1
+            var v = 0
+            var any = False
+            while self.i < len(self.s) and self.peek() != 125:
+                var h = self._hex_val(self.peek())
+                if h < 0:
+                    self.error = "invalid character in \\x{..} escape"
+                    return -1
+                v = v * 16 + h
+                any = True
+                self.i += 1
+            if self.peek() != 125 or not any:
+                self.error = "unterminated \\x{..} escape"
+                return -1
+            self.i += 1
+            return v
+        var ndigits = 2 if kind_c == 120 else (4 if kind_c == 117 else 8)
+        var v2 = 0
+        for _ in range(ndigits):
+            var h2 = self._hex_val(self.peek())
+            if h2 < 0:
+                self.error = "invalid hex escape"
+                return -1
+            v2 = v2 * 16 + h2
+            self.i += 1
+        return v2
+
+    def _read_unicode_name(mut self) -> String:
+        # self.i is just past the p/P letter.
+        if self.peek() == 123:  # {
+            self.i += 1
+            var start = self.i
+            while self.i < len(self.s) and self.peek() != 125:
+                self.i += 1
+            if self.peek() != 125:
+                self.error = "unterminated \\p{..}"
+                return String()
+            var nm = _bytes_to_string(self.s, start, self.i)
+            self.i += 1
+            return nm^
+        if self.i >= len(self.s):
+            self.error = "missing Unicode category after \\p"
+            return String()
+        var nm2 = _bytes_to_string(self.s, self.i, self.i + 1)
+        self.i += 1
+        return nm2^
+
+    def _unicode_ranges(mut self, name: String) -> List[Int]:
+        if name == "Z":
+            var rz = List[Int]()
+            rz = [
+                32,
+                32,
+                160,
+                160,
+                5760,
+                5760,
+                8192,
+                8202,
+                8232,
+                8233,
+                8239,
+                8239,
+                8287,
+                8287,
+                12288,
+                12288,
+            ]
+            return rz.copy()
+        if name == "Zs":
+            var rzs = List[Int]()
+            rzs = [
+                32,
+                32,
+                160,
+                160,
+                5760,
+                5760,
+                8192,
+                8202,
+                8239,
+                8239,
+                8287,
+                8287,
+                12288,
+                12288,
+            ]
+            return rzs.copy()
+        if name == "Zl":
+            var rzl = List[Int]()
+            rzl = [8232, 8232]
+            return rzl.copy()
+        if name == "Zp":
+            var rzp = List[Int]()
+            rzp = [8233, 8233]
+            return rzp.copy()
+        if name == "Cc":
+            var rcc = List[Int]()
+            rcc = [0, 31, 127, 159]
+            return rcc.copy()
+        if name == "Nd" or name == "N":
+            var rnd = List[Int]()
+            rnd = [
+                48,
+                57,
+                0x660,
+                0x669,
+                0x6F0,
+                0x6F9,
+                0x7C0,
+                0x7C9,
+                0x966,
+                0x96F,
+                0x9E6,
+                0x9EF,
+                0xA66,
+                0xA6F,
+                0xAE6,
+                0xAEF,
+                0xB66,
+                0xB6F,
+                0xBE6,
+                0xBEF,
+                0xC66,
+                0xC6F,
+                0xCE6,
+                0xCEF,
+                0xD66,
+                0xD6F,
+                0xDE6,
+                0xDEF,
+                0xE50,
+                0xE59,
+                0xED0,
+                0xED9,
+                0xF20,
+                0xF29,
+            ]
+            return rnd.copy()
+        if name == "Lu":
+            var rlu = List[Int]()
+            rlu = [
+                65,
+                90,
+                192,
+                214,
+                216,
+                222,
+                0x391,
+                0x3A1,
+                0x3A3,
+                0x3AB,
+                0x410,
+                0x42F,
+                0x531,
+                0x556,
+            ]
+            return rlu.copy()
+        if name == "Ll":
+            var rll = List[Int]()
+            rll = [
+                97,
+                122,
+                223,
+                246,
+                248,
+                255,
+                0x3B1,
+                0x3CB,
+                0x430,
+                0x44F,
+                0x561,
+                0x586,
+            ]
+            return rll.copy()
+        if name == "L":
+            var rl = List[Int]()
+            rl = [
+                65,
+                90,
+                97,
+                122,
+                170,
+                170,
+                181,
+                181,
+                186,
+                186,
+                192,
+                214,
+                216,
+                255,
+                0x391,
+                0x3CB,
+                0x410,
+                0x44F,
+                0x531,
+                0x586,
+            ]
+            return rl.copy()
+        self.error = "Unsupported Unicode category: " + name.copy()
+        return List[Int]()
+
+    def _complement_ranges(self, ranges: List[Int]) -> List[Int]:
+        var out = List[Int]()
+        var prev = 0
+        var k = 0
+        while k < len(ranges):
+            if ranges[k] > prev:
+                out.append(prev)
+                out.append(ranges[k] - 1)
+            prev = ranges[k + 1] + 1
+            k += 2
+        if prev <= 0x10FFFF:
+            out.append(prev)
+            out.append(0x10FFFF)
+        return out^
+
     def parse_escape(mut self) -> Int:
         var c = self.peek()
         if c < 0:
@@ -622,6 +852,24 @@ struct _RParser:
         self.i += 1
         if c == 100 or c == 119 or c == 115 or c == 68 or c == 87 or c == 83:
             return self.class_of(self.escape_ranges(c), False)
+        if c == 120 or c == 117 or c == 85:  # \x \u \U
+            var cp = self._read_hex_cp(c)
+            if cp < 0:
+                return -1
+            if cp < 128:
+                return self.node(_N_CHAR, cp)
+            var cpr = List[Int]()
+            cpr.append(cp)
+            cpr.append(cp)
+            return self.class_of(cpr.copy(), False)
+        if c == 112 or c == 80:  # \p \P
+            var nm = self._read_unicode_name()
+            if self.error.byte_length() > 0:
+                return -1
+            var ur = self._unicode_ranges(nm.copy())
+            if self.error.byte_length() > 0:
+                return -1
+            return self.class_of(ur.copy(), c == 80)
         if c == 98:
             return self.node(_N_WORDB)
         if c == 66:
@@ -672,7 +920,27 @@ struct _RParser:
                     for r in self.escape_ranges(e):
                         ranges.append(r)
                     continue
-                lo = 10 if e == 110 else (9 if e == 116 else (13 if e == 114 else e))
+                if e == 120 or e == 117 or e == 85:
+                    var cp2 = self._read_hex_cp(e)
+                    if cp2 < 0:
+                        return -1
+                    lo = cp2
+                elif e == 112 or e == 80:
+                    var nm3 = self._read_unicode_name()
+                    if self.error.byte_length() > 0:
+                        return -1
+                    var ur3 = self._unicode_ranges(nm3.copy())
+                    if self.error.byte_length() > 0:
+                        return -1
+                    if e == 80:
+                        ur3 = self._complement_ranges(ur3.copy())
+                    for r3 in ur3:
+                        ranges.append(r3)
+                    continue
+                else:
+                    lo = 10 if e == 110 else (
+                        9 if e == 116 else (13 if e == 114 else e)
+                    )
             var hi = lo
             if (
                 self.peek() == 45
@@ -683,8 +951,17 @@ struct _RParser:
                 hi = self.peek()
                 self.i += 1
                 if hi == 92:
-                    hi = self.peek()
+                    var he = self.peek()
                     self.i += 1
+                    if he == 120 or he == 117 or he == 85:
+                        var hcp = self._read_hex_cp(he)
+                        if hcp < 0:
+                            return -1
+                        hi = hcp
+                    else:
+                        hi = 10 if he == 110 else (
+                            9 if he == 116 else (13 if he == 114 else he)
+                        )
             ranges.append(lo)
             ranges.append(hi)
         if self.peek() != 93:

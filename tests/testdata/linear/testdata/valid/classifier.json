@@ -1,0 +1,1 @@
+[{"id":"notice","enabled":false,"priority":10,"when":{"field":"subject","op":"classifier","value":"sales-tax-notice"},"do":[{"type":"label","name":"tax"},{"type":"archive"}],"stop":true}]

@@ -72,6 +72,12 @@ def _list_pkg() -> Value:
     f.append("list.Slice")
     n.append("Avg")
     f.append("list.Avg")
+    n.append("IsSorted")
+    f.append("list.IsSorted")
+    n.append("Ascending")
+    f.append("list.Ascending")
+    n.append("Descending")
+    f.append("list.Descending")
     return _pkg(n.copy(), f.copy())
 
 
@@ -1451,6 +1457,14 @@ def eval_stdlib_func(name: String, args: List[Value]) raises -> Value:
         or name == "net.IPPort"
     ):
         return v_func(name.copy())
+    if name == "list.Ascending" or name == "list.Descending":
+        return v_func(name.copy())
+    if name == "list.IsSorted":
+        var ord = _arg(args.copy(), 0, name.copy())
+        var dir = "asc"
+        if ord.s == "list.Descending":
+            dir = "desc"
+        return v_func(name.copy() + ":" + dir.copy())
     if name == "math.MultipleOf":
         var dn = _arg(args.copy(), 0, name.copy())
         return v_func(name.copy() + ":" + describe(dn.copy()))

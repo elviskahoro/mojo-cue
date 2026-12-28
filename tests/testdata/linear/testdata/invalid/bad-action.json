@@ -1,0 +1,1 @@
+[{"id":"x","enabled":false,"priority":1,"when":{"field":"from","op":"equals","value":"a@b.com"},"do":[{"type":"delete"}],"stop":true}]

@@ -1,0 +1,1 @@
+[{"id":"x","enabled":true,"priority":1,"when":{"fact":"kind","op":"equals","value":"robot"},"do":[{"type":"archive"}],"stop":false}]

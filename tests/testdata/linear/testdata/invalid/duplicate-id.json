@@ -1,0 +1,1 @@
+[{"id":"x","enabled":false,"priority":1,"when":{"field":"from","op":"equals","value":"a@b.com"},"do":[{"type":"archive"}],"stop":true},{"id":"x","enabled":false,"priority":2,"when":{"field":"from","op":"equals","value":"c@d.com"},"do":[{"type":"archive"}],"stop":true}]

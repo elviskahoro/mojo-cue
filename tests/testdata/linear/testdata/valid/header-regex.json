@@ -1,0 +1,1 @@
+[{"id":"re","enabled":false,"priority":1,"when":{"field":"header:x-a","op":"regex","value":"a(b|c)"},"do":[{"type":"archive"}],"stop":true}]

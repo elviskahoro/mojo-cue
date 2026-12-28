@@ -1,0 +1,1 @@
+[{"id":"x","enabled":true,"priority":1,"when":{"fact":"color","op":"exists"},"do":[{"type":"archive"}],"stop":false}]

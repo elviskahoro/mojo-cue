@@ -1,0 +1,1 @@
+[{"id": "x", "enabled": true, "priority": 1, "when": {"fact": "list", "op": "exists"}, "do": [{"type": "label", "name": " "}], "stop": false}]

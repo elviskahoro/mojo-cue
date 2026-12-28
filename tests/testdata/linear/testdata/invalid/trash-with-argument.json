@@ -1,0 +1,1 @@
+[{"id":"x","enabled":true,"priority":1,"when":{"field":"from","op":"equals","value":"a@b.com"},"do":[{"type":"trash","folder":"spam"}],"stop":true}]

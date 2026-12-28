@@ -1,0 +1,1 @@
+[{"id":"x","enabled":false,"priority":10,"when":{"field":"subject","op":"classifier","value":"none"},"do":[{"type":"archive"}],"stop":true}]

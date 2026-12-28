@@ -1,0 +1,1 @@
+[{"id": "x", "enabled": true, "priority": 1, "when": {"fact": "kind", "op": "equals", "value": "person"}, "do": [{"type": "archive"}], "stop": false}]

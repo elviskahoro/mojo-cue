@@ -1,0 +1,1 @@
+[{"id":"Bad Id","enabled":true,"priority":1,"when":{"fact":"do-not-email","op":"equals","value":"true"},"do":[{"type":"label","name":"a"}],"stop":false}]

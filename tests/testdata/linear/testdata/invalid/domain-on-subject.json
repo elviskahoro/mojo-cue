@@ -1,0 +1,1 @@
+[{"id":"x","enabled":false,"priority":1,"when":{"field":"subject","op":"domain","value":"a.com"},"do":[{"type":"archive"}],"stop":true}]

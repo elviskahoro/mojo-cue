@@ -1,0 +1,3648 @@
+[
+  {
+    "id": "gtm",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "any": [
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "gtmstrategist@substack.com"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "thesignalco@substack.com"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "updates@clay.com"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "kylepoyar@mail.growthunhinged.com"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "richard@productmarketingalliance.com"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "richard@feverbee.com"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "jeandenis@corp.town.com"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "gtmedownload@substack.com"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "gtmedownload+guest-posts@substack.com"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "gtmaiengineer@substack.com"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "mkt1@substack.com"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "thegtme@substack.com"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "gtm"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "newsletter",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "any": [
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "eric@firecrawl.dev"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "calsiliconvalley@mail.beehiiv.com"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "curaevents@mail.beehiiv.com"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "info@realitysf.com"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "trippconrad@substack.com"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "hello@negotiation.news"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "maven@list.maven.com"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "communityinc@substack.com"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "info@fika.vc"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "newsletter"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "storyhouse-review",
+    "enabled": true,
+    "priority": 5,
+    "when": {
+      "field": "from",
+      "op": "equals",
+      "value": "storyhousereview@substack.com"
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "pomona"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "sunshine-dogs-club",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "field": "from",
+      "op": "equals",
+      "value": "contact@sunshinedogsclub.com"
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "pets"
+      },
+      {
+        "type": "label",
+        "name": "sunshine-dogs-club"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "local-news",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "any": [
+        {
+          "field": "from",
+          "op": "domain",
+          "value": "sfstandard.com"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "local-news"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "mlt",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "field": "from",
+      "op": "equals",
+      "value": "mlt-gather@email.circle.so"
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "mlt"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "gcal-trusted-invitation",
+    "enabled": true,
+    "priority": 5,
+    "when": {
+      "all": [
+        {
+          "field": "header:sender",
+          "op": "contains",
+          "value": "<calendar-notification@google.com>"
+        },
+        {
+          "field": "header:x-google-calendar-notification",
+          "op": "equals",
+          "value": "eventCreated"
+        },
+        {
+          "any": [
+            {
+              "field": "from",
+              "op": "equals",
+              "value": "marcella@marcella.dev"
+            },
+            {
+              "field": "from",
+              "op": "equals",
+              "value": "marcellamay21@gmail.com"
+            },
+            {
+              "field": "from",
+              "op": "equals",
+              "value": "updates@clay.com"
+            }
+          ]
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "calendar"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "gcal-trusted-cancellation",
+    "enabled": true,
+    "priority": 5,
+    "when": {
+      "all": [
+        {
+          "field": "header:sender",
+          "op": "contains",
+          "value": "<calendar-notification@google.com>"
+        },
+        {
+          "field": "header:x-google-calendar-notification",
+          "op": "equals",
+          "value": "eventCancelled"
+        },
+        {
+          "any": [
+            {
+              "field": "from",
+              "op": "equals",
+              "value": "marcella@marcella.dev"
+            },
+            {
+              "field": "from",
+              "op": "equals",
+              "value": "marcellamay21@gmail.com"
+            },
+            {
+              "field": "from",
+              "op": "equals",
+              "value": "updates@clay.com"
+            }
+          ]
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "calendar"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "gcal-trusted-rsvp",
+    "enabled": true,
+    "priority": 5,
+    "when": {
+      "all": [
+        {
+          "field": "header:sender",
+          "op": "contains",
+          "value": "<calendar-notification@google.com>"
+        },
+        {
+          "field": "header:x-google-calendar-notification",
+          "op": "regex",
+          "value": "rsvp(Accepted|Declined|Tentative)"
+        },
+        {
+          "any": [
+            {
+              "field": "from",
+              "op": "equals",
+              "value": "marcella@marcella.dev"
+            },
+            {
+              "field": "from",
+              "op": "equals",
+              "value": "marcellamay21@gmail.com"
+            },
+            {
+              "field": "from",
+              "op": "equals",
+              "value": "updates@clay.com"
+            }
+          ]
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "calendar"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "gcal-trusted-update",
+    "enabled": true,
+    "priority": 5,
+    "when": {
+      "all": [
+        {
+          "field": "header:sender",
+          "op": "contains",
+          "value": "<calendar-notification@google.com>"
+        },
+        {
+          "field": "header:x-google-calendar-notification",
+          "op": "regex",
+          "value": "(timeOrRecurrence|title|description|location|conference)Updated(,(timeOrRecurrence|title|description|location|conference)Updated)*"
+        },
+        {
+          "any": [
+            {
+              "field": "from",
+              "op": "equals",
+              "value": "marcella@marcella.dev"
+            },
+            {
+              "field": "from",
+              "op": "equals",
+              "value": "marcellamay21@gmail.com"
+            },
+            {
+              "field": "from",
+              "op": "equals",
+              "value": "updates@clay.com"
+            }
+          ]
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "calendar"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "gcal-invitation",
+    "enabled": true,
+    "priority": 6,
+    "when": {
+      "all": [
+        {
+          "field": "header:sender",
+          "op": "contains",
+          "value": "<calendar-notification@google.com>"
+        },
+        {
+          "field": "header:x-google-calendar-notification",
+          "op": "equals",
+          "value": "eventCreated"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "calendar"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "gcal-cancellation",
+    "enabled": true,
+    "priority": 6,
+    "when": {
+      "all": [
+        {
+          "field": "header:sender",
+          "op": "contains",
+          "value": "<calendar-notification@google.com>"
+        },
+        {
+          "field": "header:x-google-calendar-notification",
+          "op": "equals",
+          "value": "eventCancelled"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "calendar"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "gcal-rsvp",
+    "enabled": true,
+    "priority": 6,
+    "when": {
+      "all": [
+        {
+          "field": "header:sender",
+          "op": "contains",
+          "value": "<calendar-notification@google.com>"
+        },
+        {
+          "field": "header:x-google-calendar-notification",
+          "op": "regex",
+          "value": "rsvp(Accepted|Declined|Tentative)"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "calendar"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "gcal-update",
+    "enabled": true,
+    "priority": 6,
+    "when": {
+      "all": [
+        {
+          "field": "header:sender",
+          "op": "contains",
+          "value": "<calendar-notification@google.com>"
+        },
+        {
+          "field": "header:x-google-calendar-notification",
+          "op": "regex",
+          "value": "(timeOrRecurrence|title|description|location|conference)Updated(,(timeOrRecurrence|title|description|location|conference)Updated)*"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "calendar"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "pickup-soccer",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "any": [
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "cr-soccer@googlegroups.com"
+        },
+        {
+          "field": "subject",
+          "op": "contains",
+          "value": "[Cedar Rose Saturday Pickup Soccer]"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "pickup-soccer"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "ybi",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "any": [
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "noreply@riseio.com"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "ybi"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "alerts",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "any": [
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "googlealerts-noreply@google.com"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "alerts"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "digest",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "any": [
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "notifications@reclaim.ai"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "notifications@workweave.ai"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "noreply@aaa-email.membershipmail.net"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "marvin@town.com"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "digest"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "church",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "any": [
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "no-reply@churchcenter.com"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "info@epicsf.com"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "church"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "pomona",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "any": [
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "supportsagehens@pomona.edu"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "sagehenreport@pomona.edu"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "pomona"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "berkeley",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "any": [
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "development@ucb.berkeley.edu"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "berkeley"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "insurance",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "any": [
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "aaa@insurance.csaa.com"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "insurance"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "promos",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "any": [
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "samsclub@em.samsclub.com"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "hello@updates.petfood.express"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "hello@meetneptune.com"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "promos"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "data",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "any": [
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "priscilla.lancaster@trymotherduck.ai"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "data"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "devtools",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "any": [
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "contraryresearch@substack.com"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "remi@dottxt.co"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "sagar@speakeasy.com"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "weekly@console.dev"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "devtools"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "product-updates",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "any": [
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "hello@kestra.io"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "simon@hey.enginelabs.ai"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "hello@mail.attio.com"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "ben@openworklabs.com"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "ben@dlthub.ai"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "veni@diversifytech.co"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "parks@thatsmypark.org"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "ar@mixpanel.com"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "product-updates"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "charity",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "any": [
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "farai@shashanetwork.com"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "charity"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "finance",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "any": [
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "support@s.usa.experian.com"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "email@email.monarch.com"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "finance"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "travel",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "any": [
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "noreply@h5.hilton.com"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "travel"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "health",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "any": [
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "hit-reply@alerts.joinuplift.co"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "health"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "terms-of-use",
+    "enabled": true,
+    "priority": 5,
+    "when": {
+      "any": [
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "no-reply@email.peacocktv.com"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "offers@e-offers.dominos.com"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "noreply@openrouter.ai"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "legal@mail.stubhub.com"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "no-reply@bikelink.org"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "no_reply@communications.paypal.com"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "googleplay-noreply@google.com"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "noreply@notifications.entire.io"
+        },
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "equals",
+              "value": "no-reply@lyftmail.com"
+            },
+            {
+              "field": "subject",
+              "op": "contains",
+              "value": "user agreements"
+            }
+          ]
+        },
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "equals",
+              "value": "no-reply@lyftmail.com"
+            },
+            {
+              "field": "subject",
+              "op": "contains",
+              "value": "Notice of your privacy choices"
+            }
+          ]
+        },
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "equals",
+              "value": "cash@square.com"
+            },
+            {
+              "field": "subject",
+              "op": "contains",
+              "value": "Terms of Service"
+            }
+          ]
+        },
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "equals",
+              "value": "google-noreply@google.com"
+            },
+            {
+              "field": "subject",
+              "op": "contains",
+              "value": "privacy settings"
+            }
+          ]
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "terms_of_use"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "shipping",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "any": [
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "uspsinformeddelivery@email.informeddelivery.usps.com"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "auto-reply@tracking.usps.com"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "shipment-tracking@amazon.com"
+        },
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "equals",
+              "value": "no-reply@amazon.com"
+            },
+            {
+              "field": "subject",
+              "op": "contains",
+              "value": "Review your upcoming delivery"
+            }
+          ]
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "shipping"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "security-archive-notices",
+    "enabled": true,
+    "priority": 5,
+    "when": {
+      "any": [
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "equals",
+              "value": "team@infisical.com"
+            },
+            {
+              "field": "subject",
+              "op": "equals",
+              "value": "Successful login from new device"
+            }
+          ]
+        },
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "equals",
+              "value": "security@updates.linear.app"
+            },
+            {
+              "field": "subject",
+              "op": "equals",
+              "value": "New API key created on Linear"
+            }
+          ]
+        },
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "equals",
+              "value": "kaggle-noreply@google.com"
+            },
+            {
+              "field": "subject",
+              "op": "equals",
+              "value": "API token was created"
+            }
+          ]
+        },
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "equals",
+              "value": "noreply@tm1.openai.com"
+            },
+            {
+              "field": "subject",
+              "op": "equals",
+              "value": "New sign-in to your OpenAI account"
+            }
+          ]
+        },
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "equals",
+              "value": "noreply@md.getsentry.com"
+            },
+            {
+              "field": "subject",
+              "op": "equals",
+              "value": "Security settings changed"
+            }
+          ]
+        },
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "equals",
+              "value": "no-reply@slack.com"
+            },
+            {
+              "field": "subject",
+              "op": "equals",
+              "value": "Slack account sign in from a new device"
+            }
+          ]
+        },
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "equals",
+              "value": "noreply@github.com"
+            },
+            {
+              "field": "subject",
+              "op": "equals",
+              "value": "[GitHub] A third-party OAuth application has been added to your account"
+            }
+          ]
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "security-alerts-and-notices"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "google-account-data-shared",
+    "enabled": true,
+    "priority": 5,
+    "when": {
+      "all": [
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "noreply-accounts@google.com"
+        },
+        {
+          "field": "subject",
+          "op": "contains",
+          "value": "You shared some Google Account data with"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "security-alerts-and-notices"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "google-security-alert",
+    "enabled": true,
+    "priority": 5,
+    "when": {
+      "all": [
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "no-reply@accounts.google.com"
+        },
+        {
+          "field": "subject",
+          "op": "contains",
+          "value": "Security alert for"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "security-alerts-and-notices"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "dlthub",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "field": "from",
+      "op": "equals",
+      "value": "alena@dlthub.com"
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "product-updates"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "action-title-from-email-body",
+    "enabled": true,
+    "priority": 5,
+    "when": {
+      "any": [
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "noreply@nems.org"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "info@pioneerem.com"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "rewrite-title"
+      }
+    ],
+    "stop": false
+  },
+  {
+    "id": "questbridge",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "any": [
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "ask+questbridge+10382@ask.peoplegrove.com"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "noreply-ask+questbridge@ask.peoplegrove.com"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "questbridge"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "the-information-archive",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "field": "from",
+      "op": "domain",
+      "value": "theinformation.com"
+    },
+    "do": [
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "windows-insider-archive",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "field": "from",
+      "op": "equals",
+      "value": "windowsinsiderprogram@e-mails.microsoft.com"
+    },
+    "do": [
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "upscalex-unsubscribed",
+    "enabled": true,
+    "priority": 5,
+    "when": {
+      "all": [
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "upscalex@substack.com"
+        },
+        {
+          "field": "subject",
+          "op": "contains",
+          "value": "You're unsubscribed"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "slack-admin-updates",
+    "enabled": true,
+    "priority": 5,
+    "when": {
+      "all": [
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "no-reply@email.slackhq.com"
+        },
+        {
+          "field": "subject",
+          "op": "contains",
+          "value": "admin update"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "dominos-orders",
+    "enabled": true,
+    "priority": 5,
+    "when": {
+      "all": [
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "confirmation@e-confirmation.dominos.com"
+        },
+        {
+          "field": "subject",
+          "op": "contains",
+          "value": "Your Domino's Order"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "receipt"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "imbue-invites",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "field": "from",
+      "op": "equals",
+      "value": "studio@imbue.com"
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "calendar"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "livenearfriends",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "field": "from",
+      "op": "equals",
+      "value": "listings@livenearfriends.com"
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "housing"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "linear-oauth-revocation",
+    "enabled": true,
+    "priority": 5,
+    "when": {
+      "all": [
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "notifications@linear.app"
+        },
+        {
+          "field": "subject",
+          "op": "contains",
+          "value": "OAuth token revocation"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "security-alerts-and-notices"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "google-cloud-billing",
+    "enabled": true,
+    "priority": 5,
+    "when": {
+      "all": [
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "cloudplatform-noreply@google.com"
+        },
+        {
+          "field": "subject",
+          "op": "contains",
+          "value": "billing"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "billing"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "pypi-project-review",
+    "enabled": true,
+    "priority": 5,
+    "when": {
+      "all": [
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "noreply@pypi.org"
+        },
+        {
+          "field": "subject",
+          "op": "contains",
+          "value": "Review PyPI project"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "security-alerts-and-notices"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "pomona-stewardship",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "field": "from",
+      "op": "equals",
+      "value": "stewardship@pomona.edu"
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "pomona"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "mintlify",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "field": "from",
+      "op": "equals",
+      "value": "patrick@mintlify.com"
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "product-updates"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "saas-modal-failures",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "all": [
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "no-reply@modal.com"
+        },
+        {
+          "field": "subject",
+          "op": "contains",
+          "value": "Scheduled function failure"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "saas-modal"
+      },
+      {
+        "type": "label",
+        "name": "incident-response"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "saas-lancedb-failed-payment",
+    "enabled": true,
+    "priority": 5,
+    "when": {
+      "field": "from",
+      "op": "equals",
+      "value": "failed-payments+acct_1nndgyi5jcn3iirt@stripe.com"
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "saas-lancedb"
+      },
+      {
+        "type": "label",
+        "name": "billing"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "saas-honeycomb-dataset-created",
+    "enabled": true,
+    "priority": 5,
+    "when": {
+      "all": [
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "support@honeycomb.io"
+        },
+        {
+          "field": "subject",
+          "op": "contains",
+          "value": "Dataset Created"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "saas-honeycomb"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "security-alerts-and-notices",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "any": [
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "team@infisical.com"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "team@notifications.resend.com"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "security@updates.linear.app"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "no-reply@accounts.google.com"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "noreply-accounts@google.com"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "security-alerts-and-notices"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "billing",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "any": [
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "no-reply@o.sofi.org"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "support@9zero.com"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "billing"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "lyft",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "any": [
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "no-reply@lyftmail.com"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "lyft"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "linkedin-first-installment",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "all": [
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "messages-noreply@linkedin.com"
+        },
+        {
+          "field": "subject",
+          "op": "contains",
+          "value": "The first installment of your LinkedIn data archive"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "linkedin"
+      },
+      {
+        "type": "trash"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "voice-missed-call",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "all": [
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "voice-noreply@google.com"
+        },
+        {
+          "field": "subject",
+          "op": "contains",
+          "value": "New missed call from"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "voice"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "linear-inbox-test-filter",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "field": "from",
+      "op": "equals",
+      "value": "linear-inbox-test-filter@elvis.ai"
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "linear-inbox-test-filter"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "ferry-pass",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "all": [
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "tiferry@goprop.com"
+        },
+        {
+          "field": "subject",
+          "op": "contains",
+          "value": "Ferry Order Confirmation"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "receipt"
+      },
+      {
+        "type": "label",
+        "name": "starred"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "subscription-notices",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "any": [
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "equals",
+              "value": "noreply@tm.openai.com"
+            },
+            {
+              "field": "subject",
+              "op": "contains",
+              "value": "Your Plus access will end soon"
+            }
+          ]
+        },
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "equals",
+              "value": "noreply@tm.openai.com"
+            },
+            {
+              "field": "subject",
+              "op": "contains",
+              "value": "Final reminder: Your Plus access ends soon"
+            }
+          ]
+        },
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "equals",
+              "value": "notification@email.meta.com"
+            },
+            {
+              "field": "subject",
+              "op": "contains",
+              "value": "Your subscription confirmation"
+            }
+          ]
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "billing"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "sales-tax-notices",
+    "enabled": true,
+    "priority": 4,
+    "when": {
+      "field": "subject",
+      "op": "classifier",
+      "value": "sales-tax-notice"
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "tax"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "subprocessor-notices",
+    "enabled": true,
+    "priority": 4,
+    "when": {
+      "field": "subject",
+      "op": "classifier",
+      "value": "subprocessor-notice"
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "subprocessors"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "privacy-notices",
+    "enabled": true,
+    "priority": 4,
+    "when": {
+      "field": "subject",
+      "op": "classifier",
+      "value": "terms-or-privacy-update"
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "product-updates"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "registration-notices",
+    "enabled": true,
+    "priority": 4,
+    "when": {
+      "field": "subject",
+      "op": "classifier",
+      "value": "registration-confirmation"
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "already_registered"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "security-notices",
+    "enabled": true,
+    "priority": 4,
+    "when": {
+      "field": "subject",
+      "op": "classifier",
+      "value": "security-notice"
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "security-alerts-and-notices"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "pending-approvals",
+    "enabled": true,
+    "priority": 4,
+    "when": {
+      "field": "subject",
+      "op": "classifier",
+      "value": "pending-approval"
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "pending-approval"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "approved-sign-ins",
+    "enabled": true,
+    "priority": 4,
+    "when": {
+      "field": "subject",
+      "op": "classifier",
+      "value": "sign-in-approved"
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "security-alerts-and-notices"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "sign-in-alerts",
+    "enabled": true,
+    "priority": 4,
+    "when": {
+      "field": "subject",
+      "op": "classifier",
+      "value": "sign-in-alert"
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "sign-in-alerts"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "subscription-cancellations",
+    "enabled": true,
+    "priority": 4,
+    "when": {
+      "field": "subject",
+      "op": "classifier",
+      "value": "subscription-canceled"
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "billing"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "luma-registration",
+    "enabled": true,
+    "priority": 5,
+    "when": {
+      "any": [
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "domain",
+              "value": "user.luma-mail.com"
+            },
+            {
+              "field": "subject",
+              "op": "contains",
+              "value": "Registration pending approval"
+            }
+          ]
+        },
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "domain",
+              "value": "user.luma-mail.com"
+            },
+            {
+              "field": "subject",
+              "op": "contains",
+              "value": "Registration confirmed"
+            }
+          ]
+        },
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "domain",
+              "value": "user.luma-mail.com"
+            },
+            {
+              "field": "subject",
+              "op": "contains",
+              "value": "Registration approved"
+            }
+          ]
+        },
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "domain",
+              "value": "user.luma-mail.com"
+            },
+            {
+              "field": "subject",
+              "op": "contains",
+              "value": "New message in"
+            }
+          ]
+        },
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "domain",
+              "value": "calendar.luma-mail.com"
+            },
+            {
+              "field": "subject",
+              "op": "contains",
+              "value": "Registration pending approval"
+            }
+          ]
+        },
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "domain",
+              "value": "calendar.luma-mail.com"
+            },
+            {
+              "field": "subject",
+              "op": "contains",
+              "value": "Registration confirmed"
+            }
+          ]
+        },
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "domain",
+              "value": "calendar.luma-mail.com"
+            },
+            {
+              "field": "subject",
+              "op": "contains",
+              "value": "Registration approved"
+            }
+          ]
+        },
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "domain",
+              "value": "calendar.luma-mail.com"
+            },
+            {
+              "field": "subject",
+              "op": "contains",
+              "value": "New message in"
+            }
+          ]
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "calendar"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "luma-event-reminders",
+    "enabled": true,
+    "priority": 5,
+    "when": {
+      "any": [
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "domain",
+              "value": "user.luma-mail.com"
+            },
+            {
+              "field": "subject",
+              "op": "contains",
+              "value": "tonight"
+            }
+          ]
+        },
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "domain",
+              "value": "user.luma-mail.com"
+            },
+            {
+              "field": "subject",
+              "op": "contains",
+              "value": "happening tomorrow"
+            }
+          ]
+        },
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "domain",
+              "value": "user.luma-mail.com"
+            },
+            {
+              "field": "subject",
+              "op": "contains",
+              "value": "we're live"
+            }
+          ]
+        },
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "domain",
+              "value": "user.luma-mail.com"
+            },
+            {
+              "field": "subject",
+              "op": "contains",
+              "value": "starts in"
+            }
+          ]
+        },
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "domain",
+              "value": "user.luma-mail.com"
+            },
+            {
+              "field": "subject",
+              "op": "contains",
+              "value": "at capacity"
+            }
+          ]
+        },
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "domain",
+              "value": "calendar.luma-mail.com"
+            },
+            {
+              "field": "subject",
+              "op": "contains",
+              "value": "tonight"
+            }
+          ]
+        },
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "domain",
+              "value": "calendar.luma-mail.com"
+            },
+            {
+              "field": "subject",
+              "op": "contains",
+              "value": "happening tomorrow"
+            }
+          ]
+        },
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "domain",
+              "value": "calendar.luma-mail.com"
+            },
+            {
+              "field": "subject",
+              "op": "contains",
+              "value": "we're live"
+            }
+          ]
+        },
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "domain",
+              "value": "calendar.luma-mail.com"
+            },
+            {
+              "field": "subject",
+              "op": "contains",
+              "value": "starts in"
+            }
+          ]
+        },
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "domain",
+              "value": "calendar.luma-mail.com"
+            },
+            {
+              "field": "subject",
+              "op": "contains",
+              "value": "at capacity"
+            }
+          ]
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "calendar"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "account-notice-billing",
+    "enabled": true,
+    "priority": 5,
+    "when": {
+      "any": [
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "equals",
+              "value": "no-reply@starlink.com"
+            },
+            {
+              "field": "subject",
+              "op": "contains",
+              "value": "Automatic Payment Reminder"
+            }
+          ]
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "billing"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "account-notice-finance",
+    "enabled": true,
+    "priority": 5,
+    "when": {
+      "any": [
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "equals",
+              "value": "no-reply@o.sofi.org"
+            },
+            {
+              "field": "subject",
+              "op": "contains",
+              "value": "Your 2026 account updates and annual disclosures"
+            }
+          ]
+        },
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "equals",
+              "value": "noreply@plaid.com"
+            },
+            {
+              "field": "subject",
+              "op": "contains",
+              "value": "You've connected your bank account to"
+            }
+          ]
+        },
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "equals",
+              "value": "alerts@account.chime.com"
+            },
+            {
+              "field": "subject",
+              "op": "contains",
+              "value": "Whoosh! Your money was sent!"
+            }
+          ]
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "finance"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "account-notice-sign-in-alerts",
+    "enabled": true,
+    "priority": 5,
+    "when": {
+      "any": [
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "equals",
+              "value": "no-reply@alerts.bilt.com"
+            },
+            {
+              "field": "subject",
+              "op": "contains",
+              "value": "New login"
+            }
+          ]
+        },
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "equals",
+              "value": "alerts@account.chime.com"
+            },
+            {
+              "field": "subject",
+              "op": "contains",
+              "value": "New login"
+            }
+          ]
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "sign-in-alerts"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "finance-statements",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "any": [
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "equals",
+              "value": "alerts@account.chime.com"
+            },
+            {
+              "field": "subject",
+              "op": "contains",
+              "value": "statement is ready"
+            }
+          ]
+        },
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "equals",
+              "value": "noreply@robinhood.com"
+            },
+            {
+              "field": "subject",
+              "op": "contains",
+              "value": "account statements"
+            }
+          ]
+        },
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "equals",
+              "value": "noreply@robinhood.com"
+            },
+            {
+              "field": "subject",
+              "op": "contains",
+              "value": "Your trade confirmations are available"
+            }
+          ]
+        },
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "equals",
+              "value": "noreply@robinhood.com"
+            },
+            {
+              "field": "subject",
+              "op": "contains",
+              "value": "crypto monthly statement is available"
+            }
+          ]
+        },
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "equals",
+              "value": "noreply@robinhood.com"
+            },
+            {
+              "field": "subject",
+              "op": "contains",
+              "value": "Robinhood Banking APY"
+            }
+          ]
+        },
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "equals",
+              "value": "hello@guideline.com"
+            },
+            {
+              "field": "subject",
+              "op": "contains",
+              "value": "statement is now available"
+            }
+          ]
+        },
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "equals",
+              "value": "sofi@o.sofi.org"
+            },
+            {
+              "field": "subject",
+              "op": "contains",
+              "value": "Your SoFi banking statement is available"
+            }
+          ]
+        },
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "equals",
+              "value": "sofi@o.sofi.org"
+            },
+            {
+              "field": "subject",
+              "op": "contains",
+              "value": "credit card statement"
+            }
+          ]
+        },
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "equals",
+              "value": "sofi.invest@investordelivery.com"
+            },
+            {
+              "field": "subject",
+              "op": "contains",
+              "value": "Your SoFi Invest account statement is available"
+            }
+          ]
+        },
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "equals",
+              "value": "cash@square.com"
+            },
+            {
+              "field": "subject",
+              "op": "contains",
+              "value": "statements"
+            }
+          ]
+        },
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "equals",
+              "value": "no.reply.alerts@chase.com"
+            },
+            {
+              "field": "subject",
+              "op": "contains",
+              "value": "account statement is available"
+            }
+          ]
+        },
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "equals",
+              "value": "info@notifications.acorns.com"
+            },
+            {
+              "field": "subject",
+              "op": "contains",
+              "value": "monthly statement is available"
+            }
+          ]
+        },
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "equals",
+              "value": "noreply@service.paypal.com"
+            },
+            {
+              "field": "subject",
+              "op": "contains",
+              "value": "account statement is available"
+            }
+          ]
+        },
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "equals",
+              "value": "customercare@service.guardianlife.com"
+            },
+            {
+              "field": "subject",
+              "op": "contains",
+              "value": "Your billing statement is ready"
+            }
+          ]
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "finance"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "google-health-report",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "field": "from",
+      "op": "equals",
+      "value": "google-health-noreply@google.com"
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "health"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "invoice-archived-notices",
+    "enabled": true,
+    "priority": 9,
+    "when": {
+      "any": [
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "equals",
+              "value": "payments-noreply@google.com"
+            },
+            {
+              "field": "subject",
+              "op": "contains",
+              "value": "Your invoice is available"
+            }
+          ]
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "invoice"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "archived-billing-receipts",
+    "enabled": true,
+    "priority": 9,
+    "when": {
+      "any": [
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "equals",
+              "value": "noreply@joyridecity.bike"
+            },
+            {
+              "field": "subject",
+              "op": "contains",
+              "value": "Billing information"
+            }
+          ]
+        },
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "equals",
+              "value": "no-reply@slack.com"
+            },
+            {
+              "field": "subject",
+              "op": "contains",
+              "value": "subscription has been renewed"
+            }
+          ]
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "receipt"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "billing-receipts",
+    "enabled": true,
+    "priority": 9,
+    "when": {
+      "any": [
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "equals",
+              "value": "no-reply@o.sofi.org"
+            },
+            {
+              "field": "subject",
+              "op": "contains",
+              "value": "payment receipt"
+            }
+          ]
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "receipt"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "outreach",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "field": "from",
+      "op": "equals",
+      "value": "jj.tang@rootly.com"
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "outreach"
+      },
+      {
+        "type": "trash"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "ninezero-overdue-invoice",
+    "enabled": true,
+    "priority": 5,
+    "when": {
+      "all": [
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "support@9zero.com"
+        },
+        {
+          "field": "subject",
+          "op": "contains",
+          "value": "Overdue Invoice"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "invoice"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "billing-archived",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "any": [
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "failed-payments@vercel.com"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "noreply@getlago.com"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "noreply@x1.co"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "failed-payments+acct_1a7h5rcyzbesckfn@stripe.com"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "failed-payments+acct_1oq0jrghqv5yxz43@stripe.com"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "failed-payments+acct_1gmoyvec50atc6e2@stripe.com"
+        },
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "equals",
+              "value": "notifications@browserbase.com"
+            },
+            {
+              "field": "subject",
+              "op": "contains",
+              "value": "payment hasn't gone through"
+            }
+          ]
+        },
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "equals",
+              "value": "notifications@vercel.com"
+            },
+            {
+              "field": "subject",
+              "op": "contains",
+              "value": "Payment failed"
+            }
+          ]
+        },
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "equals",
+              "value": "noreply@ar.neon.tech"
+            },
+            {
+              "field": "subject",
+              "op": "contains",
+              "value": "Payment failed for Neon, LLC invoice"
+            }
+          ]
+        },
+        {
+          "all": [
+            {
+              "field": "from",
+              "op": "equals",
+              "value": "hello@mail.blacksmith.sh"
+            },
+            {
+              "field": "subject",
+              "op": "contains",
+              "value": "Add a card to keep"
+            }
+          ]
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "billing"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "blacksmith-invoices",
+    "enabled": true,
+    "priority": 5,
+    "when": {
+      "all": [
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "noreply@getlago.com"
+        },
+        {
+          "field": "subject",
+          "op": "contains",
+          "value": "Your Invoice from Blacksmith"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "invoice"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "samsclub-signin",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "field": "from",
+      "op": "equals",
+      "value": "transaction@info.samsclub.com"
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "sign-in-alerts"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "tax-reports",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "all": [
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "acorns@proxyvote.com"
+        },
+        {
+          "field": "subject",
+          "op": "contains",
+          "value": "Reports for funds"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "tax"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "sfmohcd",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "all": [
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "sfhousinginfo@sfgov.org"
+        },
+        {
+          "field": "subject",
+          "op": "contains",
+          "value": "Apply for"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "sfmohcd"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "label-only-product-updates",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "any": [
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "matt@ref.tools"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "em@em1.cloudflare.com"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "karri@updates.linear.app"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "product-updates"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "label-only-kelly",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "any": [
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "kellyhliu@substack.com"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "kelly"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "label-only-berkeley",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "any": [
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "caa@ucb.berkeley.edu"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "berkeley"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "label-only-billing",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "any": [
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "islandparkstorage@wssaffiliate.com"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "billing"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "label-only-meetups",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "any": [
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "info@pybay.com"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "megan@infra.community"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "meetups"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "label-only-shack-15",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "any": [
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "rhythm@buildwithaiclub.com"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "abby@shack15.com"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "shack-15"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "label-only-outdoors",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "any": [
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "info@negusinnature.com"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "outdoors"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "label-only-promos",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "any": [
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "no-reply@starlink.com"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "promos"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "label-only-newsletter",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "any": [
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "hello@journal.withdaydream.com"
+        },
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "newsletter@writethedocs.org"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "newsletter"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "label-only-questbridge",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "any": [
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "qbhub@questbridge.org"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "questbridge"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "label-only-arts",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "any": [
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "stanfordorch@lists.stanford.edu"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "arts"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "label-only-church",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "any": [
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "info@nexusmentoring.com"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "church"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "label-only-devtools",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "any": [
+        {
+          "field": "from",
+          "op": "equals",
+          "value": "tim@dolthub.com"
+        }
+      ]
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "devtools"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "berkeley-domain",
+    "enabled": true,
+    "priority": 20,
+    "when": {
+      "field": "from",
+      "op": "domain",
+      "value": "ucb.berkeley.edu"
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "berkeley"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "saas-sentry",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "field": "from",
+      "op": "equals",
+      "value": "noreply@md.getsentry.com"
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "saas-sentry"
+      },
+      {
+        "type": "label",
+        "name": "incident-response"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "sumble",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "field": "from",
+      "op": "equals",
+      "value": "anthony@m.sumble.com"
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "product-updates"
+      },
+      {
+        "type": "label",
+        "name": "gtm"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "electrify-america",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "field": "from",
+      "op": "equals",
+      "value": "no_reply@email.electrifyamerica.com"
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "receipt"
+      },
+      {
+        "type": "label",
+        "name": "ev"
+      },
+      {
+        "type": "archive"
+      }
+    ],
+    "stop": true
+  },
+  {
+    "id": "saas-blockit",
+    "enabled": true,
+    "priority": 10,
+    "when": {
+      "field": "from",
+      "op": "equals",
+      "value": "bot@blockit.com"
+    },
+    "do": [
+      {
+        "type": "label",
+        "name": "saas-blockit"
+      },
+      {
+        "type": "priority",
+        "level": "high"
+      }
+    ],
+    "stop": false
+  }
+]

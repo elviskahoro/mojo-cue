@@ -1,0 +1,1 @@
+[{"id":"gtm","enabled":false,"priority":10,"when":{"any":[{"field":"from","op":"equals","value":"a@b.com"}]},"do":[{"type":"label","name":"gtm"},{"type":"archive"}],"stop":true}]

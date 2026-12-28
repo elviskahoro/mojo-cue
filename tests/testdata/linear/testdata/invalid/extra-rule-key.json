@@ -1,0 +1,1 @@
+[{"id":"x","enabled":false,"priority":1,"when":{"field":"from","op":"equals","value":"a"},"do":[{"type":"archive"}],"stop":true,"note":"hi"}]

@@ -1,0 +1,1 @@
+[{"id":"hdr","enabled":true,"priority":1,"when":{"field":"header:list-id","op":"exists"},"do":[{"type":"archive"}],"stop":false}]

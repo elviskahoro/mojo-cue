@@ -1,0 +1,1 @@
+[{"id":"x","enabled":"yes","priority":1,"when":{"fact":"do-not-email","op":"equals","value":"true"},"do":[{"type":"label","name":"a"}],"stop":false}]

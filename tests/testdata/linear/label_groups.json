@@ -1,0 +1,4 @@
+{
+  "Billing": ["billing", "invoice", "receipt"],
+  "Meetups": ["already_registered", "meetups"]
+}

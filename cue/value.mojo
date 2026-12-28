@@ -50,6 +50,7 @@ struct Value(Copyable, Movable):
     var pat_a2: List[String]
     var open_tail: Bool
     var validators: List[String]
+    var bounds: List[Value]  # deferred bound pairs (e.g. len>= on open lists)
     var tail_vals: List[Value]
     var embed_vals: List[Value]  # embedded scalar conjuncts (structs)
     var embed_exprs: List[Expr]  # embedded scalar exprs, re-evaled per fixpoint
@@ -82,6 +83,7 @@ struct Value(Copyable, Movable):
         self.pat_a2 = List[String]()
         self.open_tail = False
         self.validators = List[String]()
+        self.bounds = List[Value]()
         self.tail_vals = List[Value]()  # empty means top; see tail_value()
         self.embed_vals = List[Value]()
         self.embed_exprs = List[Expr]()
@@ -567,6 +569,8 @@ def _bound_satisfied(bound: Value, v: Value) -> Bool:
                         n += 1
             if n < 0:
                 return False
+            if v.kind == K_LIST and v.open_tail:
+                continue  # open tail can still grow: defer len constraint
             var op2 = String(b.s[byte = 3 : b.s.byte_length()])
             var target = operand.i
             if op2 == ">=" and not (n >= target):
@@ -643,7 +647,11 @@ def _unify_bound(a: Value, b: Value) raises -> Value:
         or other.kind == K_STRUCT
     ):
         if _bound_satisfied(bound.copy(), other.copy()):
-            return other.copy()
+            var kept = other.copy()
+            if other.kind == K_LIST and other.open_tail:
+                for p in _bound_pairs(bound.copy()):
+                    kept.bounds.append(p.copy())
+            return kept.copy()
         return v_bottom(
             "invalid value "
             + describe(other.copy())
@@ -1373,7 +1381,49 @@ def _validator_detail(fname: String, other: Value) raises -> String:
         if cnt2 <= need2:
             return String("")
         return "string too long"
+    if fname.byte_length() > 14 and String(fname[byte=0:14]) == "list.IsSorted:":
+        if other.kind != K_LIST:
+            return "not a list"
+        var desc = String(fname[byte = 14 : fname.byte_length()]) == "desc"
+        for si in range(len(other.items) - 1):
+            var c = _val_cmp(other.items[si].copy(), other.items[si + 1].copy())
+            if c == 99:  # incomparable: defer
+                return String("")
+            if (not desc and c > 0) or (desc and c < 0):
+                return "list is not sorted"
+        return String("")
     return String("__nv__")
+
+
+def _val_cmp(a0: Value, b0: Value) raises -> Int:
+    # 99 = incomparable (defer). Scalars only.
+    var a = a0.copy()
+    var b = b0.copy()
+    if a.kind == K_DISJ:
+        a = _pick_disj(a.copy())
+    if b.kind == K_DISJ:
+        b = _pick_disj(b.copy())
+    var anum = a.kind == K_INT or a.kind == K_FLOAT
+    var bnum = b.kind == K_INT or b.kind == K_FLOAT
+    if anum and bnum:
+        var fa: Float64 = Float64(a.i) if a.kind == K_INT else a.f
+        var fb: Float64 = Float64(b.i) if b.kind == K_INT else b.f
+        if fa < fb:
+            return -1
+        return 1 if fa > fb else 0
+    if (a.kind == K_STRING or a.kind == K_BYTES) and (
+        b.kind == K_STRING or b.kind == K_BYTES
+    ):
+        if a.s < b.s:
+            return -1
+        return 1 if a.s > b.s else 0
+    if a.kind == K_BOOL and b.kind == K_BOOL:
+        if a.b == b.b:
+            return 0
+        return -1 if not a.b else 1
+    if a.kind == K_NULL and b.kind == K_NULL:
+        return 0
+    return 99
 
 
 def unify(a_in: Value, b_in: Value) raises -> Value:
@@ -1404,6 +1454,29 @@ def unify(a_in: Value, b_in: Value) raises -> Value:
                 + "): "
                 + d2.copy()
             )
+    # Recheck deferred bounds carried on either operand or the result
+    # (len>=`N` on an open list defers until the tail closes).
+    var carried = Value(K_BOUND)
+    carried.s = String("&")
+    for p in a_in.bounds:
+        carried.items.append(p.copy())
+    for p in b_in.bounds:
+        carried.items.append(p.copy())
+    for p in r.bounds:
+        carried.items.append(p.copy())
+    if len(carried.items) > 0:
+        if not _bound_satisfied(carried.copy(), r.copy()):
+            return v_bottom(
+                "invalid value "
+                + describe(r.copy())
+                + ": out of bound "
+                + describe(carried.copy())
+            )
+        var kept2 = r.copy()
+        kept2.bounds = List[Value]()
+        for p in carried.items:
+            kept2.bounds.append(p.copy())
+        return kept2.copy()
     return r.copy()
 
 
@@ -1899,12 +1972,7 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
                 return t.copy()
             result.open_tail = True
             set_tail(result, t.copy())
-        elif a.open_tail:
-            result.open_tail = True
-            set_tail(result, tail_value(a.copy()))
-        elif b.open_tail:
-            result.open_tail = True
-            set_tail(result, tail_value(b.copy()))
+        # one side closed: result length is fixed by the closed side
         return result.copy()
     # Numeric cross-kind equality.
     var a_num = a.kind == K_INT or a.kind == K_FLOAT
@@ -2029,22 +2097,40 @@ def _pick_disj(v: Value) raises -> Value:
 
 def _escape_json_string(s: String) -> String:
     var out = String('"')
-    for i in range(s.byte_length()):
+    var i = 0
+    while i < s.byte_length():
         var b = Int(s.as_bytes()[i])
         if b == 34:
             out += '\\"'
+            i += 1
         elif b == 92:
             out += "\\\\"
+            i += 1
         elif b == 10:
             out += "\\n"
+            i += 1
         elif b == 13:
             out += "\\r"
+            i += 1
         elif b == 9:
             out += "\\t"
+            i += 1
         elif b < 32:
             out += "\\u00" + _hex2(b)
-        else:
+            i += 1
+        elif b < 128:
             out += String(s[byte = i : i + 1])
+            i += 1
+        else:
+            var clen = 2
+            if b >= 240:
+                clen = 4
+            elif b >= 224:
+                clen = 3
+            if i + clen > s.byte_length():
+                clen = s.byte_length() - i
+            out += String(s[byte = i : i + clen])
+            i += clen
     out += '"'
     return out
 

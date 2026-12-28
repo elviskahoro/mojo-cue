@@ -1,0 +1,1 @@
+[{"id":"re","enabled":false,"priority":1,"when":{"field":"from","op":"regex","value":"a"},"do":[{"type":"archive"}],"stop":true}]
