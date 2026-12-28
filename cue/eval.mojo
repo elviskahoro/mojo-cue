@@ -2290,6 +2290,16 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
         if val.kind == K_DISJ and st.kind == K_STRUCT:
             st.embed_vals.append(val.copy())
             return True
+        if (
+            st.kind == K_STRUCT
+            and val.kind != K_STRUCT
+            and val.kind != K_FUNC
+            and val.kind != K_BOTTOM
+        ):
+            # Non-struct embed conjunct (e.g. `l & ["c", "d"]` resolving
+            # to a list): scalar conjunct, not a struct to merge.
+            st.embed_vals.append(val.copy())
+            return True
         var conj_expr = f.value.kind == E_BINARY and (
             f.value.sval == "&" or f.value.sval == "|"
         )
@@ -2633,7 +2643,13 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
                 next_lets[f.name] = nv.copy()
             elif f.kind == F_EMBED and f.value.kind != E_ELLIPSIS:
                 var ev = eval_expr(f.value.copy(), local.copy())
-                if ev.kind == K_DISJ:
+                var disj_all_struct = ev.kind == K_DISJ
+                if disj_all_struct:
+                    for oi2 in ev.items:
+                        if oi2.kind != K_STRUCT and oi2.kind != K_BOTTOM:
+                            disj_all_struct = False
+                            break
+                if disj_all_struct:
                     var opened = List[Value]()
                     for oi in ev.items:
                         if oi.kind == K_STRUCT and oi.closed:
