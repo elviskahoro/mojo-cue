@@ -657,6 +657,24 @@ def _scalar_of_env(v_in: Value, env: Env) raises -> Value:
     return _scalar_of(v.copy())
 
 
+def _disj_text(v: Value) raises -> String:
+    var parts = List[String]()
+    var ty = String("")
+    for alt in v.items:
+        parts.append(describe(alt.copy()))
+        var kn = kind_name(alt.kind)
+        if ty.byte_length() == 0:
+            ty = kn.copy()
+        elif ty != kn:
+            ty = "disjunction"
+    var joined = String("")
+    for pi in range(len(parts)):
+        if pi > 0:
+            joined += " | "
+        joined += parts[pi].copy()
+    return joined.copy() + " (type " + ty.copy() + ")"
+
+
 def _eval_binary(e: Expr, env: Env) raises -> Value:
     var op = e.sval
     if op == "&" or op == "|":
@@ -682,6 +700,10 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
         return unify(l, r)
     l = _scalar_of_env(l.copy(), env.copy())
     r = _scalar_of_env(r.copy(), env.copy())
+    if l.kind == K_DISJ and l.default_idx < 0:
+        return v_bottom("unresolved disjunction " + _disj_text(l.copy()))
+    if r.kind == K_DISJ and r.default_idx < 0:
+        return v_bottom("unresolved disjunction " + _disj_text(r.copy()))
     if op == "==" or op == "!=":
         var lb = l.kind == K_BOTTOM
         var rb = r.kind == K_BOTTOM
