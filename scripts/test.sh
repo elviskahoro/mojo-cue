@@ -40,7 +40,12 @@ run_upstream() {
             total=$((total + 1))
             local verdict
             verdict=$(printf '%s' "$line" | cut -d' ' -f3-)
-            if [ "${verdict%%:*}" = "pass" ]; then
+            if [ "${verdict%%:*}" = "skip" ]; then
+                if grep -qx "$rel" "$failures" 2>/dev/null; then
+                    echo "UNEXPECTED SKIP (remove from failures list) $rel"
+                    fail=1
+                fi
+            elif [ "${verdict%%:*}" = "pass" ]; then
                 if grep -qx "$rel" "$failures" 2>/dev/null; then
                     echo "UNEXPECTED PASS (remove from failures list) $rel"
                     fail=1
