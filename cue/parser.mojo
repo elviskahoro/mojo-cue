@@ -86,11 +86,13 @@ def _default_import_name(path: String) -> String:
 struct Parser(Copyable, Movable):
     var toks: List[Token]
     var pos: Int
+    var depth: Int
     var pending: List[Field]
 
     def __init__(out self, toks: List[Token]):
         self.toks = toks.copy()
         self.pos = 0
+        self.depth = 0
         self.pending = List[Field]()
 
     def cur(self) -> Token:
@@ -439,12 +441,17 @@ struct Parser(Copyable, Movable):
         # Inner label must use ':' — `X=expr` after a label is an alias.
         return self.toks[i].kind == T_COLON
 
+    def _op_same_line(self) -> Bool:
+        if self.depth > 0:
+            return True
+        return self.pos > 0 and self.toks[self.pos].line == self.toks[self.pos - 1].line
+
     def parse_expr(mut self) raises -> Expr:
         return self.parse_or()
 
     def parse_or(mut self) raises -> Expr:
         var lhs = self.parse_unify()
-        while self.at(T_PIPE):
+        while self.at(T_PIPE) and self._op_same_line():
             _ = self.advance()
             var rhs = self.parse_unify()
             lhs = expr_binary("|", lhs, rhs)
@@ -452,7 +459,7 @@ struct Parser(Copyable, Movable):
 
     def parse_unify(mut self) raises -> Expr:
         var lhs = self.parse_cmp()
-        while self.at(T_AMP):
+        while self.at(T_AMP) and self._op_same_line():
             _ = self.advance()
             var rhs = self.parse_cmp()
             lhs = expr_binary("&", lhs, rhs)
@@ -460,7 +467,7 @@ struct Parser(Copyable, Movable):
 
     def parse_cmp(mut self) raises -> Expr:
         var lhs = self.parse_add()
-        while (
+        while self._op_same_line() and (
             self.at(T_EQ)
             or self.at(T_NEQ)
             or self.at(T_LT)
@@ -477,7 +484,7 @@ struct Parser(Copyable, Movable):
 
     def parse_add(mut self) raises -> Expr:
         var lhs = self.parse_mul()
-        while self.at(T_PLUS) or self.at(T_MINUS):
+        while (self.at(T_PLUS) or self.at(T_MINUS)) and self._op_same_line():
             var op = self.advance()
             var rhs = self.parse_mul()
             lhs = expr_binary(op.text, lhs, rhs)
@@ -635,7 +642,9 @@ struct Parser(Copyable, Movable):
             return expr_ident(t.text)
         if t.kind == T_LPAREN:
             _ = self.advance()
+            self.depth += 1
             var e = self.parse_expr()
+            self.depth -= 1
             self.expect(T_RPAREN, "')'")
             return e.copy()
         if t.kind == T_LBRACE:
@@ -667,7 +676,9 @@ struct Parser(Copyable, Movable):
 
     def parse_mul(mut self) raises -> Expr:
         var lhs = self.parse_unary()
-        while self.at(T_STAR) or self.at(T_SLASH) or self.at(T_PERCENT):
+        while (
+            self.at(T_STAR) or self.at(T_SLASH) or self.at(T_PERCENT)
+        ) and self._op_same_line():
             var op = self.advance()
             var rhs = self.parse_unary()
             lhs = expr_binary(op.text, lhs, rhs)
