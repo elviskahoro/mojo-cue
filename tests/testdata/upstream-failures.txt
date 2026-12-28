@@ -1,6 +1,5 @@
 basicrewrite/018_self-reference_cycles.txtar
 builtins/056_issue314.txtar
-builtins/closeall.txtar
 builtins/closed.txtar
 builtins/error.txtar
 builtins/exists.txtar
@@ -114,7 +113,6 @@ resolve/025_definitions.txtar
 resolve/027_new-style_definitions.txtar
 resolve/040_references_from_template_to_concrete.txtar
 resolve/025_definitions.txtar
-resolve/043_diamond-shaped_constraints.txtar
 resolve/045_range_unification.txtar
 resolve/046_predefined_ranges_error.txtar
 resolve/047_struct_comprehensions.txtar

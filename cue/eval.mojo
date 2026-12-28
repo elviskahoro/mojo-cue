@@ -2755,6 +2755,36 @@ def _refresh_embeds(mut v: Value, env: Env) raises:
             v.items[i] = ch2.copy()
 
 
+def _refresh_ident_conjunct_fields(mut st: Value, fields: List[Field], env: Env) raises:
+    if st.kind != K_STRUCT:
+        return
+    for f in fields:
+        if f.kind != F_FIELD or f.label_expr.kind != E_NULL:
+            continue
+        if f.value.kind != E_BINARY or f.value.sval != "&":
+            continue
+        if f.value.children[0].kind != E_IDENT or f.value.children[1].kind != E_STRUCT:
+            continue
+        if f.name not in st.vals:
+            continue
+        var scope = _struct_scope(st.copy(), Dict[String, Value]())
+        var env2 = _env_with(env.copy(), scope.copy())
+        var hit_ref = lookup(f.value.children[0].sval.copy(), env2.copy())
+        if hit_ref.kind != K_STRUCT or len(hit_ref.src_exprs) == 0:
+            continue
+        var r_ref = eval_expr(f.value.children[1].copy(), env2.copy())
+        var hint = unify(hit_ref.copy(), r_ref.copy())
+        var l_ref = _reeval_src_with_prev(
+            hit_ref.src_exprs[0].copy(),
+            hit_ref.copy(),
+            env2.copy(),
+            hint.copy(),
+            f.value.children[0].sval.copy(),
+        )
+        var u = unify(l_ref.copy(), r_ref.copy())
+        st.vals[f.name] = u.copy()
+
+
 def eval_struct(fields: List[Field], env: Env) raises -> Value:
     # Fresh struct per iteration: a bottom produced by an early iteration
     # (e.g. a forward reference not yet in scope) must not stick via
@@ -2934,6 +2964,7 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
     for nm in lets:
         known.append(nm.copy())
     result = _resolve_undefined(result.copy(), known.copy())
+    _refresh_ident_conjunct_fields(result, fields, env_in.copy())
     _ = apply_patterns(result)
     _apply_patterns_eval(result, env_in.copy())
     _apply_alias_deep(result, env_in.copy())
