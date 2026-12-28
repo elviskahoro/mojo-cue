@@ -40,12 +40,36 @@ from .ast import expr_bottomlit, field_import, field_package, expr_call_value
 from .ast import E_STRUCT, E_BINARY
 
 
+def _stamp_expr(e_in: Expr, exps: String) -> Expr:
+    var e = e_in.copy()
+    e.file_exp = exps.copy()
+    for i in range(len(e.children)):
+        e.children[i] = _stamp_expr(e.children[i].copy(), exps.copy())
+    for i in range(len(e.args)):
+        e.args[i] = _stamp_expr(e.args[i].copy(), exps.copy())
+    for i in range(len(e.elems)):
+        e.elems[i] = _stamp_expr(e.elems[i].copy(), exps.copy())
+    for i in range(len(e.fields)):
+        e.fields[i] = _stamp_field(e.fields[i].copy(), exps.copy())
+    return e.copy()
+
+
+def _stamp_field(f_in: Field, exps: String) -> Field:
+    var f = f_in.copy()
+    f.value = _stamp_expr(f.value.copy(), exps.copy())
+    f.cond = _stamp_expr(f.cond.copy(), exps.copy())
+    f.label_expr = _stamp_expr(f.label_expr.copy(), exps.copy())
+    f.guard_expr = _stamp_expr(f.guard_expr.copy(), exps.copy())
+    return f.copy()
+
+
 def _is_builtin_name(name: String) -> Bool:
     var builtins = List[String]()
     builtins.append("len")
     builtins.append("close")
     builtins.append("__closeAll")
     builtins.append("__reclose")
+    builtins.append("__test_experiment")
     builtins.append("and")
     builtins.append("or")
     builtins.append("not")
@@ -89,12 +113,14 @@ struct Parser(Copyable, Movable):
     var pos: Int
     var depth: Int
     var pending: List[Field]
+    var experiments: List[String]
 
     def __init__(out self, toks: List[Token]):
         self.toks = toks.copy()
         self.pos = 0
         self.depth = 0
         self.pending = List[Field]()
+        self.experiments = List[String]()
 
     def cur(self) -> Token:
         return self.toks[self.pos].copy()
@@ -164,10 +190,13 @@ struct Parser(Copyable, Movable):
     def _skip_attrs(mut self):
         while self.at(T_AT):
             _ = self.advance()
+            var attr_name = String("")
             if self.cur().kind == T_IDENT:
+                attr_name = self.cur().text.copy()
                 _ = self.advance()
             if self.at(T_LPAREN):
                 var depth = 0
+                var exp_names = List[String]()
                 while True:
                     var tk = self.advance()
                     if tk.kind == T_LPAREN:
@@ -178,6 +207,22 @@ struct Parser(Copyable, Movable):
                             break
                     elif tk.kind == T_EOF:
                         break
+                    elif depth == 1 and tk.kind == T_IDENT:
+                        exp_names.append(tk.text.copy())
+                if attr_name == "experiment":
+                    if len(exp_names) == 0:
+                        self.experiments = List[String]()
+                    else:
+                        for en in exp_names:
+                            self.experiments.append(en.copy())
+
+    def _exp_string(self) -> String:
+        var out = String("")
+        for i in range(len(self.experiments)):
+            if i > 0:
+                out += " "
+            out += self.experiments[i]
+        return out^
 
     def parse_decls_until(mut self, end_kind: Int) raises -> List[Field]:
         var out = List[Field]()
@@ -187,9 +232,10 @@ struct Parser(Copyable, Movable):
             self.skip_seps()
             if self.at(end_kind) or self.at(T_EOF):
                 break
-            out.append(self.parse_decl())
+            var exps = self._exp_string()
+            out.append(_stamp_field(self.parse_decl(), exps.copy()))
             for pf in self.pending:
-                out.append(pf.copy())
+                out.append(_stamp_field(pf.copy(), exps.copy()))
             self.pending = List[Field]()
         return out.copy()
 

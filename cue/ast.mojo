@@ -69,6 +69,7 @@ struct Field(Copyable, Movable):
 
 struct Expr(Copyable, Movable):
     var kind: Int
+    var file_exp: String  # space-joined @experiment names active at parse point
     var sval: String
     var ival: Int
     var fval: Float64
@@ -91,6 +92,7 @@ struct Expr(Copyable, Movable):
         fields: List[Field],
     ):
         self.kind = kind
+        self.file_exp = String("")
         self.sval = sval.copy()
         self.ival = ival
         self.fval = fval

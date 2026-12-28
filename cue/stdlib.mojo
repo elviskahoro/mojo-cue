@@ -651,7 +651,21 @@ def _flatten_n(v: Value, n: Int) -> List[Value]:
     return out.copy()
 
 
-def eval_stdlib_func(name: String, args: List[Value]) raises -> Value:
+def eval_stdlib_func(
+    name: String, args: List[Value], exps: String = ""
+) raises -> Value:
+    var r = _eval_stdlib_inner(name.copy(), args.copy())
+    # openlists experiment: builtin results are open lists (the experiment
+    # follows the file that contributed the call expression).
+    var padded = " " + exps.copy() + " "
+    if r.kind == K_LIST and not r.open_tail and padded.find(" openlists ") is not None:
+        var opened = r.copy()
+        opened.open_tail = True
+        return opened.copy()
+    return r.copy()
+
+
+def _eval_stdlib_inner(name: String, args: List[Value]) raises -> Value:
     if name == "error":
         if len(args) == 0:
             return v_user_bottom("error")

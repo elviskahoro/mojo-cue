@@ -236,8 +236,13 @@ def _strip_attrs(src: String) raises -> String:
             while k < src.byte_length() and Int(src.as_bytes()[k]) in (32, 9):
                 k += 1
             if k < src.byte_length() and Int(src.as_bytes()[k]) == 40:
-                i = _scan_parens(src, k)
-                out += " "
+                var aname = String(src[byte = i + 1 : j])
+                var endp = _scan_parens(src, k)
+                if aname == "experiment":
+                    out += String(src[byte=i:endp])
+                else:
+                    out += " "
+                i = endp
                 continue
             i = j
             continue
@@ -819,7 +824,7 @@ def _run_case(rel: String) raises -> String:
             var slash = name.rfind("/")
             if slash is None:
                 has_input = True
-                raw += secs[name] + "\n"
+                raw += "@experiment()\n" + secs[name] + "\n"
             else:
                 var dir0 = String(name[byte = 0 : slash.value()])
                 var pkgname = String("")
@@ -837,7 +842,7 @@ def _run_case(rel: String) raises -> String:
                         break
                 var dir = dir0 + "|" + pkgname.copy()
                 if dir in pkg_dirs:
-                    pkg_dirs[dir] = pkg_dirs[dir] + "\n" + secs[name]
+                    pkg_dirs[dir] = pkg_dirs[dir] + "\n@experiment()\n" + secs[name]
                 else:
                     pkg_dirs[dir] = secs[name].copy()
     if not has_input:
@@ -1023,7 +1028,7 @@ def _dump_case(rel: String) raises:
             and String(name[byte=0:4]) != "out/"
             and (n <= 8 or String(name[byte=0:8]) != "cue.mod/")
         ):
-            raw += secs[name] + "\n"
+            raw += "@experiment()\n" + secs[name] + "\n"
     var clean = _strip_attrs(raw.copy())
     var ctx = Context()
     try:

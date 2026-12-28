@@ -1433,6 +1433,11 @@ def _reclose_apply(v: Value, strength: Int) raises -> Value:
     return v.copy()
 
 
+def _exp_on(e: Expr, name: String) -> Bool:
+    var padded = " " + e.file_exp.copy() + " "
+    return padded.find(" " + name + " ") is not None
+
+
 def _eval_call(e: Expr, env: Env) raises -> Value:
     var name = e.sval
     if name.byte_length() > 0:
@@ -1454,7 +1459,7 @@ def _eval_call(e: Expr, env: Env) raises -> Value:
             if lv0.s == "len":
                 var lvres = _eval_call(fake.copy(), env.copy())
                 return lvres.copy()
-            return eval_stdlib_func(lv0.s.copy(), fargs0.copy())
+            return eval_stdlib_func(lv0.s.copy(), fargs0.copy(), e.file_exp.copy())
     if name.byte_length() == 0:
         var callee = eval_expr(e.children[0].copy(), env.copy())
         if callee.kind == K_BOTTOM:
@@ -1484,7 +1489,7 @@ def _eval_call(e: Expr, env: Env) raises -> Value:
             var fake2 = e.copy()
             fake2.sval = callee.s.copy()
             return _eval_call(fake2.copy(), env.copy()).copy()
-        return eval_stdlib_func(callee.s.copy(), fargs.copy())
+        return eval_stdlib_func(callee.s.copy(), fargs.copy(), e.file_exp.copy())
     if name == "error":
         if len(e.args) != 1:
             return v_bottom("error expects 1 argument")
@@ -1497,7 +1502,22 @@ def _eval_call(e: Expr, env: Env) raises -> Value:
         if av0.kind == K_STRING or av0.kind == K_BYTES:
             return v_user_bottom(av0.s.copy())
         return v_user_bottom(describe(av0.copy()))
+    if name == "__test_experiment":
+        if not _exp_on(e.copy(), "testing"):
+            return v_bottom(
+                "error in call to testExperiment: testing experiment disabled"
+            )
+        if len(e.args) != 1:
+            return v_bottom(
+                "error in call to testExperiment: wrong number of arguments"
+            )
+        return eval_expr(e.args[0].copy(), env.copy())
     if name == "__reclose":
+        if not _exp_on(e.copy(), "explicitopen"):
+            return v_bottom(
+                "error in call to __reclose: __reclose may only be used when"
+                " explicitopen is enabled"
+            )
         if len(e.args) != 1:
             return v_bottom("error in call to __reclose: wrong number of arguments")
         var aexpr = e.args[0].copy()
@@ -1548,6 +1568,11 @@ def _eval_call(e: Expr, env: Env) raises -> Value:
             return v_disj(opts9.copy(), rv.default_idx).copy()
         return _reclose_apply(rv.copy(), strength).copy()
     if name == "__closeAll":
+        if not _exp_on(e.copy(), "explicitopen"):
+            return v_bottom(
+                "error in call to __closeAll: __closeAll may only be used when"
+                " explicitopen is enabled"
+            )
         if len(e.args) != 1:
             return v_bottom("error in call to __closeAll: wrong number of arguments")
         if e.args[0].kind != E_STRUCT and e.args[0].kind != E_LIST:
