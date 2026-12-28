@@ -2076,10 +2076,26 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
         return changed
     if f.kind == F_EMBED:
         if f.value.kind == E_ELLIPSIS:
-            if st.kind == K_STRUCT and not st.open_tail:
-                st.open_tail = True
-                return True
-            return False
+            if (
+                len(f.value.children) > 0
+                and f.value.children[0].kind == E_IDENT
+                and f.value.children[0].sval == "_"
+            ):
+                if st.kind == K_STRUCT and not st.open_tail:
+                    st.open_tail = True
+                    return True
+                return False
+            var sval2 = eval_expr(f.value.children[0].copy(), env.copy())
+            if sval2.kind == K_STRUCT and sval2.closed:
+                sval2 = _open_deep(sval2.copy())
+            if sval2.kind == K_STRUCT:
+                var u2 = unify(st.copy(), sval2.copy())
+                if u2.kind == K_STRUCT:
+                    var before2 = to_cue(st)
+                    _copy_struct_fields(st, u2)
+                    return to_cue(st) != before2
+            struct_set(st, "_", v_bottom("embed non-struct " + describe(sval2.copy())))
+            return True
         var val = eval_expr(f.value.copy(), env.copy())
         if val.kind == K_BOOL:
             if val.b:
