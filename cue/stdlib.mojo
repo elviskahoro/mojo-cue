@@ -590,7 +590,12 @@ def _yaml_block(v: Value, indent: String) raises -> String:
                 var sub = _yaml_block(iv.copy(), indent + "  ")
                 var nl = sub.find("\n")
                 if nl is not None and nl.value() > 0:
-                    out += indent + "- " + String(sub[byte = indent.byte_length() + 2 : nl.value()]) + "\n"
+                    out += (
+                        indent
+                        + "- "
+                        + String(sub[byte = indent.byte_length() + 2 : nl.value()])
+                        + "\n"
+                    )
                     out += String(sub[byte = nl.value() + 1 : sub.byte_length()])
                 else:
                     out += indent + "-\n" + sub.copy()
