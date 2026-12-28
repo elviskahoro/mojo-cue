@@ -297,9 +297,15 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
         var out_s = String("")
         for part in e.children:
             var pv = _scalar_of(eval_expr(part.copy(), env.copy()))
-            if pv.kind == K_STRUCT and len(pv.embed_exprs) > 0 and len(pv.embed_vals) == 0:
+            if (
+                pv.kind == K_STRUCT
+                and len(pv.embed_exprs) > 0
+                and len(pv.embed_vals) == 0
+            ):
                 var sc9 = _struct_scope(pv.copy(), Dict[String, Value]())
-                var pv9 = eval_expr(pv.embed_exprs[0].copy(), _env_with(env.copy(), sc9.copy()))
+                var pv9 = eval_expr(
+                    pv.embed_exprs[0].copy(), _env_with(env.copy(), sc9.copy())
+                )
                 if pv9.kind != K_STRUCT:
                     pv = pv9.copy()
             if pv.kind == K_BOTTOM:
