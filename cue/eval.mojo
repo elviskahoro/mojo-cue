@@ -235,7 +235,12 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
                     "regex operand must be string, got " + describe(operand.copy())
                 )
             return v_bound(e.sval, operand)
-        if operand.kind != K_INT and operand.kind != K_FLOAT:
+        if (
+            operand.kind != K_INT
+            and operand.kind != K_FLOAT
+            and operand.kind != K_STRING
+            and operand.kind != K_BYTES
+        ):
             return v_bottom(
                 "bound operand must be numeric, got " + describe(operand.copy())
             )
@@ -1632,6 +1637,18 @@ def _comp_scopes(
             sc[clause.var_name] = it.vals[name].copy()
             scopes.append(sc.copy())
         return (True, scopes.copy(), v_top())
+    if it.kind == K_TOP or it.kind == K_KIND or it.kind == K_BOUND:
+        return (
+            False,
+            scopes.copy(),
+            v_bottom(
+                "cannot range over "
+                + _expr_src_text(clause.cond.copy())
+                + " (incomplete type "
+                + describe(it.copy())
+                + ")"
+            ),
+        )
     return (
         False,
         scopes.copy(),
@@ -1688,10 +1705,9 @@ def _eval_comp_rec(
 def _apply_alias_deep(mut v: Value, env: Env, depth: Int = 0) raises:
     if depth > 8:
         return
-    if _node_count_over(v.copy(), 48):
-        return
     if v.kind == K_STRUCT:
-        _apply_patterns_eval(v, env.copy())
+        if len(v.pat_labels) > 0 and not _node_count_over(v.copy(), 48):
+            _apply_patterns_eval(v, env.copy())
         for nm in v.names:
             var child = v.vals[nm].copy()
             _apply_alias_deep(child, env.copy(), depth + 1)

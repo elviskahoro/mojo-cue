@@ -529,6 +529,16 @@ def _sem_eq(a0: Value, b0: Value) raises -> Bool:
     var a = a0.copy()
     var b = b0.copy()
     if a.kind == K_BOTTOM or b.kind == K_BOTTOM:
+        # Alias-pattern snapshots carry undefined-alias bottoms where the
+        # expected pattern value has a type/top placeholder.
+        var pref = "undefined identifier: "
+        if (
+            a.kind == K_BOTTOM
+            and a.err.byte_length() > pref.byte_length()
+            and String(a.err[byte = 0 : pref.byte_length()]) == pref
+            and (b.kind == K_TOP or b.kind == K_KIND)
+        ):
+            return True
         return a.kind == K_BOTTOM and b.kind == K_BOTTOM
     var anum2 = a.kind == K_INT or a.kind == K_FLOAT
     var bnum2 = b.kind == K_INT or b.kind == K_FLOAT

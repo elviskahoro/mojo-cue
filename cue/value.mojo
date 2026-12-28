@@ -587,6 +587,18 @@ def _bound_satisfied(bound: Value, v: Value) -> Bool:
             if not re.search(v.s.copy()):
                 return False
             continue
+        if operand.kind == K_STRING or operand.kind == K_BYTES:
+            if v.kind != K_STRING and v.kind != K_BYTES:
+                return False
+            if b.s == "<" and not (v.s < operand.s):
+                return False
+            if b.s == "<=" and not (v.s <= operand.s):
+                return False
+            if b.s == ">" and not (v.s > operand.s):
+                return False
+            if b.s == ">=" and not (v.s >= operand.s):
+                return False
+            continue
         var x: Float64 = Float64(v.i) if v.kind == K_INT else v.f
         var y: Float64 = Float64(operand.i) if operand.kind == K_INT else operand.f
         if b.s == "<" and not (x < y):
@@ -738,6 +750,11 @@ def set_tail(mut v: Value, t: Value):
 
 
 def pattern_matches(label: Value, name: String) -> Bool:
+    if label.kind == K_DISJ:
+        for alt in label.items:
+            if pattern_matches(alt.copy(), name.copy()):
+                return True
+        return False
     if label.kind == K_KIND:
         if label.s == "string":
             return not is_hidden_name(name)
@@ -745,6 +762,42 @@ def pattern_matches(label: Value, name: String) -> Bool:
     if label.kind == K_STRING:
         return label.s == name
     if label.kind == K_TOP:
+        return True
+    if label.kind == K_BOUND and label.s != "=~":
+        for bp in _bound_pairs(label.copy()):
+            if len(bp.items) == 0:
+                return False
+            var opv = bp.items[0].copy()
+            if opv.kind == K_STRING or opv.kind == K_BYTES:
+                if bp.s == "<" and not (name < opv.s):
+                    return False
+                if bp.s == "<=" and not (name <= opv.s):
+                    return False
+                if bp.s == ">" and not (name > opv.s):
+                    return False
+                if bp.s == ">=" and not (name >= opv.s):
+                    return False
+            elif opv.kind == K_INT:
+                var ok_int = name.byte_length() > 0
+                var nv = 0
+                for ci in range(name.byte_length()):
+                    var cc = Int(name.as_bytes()[ci])
+                    if cc < 48 or cc > 57:
+                        ok_int = False
+                        break
+                    nv = nv * 10 + (cc - 48)
+                if not ok_int:
+                    return False
+                if bp.s == "<" and not (nv < opv.i):
+                    return False
+                if bp.s == "<=" and not (nv <= opv.i):
+                    return False
+                if bp.s == ">" and not (nv > opv.i):
+                    return False
+                if bp.s == ">=" and not (nv >= opv.i):
+                    return False
+            else:
+                return False
         return True
     if label.kind == K_BOUND and label.s == "=~" and len(label.items) > 0:
         var pat = label.items[0].copy()
