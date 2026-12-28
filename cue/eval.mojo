@@ -652,12 +652,27 @@ def _merge_disj(lhs: Value, rhs: Value) raises -> Value:
     return v_disj(opts, def_idx)
 
 
+def _env_int(env: Env, key: String, default: Int) raises -> Int:
+    for i in range(len(env) - 1, -1, -1):
+        if key in env[i]:
+            return env[i][key].i
+    return default
+
+
 def _scalar_of_env(v_in: Value, env: Env) raises -> Value:
     var v = v_in.copy()
+    # Re-entrancy bound: a struct embedded in itself (let R = self;
+    # [R + ""][0]) would otherwise recurse forever re-evaluating its own
+    # embed exprs. Past the bound, fall back to snapshot embed values.
+    var sdepth = _env_int(env.copy(), "__scalar_depth__", 0)
+    if sdepth > 8:
+        return _scalar_of(v.copy())
     if v.kind == K_STRUCT and len(v.embed_exprs) > 0:
         var lets0 = Dict[String, Value]()
         var sc = _struct_scope(v.copy(), lets0.copy())
-        var env2 = _env_with(env.copy(), sc.copy())
+        var dsc = Dict[String, Value]()
+        dsc["__scalar_depth__"] = v_int(sdepth + 1)
+        var env2 = _env_with(_env_with(env.copy(), sc.copy()), dsc.copy())
         var acc = v_top()
         var have = False
         for ev in v.embed_vals:
