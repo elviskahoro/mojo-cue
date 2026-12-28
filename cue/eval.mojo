@@ -1856,6 +1856,30 @@ def _eval_call(e: Expr, env: Env) raises -> Value:
     return v_bottom("unsupported call " + name)
 
 
+def _node_count(v: Value, cap: Int) raises -> Int:
+    # Node count, stopping at cap+1 (values above cap report cap+1).
+    var stack = List[Value]()
+    stack.append(v.copy())
+    var count = 0
+    while len(stack) > 0:
+        var cur = stack[len(stack) - 1].copy()
+        _ = stack.pop()
+        count += 1
+        if count > cap:
+            return count
+        if cur.kind == K_STRUCT:
+            for nm in cur.names:
+                stack.append(cur.vals[nm].copy())
+            for pv in cur.pat_vals:
+                stack.append(pv.copy())
+        elif cur.kind == K_LIST or cur.kind == K_DISJ:
+            for it in cur.items:
+                stack.append(it.copy())
+            if cur.kind == K_LIST and cur.open_tail:
+                stack.append(tail_value(cur.copy()))
+    return count
+
+
 def _node_count_over(v: Value, budget: Int) raises -> Bool:
     # True if the value tree has more than `budget` nodes (bounded walk).
     # Structural cycles (a: a) double the snapshot size every fixpoint
@@ -2628,6 +2652,7 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
     # unification with the value the next iteration computes.
     var st = v_struct()
     var lets = Dict[String, Value]()
+    var prev_nodes = 0
     for _ in range(20):
         var scope = _struct_scope(st, lets)
         var local = _env_with(env, scope)
@@ -2681,7 +2706,14 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
             # Early budget cut: recursive-embed snapshots (e.g.
             # #A: string | {#A}) can otherwise grow exponentially across
             # nested fixpoints before the post-loop node check fires.
-            if _node_count_over(next_st.copy(), 2000):
+            # Growth-aware: only cut when still expanding past both the
+            # absolute budget and the previous iteration's size, so big
+            # but converging structs (large JSON instances) are exempt.
+            if (
+                prev_nodes > 0
+                and _node_count_over(next_st.copy(), 20000)
+                and _node_count_over(next_st.copy(), prev_nodes * 2)
+            ):
                 blown = True
                 break
         if blown:
@@ -2697,6 +2729,7 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
             st = next_st.copy()
             lets = next_lets.copy()
             break
+        prev_nodes = _node_count(next_st.copy(), 1000000)
         var same_st = _fingerprint(next_st.copy()) == _fingerprint(st.copy())
         var same_lets = len(next_lets) == len(lets)
         if same_lets:
