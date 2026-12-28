@@ -2655,13 +2655,42 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
 
 
 def import_env(ast: Expr) raises -> Env:
+    return import_env_pkg(ast.copy(), Dict[String, String](), 0)
+
+
+def import_env_pkg(
+    ast: Expr, modules: Dict[String, String], depth: Int
+) raises -> Env:
     var scope = Dict[String, Value]()
     for f in ast.fields:
         if f.kind == F_IMPORT:
-            scope[f.name] = stdlib_package(f.value.sval.copy())
+            var path = f.value.sval.copy()
+            if path in modules:
+                if depth > 16:
+                    scope[f.name] = v_bottom("import cycle detected: " + path.copy())
+                else:
+                    scope[f.name] = _eval_package_source(
+                        modules[path].copy(), modules.copy(), depth + 1
+                    )
+            else:
+                scope[f.name] = stdlib_package(path.copy())
     var env = Env()
     env.append(scope.copy())
     return env.copy()
+
+
+def _eval_package_source(
+    src: String, modules: Dict[String, String], depth: Int
+) raises -> Value:
+    var ast = parse_source(src.copy())
+    var env = import_env_pkg(ast.copy(), modules.copy(), depth)
+    var non_import = List[Int]()
+    for i in range(len(ast.fields)):
+        if ast.fields[i].kind != F_IMPORT:
+            non_import.append(i)
+    if len(non_import) == 1 and ast.fields[non_import[0]].kind == F_EMBED:
+        return eval_expr(ast.fields[non_import[0]].value.copy(), env.copy())
+    return eval_expr(ast.copy(), env.copy())
 
 
 def eval_source(src: String) raises -> Value:

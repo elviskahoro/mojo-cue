@@ -758,12 +758,56 @@ def _expected_imports(src: String) -> String:
     return pre + src.copy()
 
 
+def _external_imports(raw: String) -> List[String]:
+    var out = List[String]()
+    var in_group = False
+    for line in _split_lines(raw):
+        var t = String(line.strip())
+        var n = t.byte_length()
+        if n == 0:
+            continue
+        var b = t.as_bytes()
+        var is_import = (
+            n >= 6
+            and Int(b[0]) == 105
+            and Int(b[1]) == 109
+            and Int(b[2]) == 112
+            and Int(b[3]) == 111
+            and Int(b[4]) == 114
+            and Int(b[5]) == 116
+        )
+        if is_import or in_group:
+            for q in _quoted_in_line(t.copy()):
+                if not _is_stdlib_path(q.copy()) and q not in out:
+                    out.append(q.copy())
+            if is_import and t.find("(") is not None:
+                in_group = True
+            if in_group and t.find(")") is not None:
+                in_group = False
+    return out.copy()
+
+
+def _module_name_of(secs: Dict[String, String]) raises -> String:
+    if "cue.mod/module.cue" not in secs:
+        return String("")
+    var text = secs["cue.mod/module.cue"]
+    for line in _split_lines(text):
+        var t = String(line.strip())
+        if t.byte_length() > 6 and String(t[byte = 0 : 6]) == "module":
+            var qs = _quoted_in_line(t.copy())
+            if len(qs) > 0:
+                return qs[0].copy()
+    return String("")
+
+
 def _run_case(rel: String) raises -> String:
     # Returns "pass", "skip:<reason>", or "fail:<reason>".
     var text = _read("tests/testdata/upstream/" + rel)
     var secs = _sections(text)
     var raw = String("")
     var has_input = False
+    var module_name = _module_name_of(secs.copy())
+    var pkg_dirs = Dict[String, String]()
     for name in secs:
         var n = name.byte_length()
         if (
@@ -772,20 +816,70 @@ def _run_case(rel: String) raises -> String:
             and String(name[byte=0:4]) != "out/"
             and (n <= 8 or String(name[byte=0:8]) != "cue.mod/")
         ):
-            has_input = True
-            raw += secs[name] + "\n"
+            var slash = name.rfind("/")
+            if slash is None:
+                has_input = True
+                raw += secs[name] + "\n"
+            else:
+                var dir0 = String(name[byte = 0 : slash.value()])
+                var pkgname = String("")
+                for pline in _split_lines(secs[name]):
+                    var pt = String(pline.strip())
+                    if pt.byte_length() > 8 and String(pt[byte = 0 : 8]) == "package ":
+                        var rest2 = String(pt[byte = 8 : pt.byte_length()]).strip()
+                        var nm2 = String("")
+                        for ci in range(rest2.byte_length()):
+                            var cc = Int(rest2.as_bytes()[ci])
+                            if cc == 32 or cc == 9:
+                                break
+                            nm2 += String(rest2[byte = ci : ci + 1])
+                        pkgname = nm2.copy()
+                        break
+                var dir = dir0 + "|" + pkgname.copy()
+                if dir in pkg_dirs:
+                    pkg_dirs[dir] = pkg_dirs[dir] + "\n" + secs[name]
+                else:
+                    pkg_dirs[dir] = secs[name].copy()
     if not has_input:
         return String("skip:no-input")
     if text.find("#inlinetest:exclude") is not None:
         return String("skip:inlinetest-exclude")
+    var registry = Dict[String, String]()
+    if module_name.byte_length() > 0:
+        var dir_groups = Dict[String, Int]()
+        for d in pkg_dirs:
+            var bar = d.find("|")
+            var dname = d.copy()
+            if bar is not None:
+                dname = String(d[byte = 0 : bar.value()])
+            if dname in dir_groups:
+                dir_groups[dname] = dir_groups[dname] + 1
+            else:
+                dir_groups[dname] = 1
+        for d in pkg_dirs:
+            var bar2 = d.find("|")
+            var dname2 = d.copy()
+            var pname = String("")
+            if bar2 is not None:
+                dname2 = String(d[byte = 0 : bar2.value()])
+                pname = String(d[byte = bar2.value() + 1 : d.byte_length()])
+            if pname.byte_length() > 0:
+                registry[module_name + "/" + dname2 + ":" + pname] = pkg_dirs[d].copy()
+            if dir_groups[dname2] == 1:
+                registry[module_name + "/" + dname2] = pkg_dirs[d].copy()
+    for imp in _external_imports(raw.copy()):
+        if imp not in registry:
+            return String("skip:external-import:" + imp.copy())
     var skip_r = _skip_reason(raw.copy())
-    if skip_r.byte_length() > 0:
+    if skip_r.byte_length() > 0 and String(skip_r[byte = 0 : 20]) != "skip:external-import":
         return skip_r.copy()
     if String(rel[byte=0:10]) == "benchmarks":
         return String("skip:benchmarks")
     var anns = _annotations(raw.copy())
     var clean = _strip_attrs(raw.copy())
     var ctx = Context()
+    for rp in registry:
+        ctx.add_module(rp.copy(), _strip_attrs(registry[rp].copy()))
     var root = Value(0)
     try:
         root = ctx.compile(clean.copy())

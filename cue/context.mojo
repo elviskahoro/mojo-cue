@@ -3,16 +3,18 @@
 # cue-py/Go Context.Compile semantics.
 
 from .ast import F_EMBED
-from .eval import eval_expr, Env, import_env
+from .eval import eval_expr, Env, import_env_pkg
 from .parser import parse_source
 from .value import Value, v_top, v_bottom, v_int, v_bool, v_float
 from .value import v_string, v_bytes
 from .options import BuildOptions
 
 
-def compile_source(src: String) raises -> Value:
+def compile_source(
+    src: String, modules: Dict[String, String] = Dict[String, String]()
+) raises -> Value:
     var ast = parse_source(src)
-    var env = import_env(ast.copy())
+    var env = import_env_pkg(ast.copy(), modules.copy(), 0)
     var non_import = List[Int]()
     for i in range(len(ast.fields)):
         if ast.fields[i].kind != 5:  # F_IMPORT
@@ -24,18 +26,21 @@ def compile_source(src: String) raises -> Value:
 
 struct Context(Copyable, Movable):
     var _dummy: Int
+    var modules: Dict[String, String]
 
     def __init__(out self):
         self._dummy = 0
+        self.modules = Dict[String, String]()
+
+    def add_module(mut self, path: String, source: String):
+        self.modules[path] = source.copy()
 
     def compile(self, src: String) raises -> Value:
-        return compile_source(src)
+        return compile_source(src, self.modules.copy())
 
     def compile_with_options(self, src: String, opts: BuildOptions) raises -> Value:
-        # Build options (filename/import path) affect error messages and
-        # module resolution in later stages; compilation is identical.
         _ = opts
-        return compile_source(src)
+        return compile_source(src, self.modules.copy())
 
     def top(self) -> Value:
         return v_top()
