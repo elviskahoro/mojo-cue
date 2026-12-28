@@ -54,6 +54,7 @@ definitions/issue271.txtar
 definitions/issue317.txtar
 definitions/issue342.txtar
 definitions/issue3834.txtar
+definitions/selectclosed.txtar
 disjunctions/019_ips.txtar
 disjunctions/confluence.txtar
 disjunctions/defaults.txtar
