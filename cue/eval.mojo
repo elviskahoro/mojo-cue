@@ -107,6 +107,30 @@ def _compact(v: Value) raises -> String:
     return describe(v.copy())
 
 
+def _struct_has_patterns(v: Value) -> Bool:
+    return v.kind == K_STRUCT and len(v.pat_labels) > 0
+
+
+def _fields_have_pattern(fields: List[Field]) -> Bool:
+    for f in fields:
+        if f.kind == F_PATTERN:
+            return True
+        if f.kind == F_FIELD and f.value.kind == E_STRUCT:
+            if _fields_have_pattern(f.value.fields):
+                return True
+        if f.kind == F_EMBED and f.value.kind == E_STRUCT:
+            if _fields_have_pattern(f.value.fields):
+                return True
+    return False
+
+
+def _prev_seed_scope(prev_val: Value, field_name: String) raises -> Dict[String, Value]:
+    var psc = Dict[String, Value]()
+    psc["__cue_prev__"] = prev_val.copy()
+    psc["__cue_prev_field__"] = v_string(field_name.copy())
+    return psc.copy()
+
+
 def _render_interp_lenient(e: Expr, env: Env) raises -> String:
     var out_s2 = String("")
     for part in e.children:
@@ -356,11 +380,21 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
         var hit = lookup(e.sval, env)
         if hit.kind == K_STRUCT and len(hit.src_exprs) > 0:
             var has_prev = False
+            var prev_field = String("")
             for sc0 in env:
                 if "__cue_prev__" in sc0:
                     has_prev = True
+                    if "__cue_prev_field__" in sc0:
+                        prev_field = sc0["__cue_prev_field__"].s.copy()
                     break
-            if has_prev:
+            if has_prev and (
+                prev_field == e.sval
+                or (
+                    prev_field.byte_length() > 0
+                    and e.sval.byte_length() > 0
+                    and String(e.sval[byte=0:1]) == "#"
+                )
+            ):
                 return eval_expr(hit.src_exprs[0].copy(), env.copy())
         return hit.copy()
     if e.kind == E_LIST:
@@ -738,6 +772,21 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
                 return unify(bound_val.copy(), other_val.copy())
             var merged = _merge_disj(bound_val.copy(), other_val.copy())
             return merged.copy()
+    if op == "&" and e.children[0].kind == E_IDENT and e.children[1].kind == E_STRUCT:
+        var hit_ref = lookup(e.children[0].sval, env)
+        if hit_ref.kind == K_STRUCT and len(hit_ref.src_exprs) > 0:
+            var r_ref = eval_expr(e.children[1].copy(), env.copy())
+            var hint = unify(hit_ref.copy(), r_ref.copy())
+            var env_ref = _env_with(
+                env.copy(),
+                _prev_seed_scope(hint.copy(), e.children[0].sval.copy()).copy(),
+            )
+            var l_ref = eval_expr(hit_ref.src_exprs[0].copy(), env_ref.copy())
+            if hit_ref.deep_closed:
+                l_ref = _close_deep(l_ref.copy(), True)
+            elif hit_ref.closed:
+                l_ref = _close_top(l_ref.copy())
+            return unify(l_ref.copy(), r_ref.copy())
     var l = eval_expr(e.children[0].copy(), env.copy())
     var r = eval_expr(e.children[1].copy(), env.copy())
     if op == "|":
@@ -1615,7 +1664,14 @@ def _eval_call(e: Expr, env: Env) raises -> Value:
             for o2 in av2.items:
                 opts2.append(_close_deep(o2.copy(), True))
             return v_disj(opts2.copy(), av2.default_idx)
-        return _close_deep(av2.copy(), True)
+        var ca_out = _close_deep(av2.copy(), True)
+        if (
+            ca_out.kind == K_STRUCT
+            and e.args[0].kind == E_STRUCT
+            and len(ca_out.src_exprs) == 0
+        ):
+            ca_out.src_exprs.append(e.args[0].copy())
+        return ca_out.copy()
     if name == "close":
         if len(e.args) != 1:
             return v_bottom("close expects 1 argument")
@@ -1627,7 +1683,14 @@ def _eval_call(e: Expr, env: Env) raises -> Value:
             for o in cv_raw.items:
                 opts.append(_close_top(o.copy()))
             return v_disj(opts.copy(), cv_raw.default_idx)
-        return _close_top(cv_raw.copy())
+        var ct_out = _close_top(cv_raw.copy())
+        if (
+            ct_out.kind == K_STRUCT
+            and e.args[0].kind == E_STRUCT
+            and len(ct_out.src_exprs) == 0
+        ):
+            ct_out.src_exprs.append(e.args[0].copy())
+        return ct_out.copy()
     if name == "and":
         if len(e.args) != 1:
             return v_bottom("and expects 1 argument")
@@ -2284,9 +2347,10 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
         # Scope-only seeding: the result is still built fresh below.
         var env3 = env.copy()
         if fname in st.vals and st.vals[fname].kind == K_STRUCT:
-            var psc0 = Dict[String, Value]()
-            psc0["__cue_prev__"] = st.vals[fname].copy()
-            env3 = _env_with(env.copy(), psc0.copy())
+            env3 = _env_with(
+                env.copy(),
+                _prev_seed_scope(st.vals[fname].copy(), fname.copy()).copy(),
+            )
         var val = eval_expr(f.value.copy(), env3.copy())
         if (
             fname.byte_length() > 0
@@ -2705,8 +2769,13 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
                     var u0 = unify(psc2[kk].copy(), scope[kk].copy())
                     psc2[kk] = u0.copy() if u0.kind != K_BOTTOM else scope[kk].copy()
                 elif kk in psc2:
-                    var u1 = unify(psc2[kk].copy(), scope[kk].copy())
-                    psc2[kk] = u1.copy() if u1.kind != K_BOTTOM else scope[kk].copy()
+                    if kk.byte_length() > 0 and String(kk[byte=0:1]) == "[":
+                        psc2[kk] = scope[kk].copy()
+                    else:
+                        var u1 = unify(psc2[kk].copy(), scope[kk].copy())
+                        psc2[kk] = (
+                            u1.copy() if u1.kind != K_BOTTOM else scope[kk].copy()
+                        )
                 else:
                     psc2[kk] = scope[kk].copy()
             scope = psc2.copy()
@@ -2754,12 +2823,18 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
                 if (
                     f.kind == F_FIELD
                     and f.label_expr.kind == E_NULL
+                    and (
+                        f.value.kind != E_STRUCT
+                        or not _fields_have_pattern(f.value.fields)
+                    )
                     and f.name in st.vals
                     and st.vals[f.name].kind == K_STRUCT
+                    and not _struct_has_patterns(st.vals[f.name].copy())
                 ):
-                    var psc9 = Dict[String, Value]()
-                    psc9["__cue_prev__"] = st.vals[f.name].copy()
-                    env4 = _env_with(local.copy(), psc9.copy())
+                    env4 = _env_with(
+                        local.copy(),
+                        _prev_seed_scope(st.vals[f.name].copy(), f.name.copy()).copy(),
+                    )
                 _ = _apply_field(next_st, f.copy(), env4.copy())
                 if (
                     f.kind == F_FIELD

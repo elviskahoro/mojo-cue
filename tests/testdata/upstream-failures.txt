@@ -1,12 +1,10 @@
 basicrewrite/018_self-reference_cycles.txtar
 builtins/056_issue314.txtar
-builtins/all.txtar
 builtins/closeall.txtar
 builtins/closed.txtar
 builtins/error.txtar
 builtins/exists.txtar
 builtins/isconcrete.txtar
-builtins/issue490.txtar
 builtins/list/sort.txtar
 builtins/matchif.txtar
 builtins/matchn.txtar
@@ -92,7 +90,6 @@ eval/structs.txtar
 eval/unify.txtar
 export/issue2119.txtar
 fulleval/008_nested_templates_in_one_field.txtar
-fulleval/009_template_unification_within_one_struct.txtar
 fulleval/020_complex_interaction_of_groundness.txtar
 fulleval/021_complex_groundness_2.txtar
 fulleval/022_references_from_template_to_concrete.txtar
