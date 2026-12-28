@@ -302,6 +302,8 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
                 ):
                     return pv.copy()
                 return v_bottom("invalid interpolation: " + pv.err.copy())
+            if pv.kind == K_DISJ and pv.default_idx >= 0 and pv.default_idx < len(pv.items):
+                pv = pv.items[pv.default_idx].copy()
             if pv.kind == K_STRING or pv.kind == K_BYTES:
                 out_s += pv.s
             elif pv.kind == K_INT or pv.kind == K_FLOAT or pv.kind == K_BOOL:

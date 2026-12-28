@@ -836,6 +836,29 @@ def _contains_bottom(v0: Value) raises -> Bool:
     return False
 
 
+def _contains_hard_bottom(v0: Value) raises -> Bool:
+    var stack = List[Value]()
+    stack.append(v0.copy())
+    var steps = 0
+    while len(stack) > 0:
+        var cur = stack[len(stack) - 1].copy()
+        _ = stack.pop()
+        steps += 1
+        if steps > 4000:
+            return False
+        if cur.kind == K_BOTTOM and not cur.user_err:
+            return True
+        if cur.kind == K_STRUCT:
+            for nm in cur.names:
+                if nm in cur.optional:
+                    continue
+                stack.append(cur.vals[nm].copy())
+        elif cur.kind == K_LIST or cur.kind == K_DISJ:
+            for it9 in cur.items:
+                stack.append(it9.copy())
+    return False
+
+
 def apply_patterns(mut st: Value) raises -> Bool:
     # Unify each field with every matching pattern constraint.
     # Returns False (struct replaced by bottom content) on conflict:
@@ -1688,6 +1711,7 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
         var def_idx = -1
         var def_a = -1
         var def_b = -1
+        var hard_flags = List[Bool]()
         for i in range(len(ao)):
             for j in range(len(bo)):
                 var u = unify(ao[i].copy(), bo[j].copy())
@@ -1711,6 +1735,32 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
                         if def_b < 0:
                             def_b = len(results)
                     results.append(u.copy())
+                    hard_flags.append(_contains_hard_bottom(u.copy()))
+        var any_hard = False
+        var any_clean = False
+        for hf in hard_flags:
+            if hf:
+                any_hard = True
+            else:
+                any_clean = True
+        if any_hard and any_clean:
+            var kept = List[Value]()
+            var remap = List[Int]()
+            var ndef_a = -1
+            var ndef_b = -1
+            for ri in range(len(results)):
+                if hard_flags[ri]:
+                    remap.append(-1)
+                    continue
+                remap.append(len(kept))
+                if ri == def_a:
+                    ndef_a = len(kept)
+                if ri == def_b:
+                    ndef_b = len(kept)
+                kept.append(results[ri].copy())
+            results = kept.copy()
+            def_a = ndef_a
+            def_b = ndef_b
         if def_a >= 0 and def_b >= 0 and def_a != def_b:
             def_idx = -1
         elif def_a >= 0:
