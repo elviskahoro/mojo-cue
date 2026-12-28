@@ -2323,14 +2323,12 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
         if val.kind == K_DISJ and st.kind == K_STRUCT:
             st.embed_vals.append(val.copy())
             return True
-        if (
-            st.kind == K_STRUCT
-            and val.kind != K_STRUCT
-            and val.kind != K_FUNC
-            and val.kind != K_BOTTOM
-        ):
-            # Non-struct embed conjunct (e.g. `l & ["c", "d"]` resolving
-            # to a list): scalar conjunct, not a struct to merge.
+        if st.kind == K_STRUCT and val.kind == K_LIST:
+            # List embed conjunct (e.g. `l & ["c", "d"]` resolving to a
+            # list): scalar conjunct, not a struct to merge. Scalars
+            # (int/string/bool) keep the struct-unify path below, whose
+            # conflict errors Go's embed distribution produces
+            # (scalars/yield, disjunctions/issue4447).
             st.embed_vals.append(val.copy())
             return True
         var conj_expr = f.value.kind == E_BINARY and (
@@ -2708,10 +2706,13 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
                 next_lets[f.name] = nv.copy()
             elif f.kind == F_EMBED and f.value.kind != E_ELLIPSIS:
                 var ev = eval_expr(f.value.copy(), local.copy())
+                # Struct-distribution (pending_disj) is correct for
+                # struct/scalar alts; list alts are scalar embeds
+                # (fulleval/012) and must not distribute the struct.
                 var disj_all_struct = ev.kind == K_DISJ
                 if disj_all_struct:
                     for oi2 in ev.items:
-                        if oi2.kind != K_STRUCT and oi2.kind != K_BOTTOM:
+                        if oi2.kind == K_LIST:
                             disj_all_struct = False
                             break
                 if disj_all_struct:
