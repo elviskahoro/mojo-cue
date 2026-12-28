@@ -461,7 +461,7 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
     if e.kind == E_ALIAS:
         return eval_expr(e.children[0].copy(), env.copy())
     if e.kind == E_STRUCT:
-        var sv9 = eval_struct(e.fields.copy(), env.copy())
+        var sv9 = _collapse_error_struct(eval_struct(e.fields.copy(), env.copy()))
         if sv9.kind == K_STRUCT and len(sv9.src_exprs) == 0:
             sv9.src_exprs.append(e.copy())
         return sv9.copy()
@@ -2006,6 +2006,25 @@ def _node_count_over(v: Value, budget: Int) raises -> Bool:
     return False
 
 
+def _collapse_error_struct(v: Value) raises -> Value:
+    # Struct literals whose only content is a failed guard embed the
+    # error on `_`; upstream treats the whole value as bottom (issue609).
+    if v.kind != K_STRUCT or not struct_has(v, "_"):
+        return v.copy()
+    var err = struct_get(v, "_")
+    if err.kind != K_BOTTOM:
+        return v.copy()
+    var has_other = len(v.embed_vals) > 0
+    if not has_other:
+        for nm in v.names:
+            if nm != "_":
+                has_other = True
+                break
+    if not has_other:
+        return err.copy()
+    return v.copy()
+
+
 def _struct_scope(st: Value, lets: Dict[String, Value]) raises -> Dict[String, Value]:
     var scope = Dict[String, Value]()
     if st.kind == K_STRUCT:
@@ -2300,8 +2319,25 @@ def _set_field(mut st: Value, name: String, val: Value) raises -> Bool:
     return True
 
 
+def _apply_body_fields(mut st: Value, body: List[Field], env: Env) raises -> Bool:
+    var changed = False
+    var env_cur = env.copy()
+    var lets = Dict[String, Value]()
+    for bf in body:
+        if bf.kind == F_FIELD and bf.is_let:
+            var nv = eval_expr(bf.value.copy(), env_cur.copy())
+            lets[bf.name] = nv.copy()
+            env_cur = _env_with(env_cur.copy(), lets.copy())
+            continue
+        if _apply_field(st, bf.copy(), env_cur.copy()):
+            changed = True
+    return changed
+
+
 def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
     if f.kind == F_IMPORT or f.kind == F_PACKAGE:
+        return False
+    if f.kind == F_FIELD and f.is_let:
         return False
     if f.kind == F_PATTERN:
         var label = eval_expr(f.label_expr.copy(), env.copy())
@@ -2486,12 +2522,7 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
         if c.kind == K_BOOL:
             if not c.b:
                 return False
-            var body = f.value.fields.copy()
-            var changed = False
-            for bf in body:
-                if _apply_field(st, bf.copy(), env.copy()):
-                    changed = True
-            return changed
+            return _apply_body_fields(st, f.value.fields.copy(), env.copy())
         struct_set(st, "_", v_bottom("incomplete bool: " + describe(c.copy())))
         return True
     if f.kind == F_FOR:
@@ -2506,9 +2537,8 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
             var env2 = _env_with(env.copy(), sc.copy())
             if not _guard_ok(f.copy(), env2.copy()):
                 continue
-            for bf in body:
-                if _apply_field(st, bf.copy(), env2.copy()):
-                    changed = True
+            if _apply_body_fields(st, body.copy(), env2.copy()):
+                changed = True
         return changed
     return False
 
@@ -2987,7 +3017,7 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
         for yn in ynames:
             if yn not in result.closed_names:
                 result.closed_names.append(yn.copy())
-    return result.copy()
+    return _collapse_error_struct(result.copy()).copy()
 
 
 def _yieldable_names(fields: List[Field], mut acc: List[String]):

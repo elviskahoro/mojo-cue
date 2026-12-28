@@ -103,11 +103,8 @@ fulleval/041.txtar
 fulleval/049_alias_reuse_in_nested_scope.txtar
 fulleval/051_detectIncompleteYAML.txtar
 fulleval/054_issue312.txtar
-inlinetest/structural.txtar
 references/incomplete.txtar
 references/optional.txtar
-references/let.txtar
-references/letpattern.txtar
 resolve/012_bound_conversions.txtar
 resolve/013_custom_validators.txtar
 resolve/024_structs.txtar

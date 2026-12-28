@@ -933,7 +933,8 @@ def _run_case(rel: String) raises -> String:
                 return String("pass")
             return String("fail:expected-error")
         return String("skip:golden")
-    for ann in anns:
+    for ai in range(len(anns)):
+        var ann = anns[ai].copy()
         var args = _split_args(ann.copy())
         if len(args) == 0:
             continue
@@ -941,7 +942,17 @@ def _run_case(rel: String) raises -> String:
         if "incorrect" in ann:
             continue
         if directive.byte_length() > 3 and String(directive[byte=0:3]) == "eq:":
-            continue
+            var ver = String(directive[byte = 3 : directive.byte_length()])
+            if ver == "todo":
+                continue
+            if ver != "v3":
+                continue
+            directive = String("eq")
+        elif directive == "eq":
+            if ai + 1 < len(anns):
+                var nargs = _split_args(anns[ai + 1].copy())
+                if len(nargs) > 0 and String(nargs[0].strip()) == "eq:v3":
+                    continue
         if directive == "eq":
             if len(args) < 2:
                 continue
