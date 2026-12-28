@@ -1984,18 +1984,18 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
             if a.kind == K_INT and b.kind == K_INT:
                 return a.copy()
             return v_float(af)
-        return v_bottom("conflicting values " + describe(a) + " and " + describe(b))
+        return v_bottom("conflicting values " + describe(b) + " and " + describe(a))
     if a.kind == b.kind:
         if a.kind == K_STRING or a.kind == K_BYTES:
             if a.s != b.s:
                 return v_bottom(
-                    "conflicting values " + describe(a) + " and " + describe(b)
+                    "conflicting values " + describe(b) + " and " + describe(a)
                 )
             return a.copy()
         if a.kind == K_BOOL:
             if a.b != b.b:
                 return v_bottom(
-                    "conflicting values " + describe(a) + " and " + describe(b)
+                    "conflicting values " + describe(b) + " and " + describe(a)
                 )
             return a.copy()
         if a.kind == K_NULL:

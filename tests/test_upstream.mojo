@@ -805,6 +805,33 @@ def _module_name_of(secs: Dict[String, String]) raises -> String:
     return String("")
 
 
+def _exp_seed(secs: Dict[String, String]) raises -> String:
+    # explicitopen is on by default from language v0.18.0; files pinned
+    # below that (cue.mod language version) need the @experiment opt-in.
+    if "cue.mod/module.cue" in secs:
+        var text = secs["cue.mod/module.cue"]
+        for line in _split_lines(text):
+            var t = String(line.strip())
+            if t.find("version:") is not None:
+                var vi = t.find("\"v0.")
+                if vi is not None:
+                    var j = vi.value() + 4
+                    var minor = String("")
+                    while j < t.byte_length():
+                        var ch = String(t[byte=j : j + 1])
+                        if ch == ".":
+                            break
+                        minor += ch
+                        j += 1
+                    try:
+                        if Int(minor) < 18:
+                            return String("@experiment()\n")
+                    except:
+                        pass
+                break
+    return String("@experiment(explicitopen)\n")
+
+
 def _run_case(rel: String) raises -> String:
     # Returns "pass", "skip:<reason>", or "fail:<reason>".
     var text = _read("tests/testdata/upstream/" + rel)
@@ -812,6 +839,7 @@ def _run_case(rel: String) raises -> String:
     var raw = String("")
     var has_input = False
     var module_name = _module_name_of(secs.copy())
+    var seed = _exp_seed(secs.copy())
     var pkg_dirs = Dict[String, String]()
     for name in secs:
         var n = name.byte_length()
@@ -824,7 +852,7 @@ def _run_case(rel: String) raises -> String:
             var slash = name.rfind("/")
             if slash is None:
                 has_input = True
-                raw += "@experiment()\n" + secs[name] + "\n"
+                raw += seed.copy() + secs[name] + "\n"
             else:
                 var dir0 = String(name[byte = 0 : slash.value()])
                 var pkgname = String("")
@@ -842,9 +870,9 @@ def _run_case(rel: String) raises -> String:
                         break
                 var dir = dir0 + "|" + pkgname.copy()
                 if dir in pkg_dirs:
-                    pkg_dirs[dir] = pkg_dirs[dir] + "\n@experiment()\n" + secs[name]
+                    pkg_dirs[dir] = pkg_dirs[dir] + "\n" + seed.copy() + secs[name]
                 else:
-                    pkg_dirs[dir] = secs[name].copy()
+                    pkg_dirs[dir] = seed.copy() + secs[name]
     if not has_input:
         return String("skip:no-input")
     if text.find("#inlinetest:exclude") is not None:
@@ -1028,7 +1056,7 @@ def _dump_case(rel: String) raises:
             and String(name[byte=0:4]) != "out/"
             and (n <= 8 or String(name[byte=0:8]) != "cue.mod/")
         ):
-            raw += "@experiment()\n" + secs[name] + "\n"
+            raw += _exp_seed(secs.copy()) + secs[name] + "\n"
     var clean = _strip_attrs(raw.copy())
     var ctx = Context()
     try:

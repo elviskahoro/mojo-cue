@@ -121,6 +121,7 @@ struct Parser(Copyable, Movable):
         self.depth = 0
         self.pending = List[Field]()
         self.experiments = List[String]()
+        self.experiments.append("explicitopen")
 
     def cur(self) -> Token:
         return self.toks[self.pos].copy()
