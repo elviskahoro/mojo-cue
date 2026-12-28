@@ -22,18 +22,23 @@ run_upstream() {
     fi
     local cats="${UPSTREAM_CATS:-$(sed 's|/.*||' "$manifest" | sort -u)}"
     local filter=tests/testdata/upstream-filter.txt
+    # Per-file processes: a segfault/OOM/hang in one case (e.g.
+    # export/issue2119 self-referential let) must not take down the
+    # shard's remaining verdicts. 120s per file caps pathological cases.
     for cat in $cats; do
-        grep "^$cat/" "$manifest" > "$filter"
-        local expected_cat
+        local expected_cat total=0
         expected_cat=$(grep -c "^$cat/" "$manifest")
-        local verdicts
-        verdicts=$(mktemp)
-        timeout 1200 "$bin" 2>&1 | grep '^FILTER ' > "$verdicts" || true
-        local total=0
-        while IFS= read -r line; do
+        while IFS= read -r rel; do
+            printf '%s\n' "$rel" > "$filter"
+            local line
+            line=$(timeout 120 "$bin" 2>/dev/null | grep '^FILTER ' || true)
+            if [ -z "$line" ]; then
+                echo "CRASH/TIMEOUT $rel"
+                fail=1
+                continue
+            fi
             total=$((total + 1))
-            local rel verdict
-            rel=$(printf '%s' "$line" | awk '{print $2}')
+            local verdict
             verdict=$(printf '%s' "$line" | cut -d' ' -f3-)
             if [ "${verdict%%:*}" = "pass" ]; then
                 if grep -qx "$rel" "$failures" 2>/dev/null; then
@@ -46,13 +51,10 @@ run_upstream() {
                     fail=1
                 fi
             fi
-        done < "$verdicts"
-        rm -f "$verdicts"
+        done < <(grep "^$cat/" "$manifest")
         echo "SHARD-DONE $cat $total/$expected_cat cases"
         if [ "$total" != "$expected_cat" ]; then
-            echo "ERROR: shard $cat reported $total/$expected_cat cases (crash or timeout?)"
-            comm -23 <(grep "^$cat/" "$manifest" | sort) \
-                <(awk '{print $2}' "$verdicts" | sort) | sed 's/^/MISSING /'
+            echo "ERROR: shard $cat reported $total/$expected_cat cases"
             fail=1
         fi
     done
