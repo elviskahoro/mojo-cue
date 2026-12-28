@@ -56,3 +56,23 @@ enforcement, builtins beyond `len`, full upstream txtar corpus.
 pixi run test   # RWX sandbox: cd packages/mojo-cue && rwx sandbox exec -- pixi run test
 ./run.sh        # sample binary; set MOJO_BIN to your `mojo` executable
 ```
+
+## Python extension (`mojo_cue_python`)
+
+In-process drop-in for the `cue` CLI (schema sanity, vet, export) —
+the linear-inbox confingy→CUE pipeline contract:
+
+```python
+import mojo_cue_python as cue
+
+cue.check_schema("schema.cue")                  # was: cue def
+cue.vet("schema.cue", data, label="rules:")     # was: cue vet -c -l rules:
+ok = cue.vet_accepts("schema.cue", data)
+groups = cue.export("schema.cue", "_exclusiveGroups")  # was: cue export -e
+```
+
+`data` may be a dict/list (confingy exports stay in memory), a JSON
+path, or JSON text. Wheels (cp314, linux x86_64/aarch64) publish to
+GitHub releases via `.rwx/python-ext.yml`; build locally with
+`pixi run -e python314 build-python-ext`. Golden corpus:
+`tests/testdata/linear/` (linear-inbox filter_rules schemas+fixtures).
