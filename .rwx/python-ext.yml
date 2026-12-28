@@ -80,7 +80,7 @@ tasks:
     tool-cache: mojo-cue-python-ext-build
     use: [code, pixi, build-tools, pixi-install]
     # Docs/tests/CI-only changes keep the 60m build cached.
-    filter: [cue, src, python, scripts/build_python_ext.sh, scripts/make_wheel.py, pixi.toml, pixi.lock]
+    filter: [cue, src, python, tests, scripts/build_python_ext.sh, scripts/make_wheel.py, pixi.toml, pixi.lock]
     timeout: 60m
     run: |
       pixi run -e python314 build-python-ext build/python_ext
