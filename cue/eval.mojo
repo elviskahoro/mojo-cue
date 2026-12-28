@@ -380,7 +380,12 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
             return v_bottom(
                 _expr_text(e.copy()) + " undefined as top is incomplete (type _)"
             )
-        return _select(base, e.sval)
+        var root_e = e.children[0].copy()
+        while (root_e.kind == E_SELECT or root_e.kind == E_INDEX) and len(
+            root_e.children
+        ) > 0:
+            root_e = root_e.children[0].copy()
+        return _select(base, e.sval, root_e.kind == E_STRUCT)
     if e.kind == E_INDEX:
         var base = eval_expr(e.children[0].copy(), env.copy())
         var idx = _scalar_of(eval_expr(e.children[1].copy(), env.copy()))
@@ -1033,7 +1038,7 @@ def _eval_cmp(op: String, l: Value, r: Value) raises -> Value:
     )
 
 
-def _select(base: Value, name: String) raises -> Value:
+def _select(base: Value, name: String, via_literal: Bool = False) raises -> Value:
     if base.kind == K_BOTTOM:
         return base.copy()  # cycle wrap applied by caller via _eval_binary paths
     if base.kind == K_STRUCT:
@@ -1046,7 +1051,9 @@ def _select(base: Value, name: String) raises -> Value:
             ):
                 return ev0.copy()
         if name in base.optional and not _is_present_field(base.copy(), name.copy()):
-            return v_bottom("optional field: " + name)
+            if via_literal:
+                return v_bottom("optional field: " + name)
+            return v_bottom("cannot reference optional field: " + name)
         if name in base.required and struct_has(base, name):
             var rv = struct_get(base, name.copy())
             if rv.kind == K_STRUCT and len(rv.present_fields) == 0:

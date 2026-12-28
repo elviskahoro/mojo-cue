@@ -1486,11 +1486,11 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
     var a = a_in.copy()
     var b = b_in.copy()
     if a.kind == K_BOTTOM:
-        if _is_temporal_bottom(a.copy()):
+        if _is_temporal_bottom(a.copy()) and b.kind != K_TOP:
             return b.copy()
         return a.copy()
     if b.kind == K_BOTTOM:
-        if _is_temporal_bottom(b.copy()):
+        if _is_temporal_bottom(b.copy()) and a.kind != K_TOP:
             return a.copy()
         return b.copy()
     if a.kind == K_TOP:

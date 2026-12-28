@@ -4,7 +4,7 @@
 # "len<op>N" encoding consumed by _bound_satisfied in value.mojo.
 
 from .value import Value, K_STRING, K_BYTES, K_INT, K_FLOAT, K_LIST, K_STRUCT
-from .value import _scalar_of
+from .value import _scalar_of, _loose_eq
 from .value import pattern_matches, _closed_allows
 from .value import K_DISJ, K_BOOL, K_BOTTOM, K_NULL, K_KIND, K_TOP, K_BOUND
 from .value import v_func, v_struct, v_int, v_float, v_string, v_bytes, v_list
@@ -19,7 +19,7 @@ from .value import (
     v_top,
     v_user_bottom,
 )
-from .value import struct_has, struct_get, to_cue, kind_name
+from .value import struct_has, struct_get, to_cue, kind_name, set_tail, tail_value
 from .regex import Regex
 from .json import parse_json
 
@@ -62,6 +62,16 @@ def _list_pkg() -> Value:
     f.append("list.NonEmpty")
     n.append("Range")
     f.append("list.Range")
+    n.append("Contains")
+    f.append("list.Contains")
+    n.append("Drop")
+    f.append("list.Drop")
+    n.append("FlattenN")
+    f.append("list.FlattenN")
+    n.append("Slice")
+    f.append("list.Slice")
+    n.append("Avg")
+    f.append("list.Avg")
     return _pkg(n.copy(), f.copy())
 
 
@@ -620,6 +630,21 @@ def _yaml_block(v: Value, indent: String) raises -> String:
     return indent + _yaml_scalar(v.copy()) + "\n"
 
 
+def _flatten_n(v: Value, n: Int) -> List[Value]:
+    var out = List[Value]()
+    if n == 0:
+        for it in v.items:
+            out.append(it.copy())
+        return out.copy()
+    for it in v.items:
+        if it.kind == K_LIST:
+            for sub in _flatten_n(it.copy(), n - 1 if n > 0 else -1):
+                out.append(sub.copy())
+        else:
+            out.append(it.copy())
+    return out.copy()
+
+
 def eval_stdlib_func(name: String, args: List[Value]) raises -> Value:
     if name == "error":
         if len(args) == 0:
@@ -738,6 +763,46 @@ def eval_stdlib_func(name: String, args: List[Value]) raises -> Value:
             else:
                 out.append(it.copy())
         return v_list(out.copy())
+    if name == "list.Contains":
+        var lv2 = _arg(args.copy(), 0, name.copy())
+        var needle = _arg(args.copy(), 1, name.copy())
+        if lv2.kind != K_LIST:
+            return v_bottom(name + " expects a list")
+        for it2 in lv2.items:
+            if _loose_eq(it2.copy(), needle.copy()):
+                return v_bool(True)
+        return v_bool(False)
+    if name == "list.Drop":
+        var lv3 = _arg(args.copy(), 0, name.copy())
+        var nv3 = _arg(args.copy(), 1, name.copy())
+        if lv3.kind != K_LIST or nv3.kind != K_INT:
+            return v_bottom(name + " expects (list, int)")
+        var out3 = List[Value]()
+        for i3 in range(len(lv3.items)):
+            if i3 >= nv3.i:
+                out3.append(lv3.items[i3].copy())
+        var res3 = v_list(out3.copy())
+        if lv3.open_tail:
+            res3.open_tail = True
+            set_tail(res3, tail_value(lv3.copy()))
+        return res3.copy()
+    if name == "list.FlattenN":
+        var lv4 = _arg(args.copy(), 0, name.copy())
+        var nv4 = _arg(args.copy(), 1, name.copy())
+        if lv4.kind != K_LIST or nv4.kind != K_INT:
+            return v_bottom(name + " expects (list, int)")
+        return v_list(_flatten_n(lv4.copy(), nv4.i))
+    if name == "list.Slice":
+        var lv5 = _arg(args.copy(), 0, name.copy())
+        var iv5 = _arg(args.copy(), 1, name.copy())
+        if lv5.kind != K_LIST or iv5.kind != K_LIST:
+            return v_bottom(name + " expects (list, list of int)")
+        var out5 = List[Value]()
+        for ix in iv5.items:
+            if ix.kind != K_INT or ix.i < 0 or ix.i >= len(lv5.items):
+                return v_bottom("list.Slice index out of range")
+            out5.append(lv5.items[ix.i].copy())
+        return v_list(out5.copy())
     if name == "list.Range":
         var lo = _arg(args.copy(), 0, name.copy())
         var hi = _arg(args.copy(), 1, name.copy())
@@ -780,6 +845,7 @@ def eval_stdlib_func(name: String, args: List[Value]) raises -> Value:
     if (
         name == "list.Sum"
         or name == "list.Average"
+        or name == "list.Avg"
         or name == "list.Min"
         or name == "list.Max"
     ):
@@ -801,7 +867,7 @@ def eval_stdlib_func(name: String, args: List[Value]) raises -> Value:
                 best = it.copy()
         if name == "list.Min" or name == "list.Max":
             return best.copy()
-        if name == "list.Average":
+        if name == "list.Average" or name == "list.Avg":
             var avg = total / Float64(len(lv.items))
             if all_int and Float64(Int(avg)) == avg:
                 return v_int(Int(avg))
