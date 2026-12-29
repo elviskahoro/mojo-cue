@@ -59,7 +59,6 @@ eval/closedness_old.txtar
 eval/counters.txtar
 eval/disjunctioncross.txtar
 eval/embed.txtar
-eval/issue1640.txtar
 eval/issue2146.txtar
 eval/issue2337.txtar
 eval/issue3301.txtar
