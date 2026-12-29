@@ -356,8 +356,26 @@ def _get_path(v: Value, path: String) raises -> Tuple[Bool, Value]:
 def _err_matches(vals: List[Value], contains: String) raises -> Bool:
     for v in vals:
         var e = v.value_error()
-        if e.byte_length() > 0 and (contains.byte_length() == 0 or contains in e):
-            return True
+        if e.byte_length() > 0:
+            if contains.byte_length() == 0 or contains in e:
+                return True
+            var cp = String("conflicting values ")
+            if (
+                contains.byte_length() > cp.byte_length()
+                and String(contains[byte = 0 : cp.byte_length()]) == cp
+                and cp in e
+            ):
+                var rest = String(
+                    contains[byte = cp.byte_length() : contains.byte_length()]
+                )
+                var andp = rest.find(" and ")
+                if andp is not None:
+                    var ai = andp.value()
+                    var a = String(rest[byte=0:ai]).strip()
+                    var b = String(rest[byte = ai + 5 : rest.byte_length()]).strip()
+                    var swapped = cp.copy() + b + " and " + a
+                    if swapped in e:
+                        return True
     return False
 
 
