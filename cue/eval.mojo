@@ -217,6 +217,17 @@ def _conjunct_partner(env: Env) raises -> Value:
     return v_top().copy()
 
 
+def _conjunct_patch(env: Env) raises -> Bool:
+    var i = len(env) - 1
+    while i >= 0:
+        var scope = env[i].copy()
+        if "__cue_conjunct_patch__" in scope:
+            var fv = scope["__cue_conjunct_patch__"].copy()
+            return fv.kind == K_BOOL and fv.b
+        i -= 1
+    return False
+
+
 def _merge_conjunct_fields(mut st: Value, env: Env) raises:
     var p = _conjunct_partner(env.copy())
     if st.kind != K_STRUCT or p.kind != K_STRUCT:
@@ -229,6 +240,18 @@ def _merge_conjunct_fields(mut st: Value, env: Env) raises:
         var u = unify(st.vals[nm].copy(), pv.copy())
         if u.kind != K_BOTTOM:
             struct_set(st, nm.copy(), u.copy())
+    if not _conjunct_patch(env.copy()):
+        return
+    for pj in range(len(p.names)):
+        var pn = p.names[pj].copy()
+        if pn == "_" or struct_has(st, pn.copy()):
+            continue
+        var pv2 = p.vals[pn].copy()
+        if pv2.kind == K_KIND or pv2.kind == K_TOP or pv2.kind == K_BOUND:
+            continue
+        struct_set(st, pn.copy(), pv2.copy())
+        if pn not in st.present_fields:
+            st.present_fields.append(pn.copy())
 
 
 def _error_scalar_from_env(env: Env) raises -> Value:
@@ -936,16 +959,15 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
         )
         return unify(l_st.copy(), r_st.copy())
     if op == "&" and e.children[0].kind == E_IDENT and e.children[1].kind == E_STRUCT:
-        var hit_ref = lookup(e.children[0].sval, env)
+        var hit_ref = lookup(e.children[0].sval.copy(), env.copy())
         if hit_ref.kind == K_STRUCT and len(hit_ref.src_exprs) > 0:
             var r_ref = eval_expr(e.children[1].copy(), env.copy())
-            var hint = unify(hit_ref.copy(), r_ref.copy())
-            var l_ref = _reeval_src_with_prev(
+            var esc_id = Dict[String, Value]()
+            esc_id["__cue_conjunct__"] = r_ref.copy()
+            esc_id["__cue_conjunct_patch__"] = v_bool(True)
+            var l_ref = eval_expr(
                 hit_ref.src_exprs[0].copy(),
-                hit_ref.copy(),
-                env.copy(),
-                hint.copy(),
-                e.children[0].sval.copy(),
+                _env_with(env.copy(), esc_id.copy()),
             )
             return unify(l_ref.copy(), r_ref.copy())
     if op == "&" and e.children[0].kind == E_IDENT:
@@ -2317,9 +2339,29 @@ def _comp_scopes(
                     scopes.copy(),
                     v_bottom("missing required field in for comprehension: " + req),
                 )
+        var order = List[String]()
+        for pi in range(len(it.present_fields)):
+            var pfn = it.present_fields[pi].copy()
+            if pfn != "_" and struct_has(it, pfn.copy()):
+                var dup = False
+                for oi in range(len(order)):
+                    if order[oi] == pfn:
+                        dup = True
+                        break
+                if not dup:
+                    order.append(pfn.copy())
         for name in it.names:
             if name == "_":
                 continue
+            var dup2 = False
+            for oi2 in range(len(order)):
+                if order[oi2] == name:
+                    dup2 = True
+                    break
+            if not dup2:
+                order.append(name.copy())
+        for oi3 in range(len(order)):
+            var name = order[oi3].copy()
             var iv = it.vals[name].copy()
             var is_constraint_only = (
                 iv.kind == K_KIND or iv.kind == K_TOP or iv.kind == K_BOUND
@@ -2333,7 +2375,7 @@ def _comp_scopes(
                 continue
             var sc = Dict[String, Value]()
             if clause.name.byte_length() > 0:
-                sc[clause.name] = v_string(name)
+                sc[clause.name] = v_string(name.copy())
             sc[clause.var_name] = it.vals[name].copy()
             scopes.append(sc.copy())
         return (True, scopes.copy(), v_top())
