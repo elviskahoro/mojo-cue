@@ -11,7 +11,6 @@ comprehensions/fields.txtar
 comprehensions/issue1732.txtar
 comprehensions/issue4448.txtar
 comprehensions/issue843.txtar
-comprehensions/open_iter_writeback.txtar
 cycle/021_delayed_constraint_failure.txtar
 cycle/023_reentrance.txtar
 cycle/049_self-reference_cycles_conflicts_with_strings.txtar

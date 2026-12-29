@@ -28,6 +28,7 @@ from .value import _scalar_of
 from .value import _is_temporal_bottom
 from .value import _join
 from .value import _unify_structs
+from .value import _closed_allows
 from .ast import F_PATTERN, F_IMPORT, F_PACKAGE
 from .value import Value, K_NULL, K_BOOL, K_INT, K_FLOAT, K_STRING, K_BYTES
 from .value import K_LIST, K_STRUCT, K_DISJ, K_BOTTOM, K_KIND, K_TOP, K_BOUND
@@ -217,6 +218,37 @@ def _conjunct_partner(env: Env) raises -> Value:
     return v_top().copy()
 
 
+def _def_rhs_field_check(idn: String, hit: Value, rhs: Value) raises -> Value:
+    if hit.kind != K_STRUCT or rhs.kind != K_STRUCT:
+        return v_top().copy()
+    var check_def = idn.byte_length() > 0 and String(idn[byte=0:1]) == "#"
+    if (
+        not check_def
+        and not hit.closed
+        and not hit.deep_closed
+    ):
+        return v_top().copy()
+    for ri in range(len(rhs.names)):
+        var rn = rhs.names[ri].copy()
+        if rn == "_":
+            continue
+        if struct_has(hit.copy(), rn.copy()):
+            continue
+        var allowed = False
+        if check_def:
+            if rn in hit.closed_names:
+                allowed = True
+            for pi in range(len(hit.pat_labels)):
+                if pattern_matches(hit.pat_labels[pi].copy(), rn.copy()):
+                    allowed = True
+                    break
+            if not allowed:
+                return v_bottom(rn.copy() + ": field not allowed")
+        elif not _closed_allows(hit.copy(), rn.copy()):
+            return v_bottom(rn.copy() + ": field not allowed")
+    return v_top().copy()
+
+
 def _conjunct_patch(env: Env) raises -> Bool:
     var i = len(env) - 1
     while i >= 0:
@@ -248,6 +280,8 @@ def _merge_conjunct_fields(mut st: Value, env: Env) raises:
             continue
         var pv2 = p.vals[pn].copy()
         if pv2.kind == K_KIND or pv2.kind == K_TOP or pv2.kind == K_BOUND:
+            continue
+        if st.closed and not _closed_allows(st.copy(), pn.copy()):
             continue
         struct_set(st, pn.copy(), pv2.copy())
         if pn not in st.present_fields:
@@ -960,8 +994,15 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
         return unify(l_st.copy(), r_st.copy())
     if op == "&" and e.children[0].kind == E_IDENT and e.children[1].kind == E_STRUCT:
         var hit_ref = lookup(e.children[0].sval.copy(), env.copy())
+        var r_ref0 = eval_expr(e.children[1].copy(), env.copy())
+        if hit_ref.kind == K_STRUCT:
+            var chk0 = _def_rhs_field_check(
+                e.children[0].sval.copy(), hit_ref.copy(), r_ref0.copy()
+            )
+            if chk0.kind == K_BOTTOM:
+                return chk0.copy()
         if hit_ref.kind == K_STRUCT and len(hit_ref.src_exprs) > 0:
-            var r_ref = eval_expr(e.children[1].copy(), env.copy())
+            var r_ref = r_ref0.copy()
             var esc_id = Dict[String, Value]()
             esc_id["__cue_conjunct__"] = r_ref.copy()
             esc_id["__cue_conjunct_patch__"] = v_bool(True)
@@ -969,6 +1010,11 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
                 hit_ref.src_exprs[0].copy(),
                 _env_with(env.copy(), esc_id.copy()),
             )
+            var chk = _def_rhs_field_check(
+                e.children[0].sval.copy(), hit_ref.copy(), r_ref.copy()
+            )
+            if chk.kind == K_BOTTOM:
+                return chk.copy()
             return unify(l_ref.copy(), r_ref.copy())
     if op == "&" and e.children[0].kind == E_IDENT:
         var rs0 = eval_expr(e.children[1].copy(), env.copy())
@@ -1003,6 +1049,13 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
             esc2["__cue_error_scalar__"] = l0.copy()
             var env_r = _env_with(env.copy(), esc2.copy())
             r0 = eval_expr(e.children[1].copy(), env_r.copy())
+        if e.children[0].kind == E_IDENT and r0.kind == K_STRUCT:
+            var hitg = lookup(e.children[0].sval.copy(), env.copy())
+            var chk2 = _def_rhs_field_check(
+                e.children[0].sval.copy(), hitg.copy(), r0.copy()
+            )
+            if chk2.kind == K_BOTTOM:
+                return chk2.copy()
         return unify(l0.copy(), r0.copy())
     var l = eval_expr(e.children[0].copy(), env.copy())
     var r = eval_expr(e.children[1].copy(), env.copy())
