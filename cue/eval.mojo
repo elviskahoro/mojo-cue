@@ -59,6 +59,27 @@ from .parser import parse_source
 comptime Env = List[Dict[String, Value]]
 
 
+def _compact_self_in_error(st: Value) raises -> String:
+    var parts6 = List[String]()
+    for nm in st.names:
+        var fv = st.vals[nm].copy()
+        if fv.kind == K_BOTTOM or fv.kind == K_DISJ:
+            parts6.append(nm.copy() + ":_|_")
+        elif fv.kind == K_STRUCT and struct_has(fv, "_"):
+            parts6.append(nm.copy() + ":_|_")
+        else:
+            parts6.append(nm.copy() + ":" + _compact(fv.copy()))
+    for onm in st.optional:
+        if onm not in st.vals:
+            parts6.append(onm.copy() + "?: _")
+    var joined7 = String("")
+    for pi5 in range(len(parts6)):
+        if pi5 > 0:
+            joined7 += ","
+        joined7 += parts6[pi5]
+    return "{" + joined7.copy() + "}"
+
+
 def _compact(v: Value) raises -> String:
     if v.kind == K_STRUCT:
         var parts6 = List[String]()
@@ -166,9 +187,78 @@ def _reeval_src_with_prev(
     return l_ref.copy()
 
 
+def _self_from_env(env: Env) raises -> Value:
+    var i = len(env) - 1
+    while i >= 0:
+        var scope = env[i].copy()
+        if "self" in scope:
+            return scope["self"].copy()
+        i -= 1
+    return v_top().copy()
+
+
+def _prev_from_env(env: Env) raises -> Value:
+    var i = len(env) - 1
+    while i >= 0:
+        var scope = env[i].copy()
+        if "__cue_prev__" in scope:
+            return scope["__cue_prev__"].copy()
+        i -= 1
+    return v_top().copy()
+
+
+def _error_scalar_from_env(env: Env) raises -> Value:
+    var i = len(env) - 1
+    while i >= 0:
+        var scope = env[i].copy()
+        if "__cue_error_scalar__" in scope:
+            return scope["__cue_error_scalar__"].copy()
+        i -= 1
+    return v_top().copy()
+
+
+def _is_error_scalar(v: Value) -> Bool:
+    return (
+        v.kind == K_STRING
+        or v.kind == K_BYTES
+        or v.kind == K_INT
+        or v.kind == K_FLOAT
+        or v.kind == K_BOOL
+        or v.kind == K_NULL
+    )
+
+
 def _render_interp_lenient(e: Expr, env: Env) raises -> String:
     var out_s2 = String("")
     for part in e.children:
+        if part.kind == E_IDENT and part.sval == "self":
+            var sv = _self_from_env(env.copy())
+            if sv.kind == K_STRUCT:
+                if (
+                    len(sv.names) == 0
+                    and len(sv.optional) == 0
+                    and len(sv.required) == 0
+                ):
+                    var esc = _error_scalar_from_env(env.copy())
+                    if esc.kind == K_STRING or esc.kind == K_BYTES:
+                        out_s2 += esc.s.copy()
+                        continue
+                    if esc.kind == K_INT:
+                        out_s2 += String(esc.i)
+                        continue
+                    var pv = _prev_from_env(env.copy())
+                    if pv.kind == K_STRING or pv.kind == K_BYTES:
+                        out_s2 += pv.s.copy()
+                        continue
+                    if pv.kind == K_INT:
+                        out_s2 += String(pv.i)
+                        continue
+                out_s2 += _compact_self_in_error(sv.copy())
+            elif sv.kind == K_BOTTOM:
+                out_s2 += "_|_"
+            else:
+                out_s2 += describe(sv.copy())
+            continue
         var pv2 = eval_expr(part.copy(), env.copy())
         if pv2.kind == K_BOTTOM:
             out_s2 += _expr_text(part.copy())
@@ -826,12 +916,44 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
                 e.children[0].sval.copy(),
             )
             return unify(l_ref.copy(), r_ref.copy())
+    if op == "&" and e.children[0].kind == E_IDENT:
+        var rs0 = eval_expr(e.children[1].copy(), env.copy())
+        if _is_error_scalar(rs0.copy()):
+            var hit_s = lookup(e.children[0].sval.copy(), env.copy())
+            if hit_s.kind == K_STRUCT and len(hit_s.src_exprs) > 0:
+                var esc_s = Dict[String, Value]()
+                esc_s["__cue_error_scalar__"] = rs0.copy()
+                var env_ls = _env_with(env.copy(), esc_s.copy())
+                var ls0 = eval_expr(hit_s.src_exprs[0].copy(), env_ls.copy())
+                return unify(ls0.copy(), rs0.copy())
+    if op == "&" and e.children[1].kind == E_IDENT:
+        var ls1 = eval_expr(e.children[0].copy(), env.copy())
+        if _is_error_scalar(ls1.copy()):
+            var hit_s2 = lookup(e.children[1].sval.copy(), env.copy())
+            if hit_s2.kind == K_STRUCT and len(hit_s2.src_exprs) > 0:
+                var esc_s2 = Dict[String, Value]()
+                esc_s2["__cue_error_scalar__"] = ls1.copy()
+                var env_rs = _env_with(env.copy(), esc_s2.copy())
+                var rs1 = eval_expr(hit_s2.src_exprs[0].copy(), env_rs.copy())
+                return unify(ls1.copy(), rs1.copy())
+    if op == "&":
+        var r0 = eval_expr(e.children[1].copy(), env.copy())
+        var env_l = env.copy()
+        if _is_error_scalar(r0.copy()):
+            var esc = Dict[String, Value]()
+            esc["__cue_error_scalar__"] = r0.copy()
+            env_l = _env_with(env.copy(), esc.copy())
+        var l0 = eval_expr(e.children[0].copy(), env_l.copy())
+        if _is_error_scalar(l0.copy()) and not _is_error_scalar(r0.copy()):
+            var esc2 = Dict[String, Value]()
+            esc2["__cue_error_scalar__"] = l0.copy()
+            var env_r = _env_with(env.copy(), esc2.copy())
+            r0 = eval_expr(e.children[1].copy(), env_r.copy())
+        return unify(l0.copy(), r0.copy())
     var l = eval_expr(e.children[0].copy(), env.copy())
     var r = eval_expr(e.children[1].copy(), env.copy())
     if op == "|":
         return _merge_disj(l, r)
-    if op == "&":
-        return unify(l, r)
     l = _scalar_of_env(l.copy(), env.copy())
     r = _scalar_of_env(r.copy(), env.copy())
     if l.kind == K_DISJ and l.default_idx < 0:

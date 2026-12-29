@@ -21,22 +21,36 @@ REBUILD=1
 VERBOSE=0
 
 usage() {
-    sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
 }
 
-while getopts "vnht:" opt; do
+FAILURES_MODE=0
+while getopts "vnht:f:" opt; do
     case "$opt" in
         v) VERBOSE=1 ;;
         n) REBUILD=0 ;;
         t) PER_CASE="$OPTARG" ;;
+        f) CASE_FILE="$OPTARG" ;;
         h) usage; exit 0 ;;
         *) usage; exit 1 ;;
     esac
 done
 shift $((OPTIND - 1))
 
-if [ "$#" -lt 1 ]; then
+if [ -n "${CASE_FILE:-}" ]; then
+    mapfile -t CASES < <(grep -v '^[[:space:]]*$' "$CASE_FILE")
+elif [ "$#" -ge 1 ] && [ "$1" = "--failures" ]; then
+    FAILURES_MODE=1
+    mapfile -t CASES < <(grep -v '^[[:space:]]*$' tests/testdata/upstream-failures.txt)
+elif [ "$#" -lt 1 ]; then
     usage
+    exit 1
+else
+    CASES=("$@")
+fi
+
+if [ "${#CASES[@]}" -lt 1 ]; then
+    echo "ERROR: no cases to run"
     exit 1
 fi
 
@@ -52,7 +66,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-printf '%s\n' "$@" >"$FILTER"
+printf '%s\n' "${CASES[@]}" >"$FILTER"
 if [ "$VERBOSE" -eq 1 ]; then
     : >"$VERBOSE_MARK"
 fi
@@ -68,7 +82,7 @@ elif [ ! -x "$BIN" ]; then
     exit 1
 fi
 
-budget=$((PER_CASE * $#))
+budget=$((PER_CASE * ${#CASES[@]}))
 
 if ! timeout "$budget" "$BIN" >"$out" 2>&1; then
     code=$?
@@ -106,8 +120,8 @@ while IFS= read -r line; do
     fi
 done < <(grep '^FILTER ' "$out" || true)
 
-if [ "$(grep -c '^FILTER ' "$out" || true)" -ne "$#" ]; then
-    echo "ERROR: expected $# FILTER line(s), got $(grep -c '^FILTER ' "$out" || true)"
+if [ "$(grep -c '^FILTER ' "$out" || true)" -ne "${#CASES[@]}" ]; then
+    echo "ERROR: expected ${#CASES[@]} FILTER line(s), got $(grep -c '^FILTER ' "$out" || true)"
     grep -E '^(CASE |FILTER |fail:)' "$out" | tail -30 || tail -30 "$out"
     exit 1
 fi
