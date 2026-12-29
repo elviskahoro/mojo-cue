@@ -994,13 +994,25 @@ def _run_case(rel: String) raises -> String:
                 var rebuilt = String("")
                 var rest = contains.copy()
                 for it in items:
-                    var pos = rest.find("%s")
-                    if pos is None:
+                    var best = -1
+                    var plen = 2
+                    var pats = List[String]()
+                    pats.append(String("%s"))
+                    pats.append(String("%d"))
+                    pats.append(String("%v"))
+                    for pi in range(len(pats)):
+                        var pat = pats[pi].copy()
+                        var pos = rest.find(pat)
+                        if pos is not None:
+                            var idx = pos.value()
+                            if best < 0 or idx < best:
+                                best = idx
+                                plen = pat.byte_length()
+                    if best < 0:
                         break
-                    var idx = pos.value()
-                    rebuilt += String(rest[byte=0:idx])
+                    rebuilt += String(rest[byte=0:best])
                     rebuilt += String(it.strip())
-                    rest = String(rest[byte = idx + 2 : rest.byte_length()])
+                    rest = String(rest[byte = best + plen : rest.byte_length()])
                 rebuilt += rest
                 contains = rebuilt.copy()
             var at = _arg_value(args.copy(), "at")

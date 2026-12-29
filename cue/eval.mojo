@@ -1883,12 +1883,10 @@ def _eval_call(e: Expr, env: Env) raises -> Value:
                 okc = cnt == tv
         if okc:
             return v_bool(True)
-        return v_bottom(
-            "countN: count "
-            + String(cnt)
-            + " does not satisfy bound "
-            + describe(boundv.copy())
-        )
+        var exp = describe(boundv.copy())
+        if boundv.kind == K_INT:
+            exp = String(boundv.i)
+        return v_bottom("countN: " + String(cnt) + " matched, expected " + exp.copy())
     if name == "matchIf":
         if len(e.args) < 2:
             return v_bottom("matchIf expects at least 2 arguments")
@@ -2480,6 +2478,9 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
             struct_set(st, "_", v_bottom("embed non-struct " + describe(sval2.copy())))
             return True
         var val = eval_expr(f.value.copy(), env.copy())
+        if val.kind == K_BOTTOM:
+            struct_set(st, "_", val.copy())
+            return True
         if val.kind == K_BOOL:
             if val.b:
                 return False
