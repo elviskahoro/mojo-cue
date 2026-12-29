@@ -3,7 +3,6 @@ builtins/056_issue314.txtar
 builtins/closed.txtar
 builtins/error.txtar
 builtins/exists.txtar
-builtins/isconcrete.txtar
 builtins/list/sort.txtar
 builtins/matchn.txtar
 builtins/reclose.txtar
