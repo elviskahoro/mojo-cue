@@ -42,3 +42,13 @@ Task `agent-context-dagger` runs `dagger/dagger.sh` when Docker/Podman exists; o
 ## Dagger (optional)
 
 See `dagger/README.md`. Requires a container runtime for the Dagger engine.
+
+## Batch ratchet (no full `pixi run test`)
+
+```bash
+pixi run mojo build -I . tests/test_upstream.mojo -o /tmp/test_upstream_bin
+PARALLEL=6 UPSTREAM_TIMEOUT=45 scripts/ratchet-harvest.sh > /tmp/still.txt
+# stderr: PASS / TIMEOUT / CRASH per case; stdout: paths still failing
+```
+
+Replace `tests/testdata/upstream-failures.txt` with verified `still.txt` after a harvest (raise timeout if many TIMEOUT lines).
