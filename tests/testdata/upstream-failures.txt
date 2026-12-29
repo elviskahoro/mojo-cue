@@ -7,7 +7,6 @@ builtins/list/sort.txtar
 builtins/matchn.txtar
 builtins/reclose.txtar
 comprehensions/closed.txtar
-comprehensions/deferfieldsetknown.txtar
 comprehensions/fields.txtar
 comprehensions/issue1732.txtar
 comprehensions/issue4448.txtar

@@ -207,6 +207,30 @@ def _prev_from_env(env: Env) raises -> Value:
     return v_top().copy()
 
 
+def _conjunct_partner(env: Env) raises -> Value:
+    var i = len(env) - 1
+    while i >= 0:
+        var scope = env[i].copy()
+        if "__cue_conjunct__" in scope:
+            return scope["__cue_conjunct__"].copy()
+        i -= 1
+    return v_top().copy()
+
+
+def _merge_conjunct_fields(mut st: Value, env: Env) raises:
+    var p = _conjunct_partner(env.copy())
+    if st.kind != K_STRUCT or p.kind != K_STRUCT:
+        return
+    for ni in range(len(st.names)):
+        var nm = st.names[ni].copy()
+        var pv = v_top()
+        if struct_has(p, nm.copy()):
+            pv = struct_get(p, nm.copy())
+        var u = unify(st.vals[nm].copy(), pv.copy())
+        if u.kind != K_BOTTOM:
+            struct_set(st, nm.copy(), u.copy())
+
+
 def _error_scalar_from_env(env: Env) raises -> Value:
     var i = len(env) - 1
     while i >= 0:
@@ -903,6 +927,14 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
                 return unify(bound_val.copy(), other_val.copy())
             var merged = _merge_disj(bound_val.copy(), other_val.copy())
             return merged.copy()
+    if op == "&" and e.children[0].kind == E_STRUCT and e.children[1].kind == E_STRUCT:
+        var r_st = eval_expr(e.children[1].copy(), env.copy())
+        var esc_c = Dict[String, Value]()
+        esc_c["__cue_conjunct__"] = r_st.copy()
+        var l_st = eval_expr(
+            e.children[0].copy(), _env_with(env.copy(), esc_c.copy())
+        )
+        return unify(l_st.copy(), r_st.copy())
     if op == "&" and e.children[0].kind == E_IDENT and e.children[1].kind == E_STRUCT:
         var hit_ref = lookup(e.children[0].sval, env)
         if hit_ref.kind == K_STRUCT and len(hit_ref.src_exprs) > 0:
@@ -3157,6 +3189,7 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
                         _prev_seed_scope(st.vals[f.name].copy(), f.name.copy()).copy(),
                     )
                 _ = _apply_field(next_st, f.copy(), env4.copy())
+                _merge_conjunct_fields(next_st, env_in.copy())
                 if (
                     f.kind == F_FIELD
                     and f.label_expr.kind != E_NULL
