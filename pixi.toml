@@ -11,6 +11,7 @@ mojo = "*"
 
 [tasks]
 test = "bash scripts/test.sh"
+upstream-case = "bash scripts/upstream-case.sh"
 format = "find cue tests -name '*.mojo' -print0 | xargs -0 mojo format -l 88"
 
 # Environment for building the Python extension against CPython 3.14.

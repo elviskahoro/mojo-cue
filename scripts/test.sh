@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
 # Run tests/test_*.mojo with `mojo run`; package root (cue/) is on the include path.
+# Ratchet / debug specific txtar cases: scripts/upstream-case.sh <relpaths...>
+# (one process, no full category sweep). Full corpus: this script with
+# SKIP_LOCAL=1.
 # test_upstream.mojo is built once and sharded by corpus category (one process
-# per category) because a single process over the whole corpus grows memory
-# until OOM. CI runs shards as parallel RWX tasks via UPSTREAM_CATS.
+# per file within each category) because a single process over the whole
+# corpus grows memory until OOM. CI runs shards as parallel RWX tasks via
+# UPSTREAM_CATS.
 #   SKIP_UPSTREAM=1   local suites only
 #   SKIP_LOCAL=1      upstream shards only
 #   UPSTREAM_CATS="cycle eval"   restrict shards to these categories

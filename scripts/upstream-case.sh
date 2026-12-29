@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+# Run specific upstream txtar cases (ratchet workflow). One harness process,
+# multiple cases per invocation. Does not touch upstream-failures.txt.
+#
+# Usage:
+#   scripts/upstream-case.sh builtins/isconcrete.txtar
+#   scripts/upstream-case.sh builtins/exists.txtar builtins/closed.txtar
+#   scripts/upstream-case.sh -v builtins/error.txtar    # dump values even on pass
+#   UPSTREAM_TIMEOUT=60 scripts/upstream-case.sh cycle/issue306.txtar
+#
+# Full corpus / CI shards: pixi run test (scripts/test.sh).
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+BIN=/tmp/test_upstream_bin
+FILTER=tests/testdata/upstream-filter.txt
+VERBOSE_MARK=tests/testdata/upstream-filter.verbose
+FAILURES=tests/testdata/upstream-failures.txt
+PER_CASE="${UPSTREAM_TIMEOUT:-120}"
+REBUILD=1
+VERBOSE=0
+
+usage() {
+    sed -n '2,11p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+while getopts "vnht:" opt; do
+    case "$opt" in
+        v) VERBOSE=1 ;;
+        n) REBUILD=0 ;;
+        t) PER_CASE="$OPTARG" ;;
+        h) usage; exit 0 ;;
+        *) usage; exit 1 ;;
+    esac
+done
+shift $((OPTIND - 1))
+
+if [ "$#" -lt 1 ]; then
+    usage
+    exit 1
+fi
+
+out=$(mktemp)
+cleanup() {
+    rm -f "$FILTER" "$VERBOSE_MARK" "$out"
+}
+trap cleanup EXIT
+
+printf '%s\n' "$@" >"$FILTER"
+if [ "$VERBOSE" -eq 1 ]; then
+    : >"$VERBOSE_MARK"
+fi
+
+if [ "$REBUILD" -eq 1 ]; then
+    if ! pixi run mojo build -I . tests/test_upstream.mojo -o "$BIN" >/tmp/upstream-case-build.log 2>&1; then
+        echo "ERROR: harness build failed"
+        cat /tmp/upstream-case-build.log
+        exit 1
+    fi
+elif [ ! -x "$BIN" ]; then
+    echo "ERROR: missing $BIN (drop -n to build)"
+    exit 1
+fi
+
+budget=$((PER_CASE * $#))
+
+if ! timeout "$budget" "$BIN" >"$out" 2>&1; then
+    code=$?
+    if [ "$code" -eq 124 ]; then
+        echo "TIMEOUT after ${budget}s ($# case(s), ${PER_CASE}s each)"
+        tail -20 "$out" || true
+        exit 124
+    fi
+    echo "ERROR: harness exited $code"
+    tail -40 "$out" || true
+    exit "$code"
+fi
+
+fail=0
+while IFS= read -r line; do
+    rel=$(printf '%s' "$line" | awk '{print $2}')
+    verdict=$(printf '%s' "$line" | cut -d' ' -f3-)
+    vkind=${verdict%%:*}
+    echo "$line"
+    if [ "$vkind" = "pass" ]; then
+        if grep -qx "$rel" "$FAILURES" 2>/dev/null; then
+            echo "HINT: $rel passes — remove from tests/testdata/upstream-failures.txt"
+            fail=1
+        fi
+    elif [ "$vkind" = "skip" ]; then
+        if grep -qx "$rel" "$FAILURES" 2>/dev/null; then
+            echo "HINT: $rel skipped but is ratcheted — update failures list or implement"
+            fail=1
+        fi
+    else
+        if ! grep -qx "$rel" "$FAILURES" 2>/dev/null; then
+            echo "HINT: $rel fails — add to upstream-failures.txt if not fixed yet"
+            fail=1
+        fi
+    fi
+done < <(grep '^FILTER ' "$out" || true)
+
+if [ "$(grep -c '^FILTER ' "$out" || true)" -ne "$#" ]; then
+    echo "ERROR: expected $# FILTER line(s), got $(grep -c '^FILTER ' "$out" || true)"
+    grep -E '^(CASE |FILTER |fail:)' "$out" | tail -30 || tail -30 "$out"
+    exit 1
+fi
+
+exit "$fail"

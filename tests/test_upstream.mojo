@@ -1117,11 +1117,20 @@ def test_upstream_corpus() raises:
                 filter_rels.append(t.copy())
     except:
         pass
+    var filter_verbose = False
+    try:
+        _read("tests/testdata/upstream-filter.verbose")
+        filter_verbose = True
+    except:
+        pass
     if len(filter_rels) > 0:
         for rel in filter_rels:
             _progress(rel.copy())
-            print("FILTER", rel.copy(), _run_case(rel.copy()))
-            _dump_case(rel.copy())
+            var verdict = _run_case(rel.copy())
+            print("FILTER", rel.copy(), verdict.copy())
+            var vp = String(verdict[byte=0:4])
+            if filter_verbose or vp != "pass":
+                _dump_case(rel.copy())
         return
     var manifest = _split_lines(_read("tests/testdata/upstream/manifest.txt"))
     var known = Dict[String, Bool]()
