@@ -8,12 +8,10 @@ builtins/list/sort.txtar
 builtins/matchif.txtar
 builtins/matchn.txtar
 builtins/reclose.txtar
-comprehensions/015_list_comprehension.txtar
 comprehensions/closed.txtar
 comprehensions/deferfieldsetknown.txtar
 comprehensions/fields.txtar
 comprehensions/issue1732.txtar
-comprehensions/issue436.txtar
 comprehensions/issue4423.txtar
 comprehensions/issue4448.txtar
 comprehensions/issue4520.txtar

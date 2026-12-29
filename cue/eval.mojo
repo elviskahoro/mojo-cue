@@ -7,6 +7,7 @@ from .ast import Expr, Field, E_INT, E_FLOAT, E_STRING, E_BOOL, E_NULL
 from .ast import E_IDENT, E_STRUCT, E_LIST, E_BINARY, E_UNARY, E_SELECT
 from .ast import E_INDEX, E_CALL, E_DEFAULT, F_FIELD, F_EMBED, F_IF, F_FOR
 from .ast import E_BYTES, E_BOUND, E_COMP, E_ELLIPSIS, E_ALIAS, E_INTERP, E_BOTTOMLIT
+from .ast import expr_null
 from .ast import (
     E_BINARY,
     E_SELECT,
@@ -21,7 +22,7 @@ from .ast import (
     E_NULL,
 )
 from .regex import Regex
-from .stdlib import stdlib_package, eval_stdlib_func
+from .stdlib import stdlib_package, eval_stdlib_func, _cue_cmp
 from .value import K_FUNC
 from .value import _scalar_of
 from .value import _is_temporal_bottom
@@ -1186,7 +1187,19 @@ def _eval_cmp(op: String, l: Value, r: Value) raises -> Value:
             return v_bool(l.s == r.s)
         if op == "!=":
             return v_bool(l.s != r.s)
-        return v_bottom("ordering comparison on strings")
+        var sc = _cue_cmp(l.copy(), r.copy())
+        var ok_s = False
+        if op == "<":
+            ok_s = sc < 0
+        elif op == "<=":
+            ok_s = sc <= 0
+        elif op == ">":
+            ok_s = sc > 0
+        elif op == ">=":
+            ok_s = sc >= 0
+        else:
+            return v_bottom("ordering comparison on strings")
+        return v_bool(ok_s)
     if l.kind == K_BOOL and r.kind == K_BOOL and (op == "==" or op == "!="):
         var ok = l.b == r.b if op == "==" else l.b != r.b
         return v_bool(ok)
@@ -2809,12 +2822,26 @@ def _refresh_ident_conjunct_fields(mut st: Value, fields: List[Field], env: Env)
         var scope = _struct_scope(st.copy(), Dict[String, Value]())
         var env2 = _env_with(env.copy(), scope.copy())
         var hit_ref = lookup(f.value.children[0].sval.copy(), env2.copy())
-        if hit_ref.kind != K_STRUCT or len(hit_ref.src_exprs) == 0:
+        if hit_ref.kind != K_STRUCT:
             continue
+        var src_e = expr_null()
+        if len(hit_ref.src_exprs) > 0:
+            src_e = hit_ref.src_exprs[0].copy()
+        else:
+            for f2 in fields:
+                if (
+                    f2.kind == F_FIELD
+                    and f2.label_expr.kind == E_NULL
+                    and f2.name == idn
+                ):
+                    src_e = f2.value.copy()
+                    break
+            if src_e.kind == E_NULL:
+                continue
         var r_ref = eval_expr(f.value.children[1].copy(), env2.copy())
         var hint = unify(hit_ref.copy(), r_ref.copy())
         var l_ref = _reeval_src_with_prev(
-            hit_ref.src_exprs[0].copy(),
+            src_e.copy(),
             hit_ref.copy(),
             env2.copy(),
             hint.copy(),
