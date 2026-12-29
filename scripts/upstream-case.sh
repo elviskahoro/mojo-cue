@@ -42,7 +42,13 @@ fi
 
 out=$(mktemp)
 cleanup() {
-    rm -f "$FILTER" "$VERBOSE_MARK" "$out"
+    rm -f "$VERBOSE_MARK" "$out"
+    if git rev-parse --is-inside-work-tree >/dev/null 2>&1 \
+        && git ls-files --error-unmatch "$FILTER" >/dev/null 2>&1; then
+        git checkout -- "$FILTER" 2>/dev/null || true
+    else
+        rm -f "$FILTER"
+    fi
 }
 trap cleanup EXIT
 
