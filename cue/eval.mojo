@@ -480,6 +480,12 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
             return v_bottom(
                 _expr_text(e.copy()) + " undefined as top is incomplete (type _)"
             )
+        if (
+            base.kind == K_DISJ
+            and base.default_idx >= 0
+            and base.default_idx < len(base.items)
+        ):
+            base = base.items[base.default_idx].copy()
         var root_e = e.children[0].copy()
         while (root_e.kind == E_SELECT or root_e.kind == E_INDEX) and len(
             root_e.children
@@ -1103,7 +1109,15 @@ def _values_equal(a0: Value, b0: Value) raises -> Bool:
     return False
 
 
-def _eval_cmp(op: String, l: Value, r: Value) raises -> Value:
+def _cmp_operand(v: Value) -> Value:
+    if v.kind == K_DISJ and v.default_idx >= 0 and v.default_idx < len(v.items):
+        return v.items[v.default_idx].copy()
+    return v.copy()
+
+
+def _eval_cmp(op: String, l0: Value, r0: Value) raises -> Value:
+    var l = _cmp_operand(l0.copy())
+    var r = _cmp_operand(r0.copy())
     if op == "=~" or op == "!~":
         var lok = l.kind == K_STRING or l.kind == K_BYTES
         var rok = r.kind == K_STRING or r.kind == K_BYTES
