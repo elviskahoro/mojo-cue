@@ -1601,22 +1601,28 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
         and (a.kind == K_FUNC or a.kind == K_BOUND or a.kind == K_KIND)
     ):
         return a.copy()
-    if a.kind == K_STRUCT and len(a.embed_vals) == 1 and b.kind != K_STRUCT:
+    if (
+        a.kind == K_STRUCT
+        and len(a.names) == 0
+        and len(a.embed_vals) == 1
+        and len(a.embed_exprs) == 0
+        and b.kind != K_STRUCT
+    ):
         var eu3 = unify(a.embed_vals[0].copy(), b.copy())
         if eu3.kind == K_BOTTOM:
             return eu3.copy()
-        var sout = a.copy()
-        sout.embed_vals = List[Value]()
-        sout.embed_vals.append(eu3.copy())
-        return sout.copy()
-    if b.kind == K_STRUCT and len(b.embed_vals) == 1 and a.kind != K_STRUCT:
+        return eu3.copy()
+    if (
+        b.kind == K_STRUCT
+        and len(b.names) == 0
+        and len(b.embed_vals) == 1
+        and len(b.embed_exprs) == 0
+        and a.kind != K_STRUCT
+    ):
         var eu4 = unify(b.embed_vals[0].copy(), a.copy())
         if eu4.kind == K_BOTTOM:
             return eu4.copy()
-        var sout2 = b.copy()
-        sout2.embed_vals = List[Value]()
-        sout2.embed_vals.append(eu4.copy())
-        return sout2.copy()
+        return eu4.copy()
     if a.kind == K_FUNC or b.kind == K_FUNC:
         if a.kind == K_FUNC and b.kind == K_FUNC:
             if a.s == b.s:
