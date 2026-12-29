@@ -1515,6 +1515,19 @@ def _scalar_of(v_in: Value) -> Value:
     return v.copy()
 
 
+def collapse_scalar_embed(v_in: Value) -> Value:
+    # Values that only embed a scalar conjunct (post-unify) normalize
+    # to the scalar (issue3993 / validator-shaped structs).
+    var v = v_in.copy()
+    if v.kind != K_STRUCT or len(v.names) > 0:
+        return v.copy()
+    if len(v.embed_vals) == 1:
+        var ev = v.embed_vals[0].copy()
+        if ev.kind != K_STRUCT and ev.kind != K_LIST and ev.kind != K_DISJ:
+            return ev.copy()
+    return v.copy()
+
+
 def _nodes_over(v: Value, budget: Int) raises -> Bool:
     var stack = List[Value]()
     stack.append(v.copy())

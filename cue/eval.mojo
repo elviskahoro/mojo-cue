@@ -29,6 +29,8 @@ from .value import _is_temporal_bottom
 from .value import _join
 from .value import _unify_structs
 from .value import _name_in
+from .value import _validator_detail
+from .value import collapse_scalar_embed
 from .value import _closed_allows
 from .ast import F_PATTERN, F_IMPORT, F_PACKAGE
 from .value import Value, K_NULL, K_BOOL, K_INT, K_FLOAT, K_STRING, K_BYTES
@@ -705,6 +707,20 @@ def lookup(name: String, env: Env) raises -> Value:
     if _is_callable_builtin(name):
         return v_func(name.copy())
     return v_bottom("undefined identifier: " + name)
+
+
+def _validator_call_bool(fname: String, arg: Value) raises -> Value:
+    # Go: net.IPv4(x) etc. in if conditions (BuiltinValidator as predicate).
+    if arg.kind == K_TOP or arg.kind == K_DISJ:
+        return v_top()
+    if arg.kind == K_BOTTOM:
+        if _is_temporal_bottom(arg.copy()):
+            return v_top()
+        return arg.copy()
+    var detail = _validator_detail(fname.copy(), arg.copy())
+    if detail.byte_length() == 0:
+        return v_bool(True)
+    return v_bool(False)
 
 
 def _is_callable_builtin(name: String) -> Bool:
@@ -2169,6 +2185,12 @@ def _eval_call(e: Expr, env: Env) raises -> Value:
                     anm = aexpr.sval.copy()
                 return v_bottom("undefined identifier: " + anm.copy())
             fargs.append(_barg_from(av.copy()))
+        if (
+            callee.s == "net.IPv4"
+            or callee.s == "net.IPv6"
+            or callee.s == "net.IP"
+        ) and len(fargs) == 1:
+            return _validator_call_bool(callee.s.copy(), fargs[0].copy())
         if _is_callable_builtin(callee.s.copy()):
             var fake2 = e.copy()
             fake2.sval = callee.s.copy()
@@ -2907,9 +2929,9 @@ def _set_field(mut st: Value, name: String, val: Value, env: Env) raises -> Bool
         if prev_v.kind == K_STRUCT and val.kind == K_STRUCT:
             u = _reunify_deferred_fields(u.copy(), prev_v.copy(), val.copy(), env.copy())
         var prev = to_cue(struct_get(st, name))
-        struct_set(st, name, u)
+        struct_set(st, name, collapse_scalar_embed(u.copy()))
         return to_cue(u) != prev
-    struct_set(st, name, val.copy())
+    struct_set(st, name, collapse_scalar_embed(val.copy()))
     return True
 
 
