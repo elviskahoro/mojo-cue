@@ -309,12 +309,37 @@ def _is_error_scalar(v: Value) -> Bool:
     )
 
 
+def _scalar_wrap_inner(v: Value) raises -> Value:
+    # Struct literals that only embed a scalar/disjunction validator
+    # (issue4240: {"a"|"b"|error(...)} & "four").
+    if v.kind != K_STRUCT or len(v.names) > 0:
+        return v.copy()
+    if len(v.embed_vals) == 1:
+        return v.embed_vals[0].copy()
+    return v.copy()
+
+
 def _render_interp_lenient(e: Expr, env: Env) raises -> String:
     var out_s2 = String("")
     for part in e.children:
         if part.kind == E_IDENT and part.sval == "self":
+            var cp = _conjunct_partner(env.copy())
+            if cp.kind == K_STRING or cp.kind == K_BYTES:
+                out_s2 += cp.s.copy()
+                continue
+            if cp.kind == K_INT:
+                out_s2 += String(cp.i)
+                continue
             var sv = _self_from_env(env.copy())
             if sv.kind == K_STRUCT:
+                if len(sv.embed_vals) == 1:
+                    var esc_ev = sv.embed_vals[0].copy()
+                    if esc_ev.kind == K_STRING or esc_ev.kind == K_BYTES:
+                        out_s2 += esc_ev.s.copy()
+                        continue
+                    if esc_ev.kind == K_INT:
+                        out_s2 += String(esc_ev.i)
+                        continue
                 if (
                     len(sv.names) == 0
                     and len(sv.optional) == 0
@@ -1035,7 +1060,9 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
                 var esc_s = Dict[String, Value]()
                 esc_s["__cue_error_scalar__"] = rs0.copy()
                 var env_ls = _env_with(env.copy(), esc_s.copy())
-                var ls0 = eval_expr(hit_s.src_exprs[0].copy(), env_ls.copy())
+                var ls0 = _scalar_wrap_inner(
+                    eval_expr(hit_s.src_exprs[0].copy(), env_ls.copy()).copy()
+                )
                 return unify(ls0.copy(), rs0.copy())
     if op == "&" and e.children[1].kind == E_IDENT:
         var ls1 = eval_expr(e.children[0].copy(), env.copy())
@@ -1067,6 +1094,10 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
             )
             if chk2.kind == K_BOTTOM:
                 return chk2.copy()
+        if _is_error_scalar(r0.copy()) and l0.kind == K_STRUCT:
+            l0 = _scalar_wrap_inner(l0.copy())
+        if _is_error_scalar(l0.copy()) and r0.kind == K_STRUCT:
+            r0 = _scalar_wrap_inner(r0.copy())
         return unify(l0.copy(), r0.copy())
     var l = eval_expr(e.children[0].copy(), env.copy())
     var r = eval_expr(e.children[1].copy(), env.copy())

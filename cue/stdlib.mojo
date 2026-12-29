@@ -202,6 +202,68 @@ def _json_pkg() -> Value:
     return _pkg(n.copy(), f.copy())
 
 
+def _template_pkg() -> Value:
+    var n = List[String]()
+    var f = List[String]()
+    n.append("Execute")
+    f.append("text/template.Execute")
+    n.append("HTMLEscape")
+    f.append("text/template.HTMLEscape")
+    n.append("JSEscape")
+    f.append("text/template.JSEscape")
+    return _pkg(n.copy(), f.copy())
+
+
+def _template_execute(tmpl: String, data: Value) raises -> Value:
+    if data.kind != K_STRUCT:
+        return v_bottom(
+            "error in call to text/template.Execute: cannot convert non-concrete value "
+            + describe(data.copy())
+        )
+    var out = String("")
+    var s = tmpl.copy()
+    var i = 0
+    while i < s.byte_length():
+        var open = s.find("{{", i)
+        if open is None:
+            out += String(s[byte=i:s.byte_length()])
+            break
+        var oi = open.value()
+        out += String(s[byte=i:oi])
+        var close = s.find("}}", oi + 2)
+        if close is None:
+            return v_bottom(
+                "error in call to text/template.Execute: unterminated template"
+            )
+        var ci = close.value()
+        var inner = String(s[byte=oi + 2 : ci])
+        if inner.byte_length() < 2 or String(inner[byte=0:1]) != ".":
+            return v_bottom(
+                "error in call to text/template.Execute: unsupported action "
+                + inner.copy()
+            )
+        var fld_nm = String(inner[byte=1:inner.byte_length()])
+        if not struct_has(data.copy(), fld_nm.copy()):
+            return v_bottom(
+                "error in call to text/template.Execute: missing field "
+                + fld_nm.copy()
+            )
+        var fv = struct_get(data.copy(), fld_nm.copy())
+        if fv.kind == K_KIND or fv.kind == K_TOP or fv.kind == K_BOUND:
+            return v_bottom(
+                "error in call to text/template.Execute: cannot convert non-concrete value "
+                + describe(fv.copy())
+            )
+        if fv.kind != K_STRING and fv.kind != K_BYTES:
+            return v_bottom(
+                "error in call to text/template.Execute: cannot convert "
+                + describe(fv.copy())
+            )
+        out += fv.s.copy()
+        i = ci + 2
+    return v_string(out.copy())
+
+
 def _yaml_pkg() -> Value:
     var n = List[String]()
     var f = List[String]()
@@ -293,11 +355,12 @@ def stdlib_package(path: String) raises -> Value:
         return _net_pkg()
     if path == "reflect":
         return _reflect_pkg()
+    if path == "text/template":
+        return _template_pkg()
     if (
         path == "time"
         or path == "path"
         or path == "encoding/csv"
-        or path == "text/template"
         or path == "math/bits"
     ):
         return v_struct()
@@ -583,6 +646,21 @@ def _hex_decode(text: String) raises -> String:
         out += chr(hi * 16 + lo)
         i += 2
     return out.copy()
+
+
+def _yaml_check_concrete(v: Value) raises:
+    if v.kind == K_KIND:
+        if v.s == "string":
+            raise Error("incomplete value string")
+        raise Error("incomplete value " + v.s.copy())
+    if v.kind == K_TOP or v.kind == K_BOUND:
+        raise Error("incomplete value " + describe(v.copy()))
+    if v.kind == K_STRUCT:
+        for nm in v.names:
+            _yaml_check_concrete(v.vals[nm].copy())
+    if v.kind == K_LIST:
+        for it in v.items:
+            _yaml_check_concrete(it.copy())
 
 
 def _yaml_scalar(v: Value) raises -> String:
@@ -1331,7 +1409,18 @@ def _eval_stdlib_inner(name: String, args: List[Value]) raises -> Value:
         try:
             return v_bytes(to_json(v.copy()))
         except e:
-            return v_bottom(String(e))
+            var em = String(e)
+            if "non-concrete" in em and "string" in em:
+                return v_bottom(
+                    "error in call to encoding/json.Marshal: cannot convert incomplete value \"string\" to JSON:"
+                )
+            if "non-concrete" in em:
+                return v_bottom(
+                    "error in call to encoding/json.Marshal: cannot convert incomplete value "
+                    + describe(v.copy())
+                    + " to JSON:"
+                )
+            return v_bottom("error in call to encoding/json.Marshal: " + em.copy())
     if name == "encoding/json.MarshalIndent":
         var v = _arg(args.copy(), 0, name.copy())
         try:
@@ -1350,9 +1439,26 @@ def _eval_stdlib_inner(name: String, args: List[Value]) raises -> Value:
     if name == "encoding/yaml.Marshal":
         var v = _arg(args.copy(), 0, name.copy())
         try:
+            _yaml_check_concrete(v.copy())
             return v_bytes(_yaml_block(v.copy(), ""))
         except e:
-            return v_bottom(String(e))
+            var em2 = String(e)
+            if "incomplete value string" in em2:
+                return v_bottom(
+                    "error in call to encoding/yaml.Marshal: incomplete value string:"
+                )
+            return v_bottom("error in call to encoding/yaml.Marshal: " + em2.copy())
+    if name == "text/template.Execute":
+        if len(args) < 2:
+            return v_bottom(
+                "error in call to text/template.Execute: wrong number of arguments"
+            )
+        var t0 = _sarg(args.copy(), 0, name.copy())
+        var d0 = _arg(args.copy(), 1, name.copy())
+        return _template_execute(t0.copy(), d0.copy())
+    if name == "text/template.HTMLEscape" or name == "text/template.JSEscape":
+        var s0 = _sarg(args.copy(), 0, name.copy())
+        return v_string(s0.copy())
     if name == "encoding/yaml.Unmarshal":
         var v = _arg(args.copy(), 0, name.copy())
         if v.kind != K_BYTES and v.kind != K_STRING:
