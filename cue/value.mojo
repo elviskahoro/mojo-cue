@@ -1930,7 +1930,10 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
             else:
                 old_to_new.append(found_at)
         if def_idx >= 0:
-            def_idx = old_to_new[def_idx]
+            if def_idx >= len(old_to_new):
+                def_idx = -1
+            else:
+                def_idx = old_to_new[def_idx]
         results = deduped.copy()
         if len(results) == 1 and def_idx < 0:
             return results[0].copy()

@@ -3126,6 +3126,41 @@ def _refresh_duplicate_field_defs(mut st: Value, fields: List[Field], env: Env) 
         st.vals[name] = acc.copy()
 
 
+def _refresh_template_from_embed_hit(
+    mut st: Value, hit: Value, env0: Env, prim: Dict[String, Value]
+) raises:
+    if hit.kind != K_STRUCT or len(hit.src_exprs) == 0:
+        return
+    var src = hit.src_exprs[0].copy()
+    if src.kind != E_STRUCT:
+        return
+    for fi in range(len(src.fields)):
+        var df = src.fields[fi].copy()
+        if df.kind != F_FIELD or df.label_expr.kind != E_NULL:
+            continue
+        if df.name.byte_length() == 0 or df.name not in st.vals:
+            continue
+        if df.name in prim:
+            continue
+        var cur = st.vals[df.name].copy()
+        var stale = (
+            cur.kind == K_BOTTOM
+            or cur.kind == K_TOP
+            or cur.kind == K_KIND
+            or cur.kind == K_BOUND
+            or (cur.kind == K_STRUCT and struct_has(cur, "_"))
+        )
+        if not stale:
+            continue
+        var nv = _collapse_error_struct(
+            eval_expr(df.value.copy(), env0.copy()).copy()
+        ).copy()
+        if nv.kind == K_BOTTOM:
+            struct_set(st, df.name.copy(), nv.copy())
+            continue
+        struct_set(st, df.name.copy(), nv.copy())
+
+
 def _refresh_embed_defs_on_instance(mut st: Value, fields: List[Field], env: Env) raises:
     if st.kind != K_STRUCT:
         return
@@ -3146,33 +3181,23 @@ def _refresh_embed_defs_on_instance(mut st: Value, fields: List[Field], env: Env
     if len(prim) > 0:
         env0 = _env_with(env0.copy(), prim.copy())
     for f in fields:
-        if f.kind != F_EMBED or f.value.kind != E_IDENT:
+        if f.kind != F_EMBED:
             continue
-        var idn = f.value.sval.copy()
-        if idn.byte_length() == 0 or String(idn[byte=0:1]) != "#":
+        var idn = String("")
+        if f.value.kind == E_IDENT:
+            idn = f.value.sval.copy()
+        elif (
+            f.value.kind == E_BINARY
+            and f.value.sval == "&"
+            and f.value.children[0].kind == E_IDENT
+        ):
+            idn = f.value.children[0].sval.copy()
+        else:
+            continue
+        if idn.byte_length() == 0:
             continue
         var hit = lookup(idn.copy(), env0.copy())
-        if hit.kind != K_STRUCT or len(hit.src_exprs) == 0:
-            continue
-        var src = hit.src_exprs[0].copy()
-        if src.kind != E_STRUCT:
-            continue
-        for fi in range(len(src.fields)):
-            var df = src.fields[fi].copy()
-            if df.kind != F_FIELD or df.label_expr.kind != E_NULL:
-                continue
-            if df.name.byte_length() == 0 or df.name not in st.vals:
-                continue
-            if df.name in prim:
-                continue
-            var nv = _collapse_error_struct(
-                eval_expr(df.value.copy(), env0.copy()).copy()
-            ).copy()
-            if nv.kind == K_BOTTOM:
-                struct_set(st, df.name.copy(), nv.copy())
-                continue
-            # Re-evaluated def fields replace stale incomplete embed results.
-            struct_set(st, df.name.copy(), nv.copy())
+        _refresh_template_from_embed_hit(st, hit.copy(), env0.copy(), prim.copy())
 
 
 def _refresh_embed_defs_tree(mut st: Value, fields: List[Field], env: Env) raises:

@@ -36,8 +36,6 @@ cycle/issue4399.txtar
 cycle/issue502.txtar
 cycle/self.txtar
 cycle/with_defaults.txtar
-definitions/embedpackage.txtar
-definitions/files.txtar
 definitions/exclude.txtar
 definitions/hidden.txtar
 definitions/issue271.txtar
@@ -46,8 +44,6 @@ definitions/issue342.txtar
 definitions/issue3834.txtar
 definitions/selectclosed.txtar
 disjunctions/019_ips.txtar
-disjunctions/confluence.txtar
-disjunctions/defaults.txtar
 disjunctions/discriminator.txtar
 disjunctions/edge.txtar
 disjunctions/embed.txtar
@@ -90,14 +86,12 @@ fulleval/030_retain_references_with_interleaved_embedding.txtar
 fulleval/035_optionals_with_label_filters.txtar
 fulleval/040.txtar
 fulleval/041.txtar
-fulleval/049_alias_reuse_in_nested_scope.txtar
 fulleval/051_detectIncompleteYAML.txtar
 fulleval/054_issue312.txtar
 references/incomplete.txtar
 references/optional.txtar
 resolve/012_bound_conversions.txtar
 resolve/013_custom_validators.txtar
-resolve/024_structs.txtar
 resolve/025_definitions.txtar
 resolve/027_new-style_definitions.txtar
 resolve/040_references_from_template_to_concrete.txtar
