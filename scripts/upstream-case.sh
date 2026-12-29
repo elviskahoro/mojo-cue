@@ -4,7 +4,8 @@
 #
 # Usage:
 #   scripts/upstream-case.sh builtins/isconcrete.txtar
-#   scripts/upstream-case.sh builtins/exists.txtar builtins/closed.txtar
+#   scripts/upstream-case.sh -f tests/testdata/upstream-failures.txt  # ratchet list
+#   scripts/upstream-case.sh --failures   # same, from default failures file
 #   scripts/upstream-case.sh -v builtins/error.txtar    # dump values even on pass
 #   UPSTREAM_TIMEOUT=60 scripts/upstream-case.sh cycle/issue306.txtar
 #

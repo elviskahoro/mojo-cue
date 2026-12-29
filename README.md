@@ -26,6 +26,8 @@ Not yet: imports, packages, comprehensions, `=~`, builtins beyond `len`, full CU
 Goal: full parity with upstream CUE (Go) and cue-py, entirely in Mojo.
 Gate: upstream txtar corpus + cue-py test suite ported to Mojo (`tests/`).
 
+**Agents / contributors:** read **`AGENTS.md`** and **`docs/go-ref.md`**. Parity fixes must use a local clone of [cue-lang/cue](https://github.com/cue-lang/cue) (`./scripts/setup-go-reference.sh` → `third_party/cue/`); do not guess semantics from Mojo dumps alone.
+
 Stage 1 (done):
 
 - Lex/parse: fields (incl. `x: y: v` label chains), structs, lists, literals,

@@ -435,11 +435,22 @@ def lookup(name: String, env: Env) raises -> Value:
     if name == "error":
         return v_func("error")
     var i = len(env) - 1
+    var kind_hit = v_top().copy()
     while i >= 0:
         var scope = env[i].copy()
         if name in scope:
-            return scope[name].copy()
+            var hitv = scope[name].copy()
+            if (
+                hitv.kind != K_KIND
+                and hitv.kind != K_TOP
+                and hitv.kind != K_BOUND
+            ):
+                return hitv.copy()
+            if kind_hit.kind == K_TOP:
+                kind_hit = hitv.copy()
         i -= 1
+    if kind_hit.kind != K_TOP:
+        return kind_hit.copy()
     if _is_callable_builtin(name):
         return v_func(name.copy())
     return v_bottom("undefined identifier: " + name)
@@ -3115,6 +3126,67 @@ def _refresh_duplicate_field_defs(mut st: Value, fields: List[Field], env: Env) 
         st.vals[name] = acc.copy()
 
 
+def _refresh_embed_defs_on_instance(mut st: Value, fields: List[Field], env: Env) raises:
+    if st.kind != K_STRUCT:
+        return
+    var scope = _struct_scope(st.copy(), Dict[String, Value]())
+    var env0 = _env_with(env.copy(), scope.copy())
+    var prim = Dict[String, Value]()
+    for ni in range(len(st.names)):
+        var nm = st.names[ni].copy()
+        var fv = st.vals[nm].copy()
+        if (
+            fv.kind == K_STRING
+            or fv.kind == K_BYTES
+            or fv.kind == K_INT
+            or fv.kind == K_FLOAT
+            or fv.kind == K_BOOL
+        ):
+            prim[nm] = fv.copy()
+    if len(prim) > 0:
+        env0 = _env_with(env0.copy(), prim.copy())
+    for f in fields:
+        if f.kind != F_EMBED or f.value.kind != E_IDENT:
+            continue
+        var idn = f.value.sval.copy()
+        if idn.byte_length() == 0 or String(idn[byte=0:1]) != "#":
+            continue
+        var hit = lookup(idn.copy(), env0.copy())
+        if hit.kind != K_STRUCT or len(hit.src_exprs) == 0:
+            continue
+        var src = hit.src_exprs[0].copy()
+        if src.kind != E_STRUCT:
+            continue
+        for fi in range(len(src.fields)):
+            var df = src.fields[fi].copy()
+            if df.kind != F_FIELD or df.label_expr.kind != E_NULL:
+                continue
+            if df.name.byte_length() == 0 or df.name not in st.vals:
+                continue
+            if df.name in prim:
+                continue
+            var nv = eval_expr(df.value.copy(), env0.copy())
+            if nv.kind == K_BOTTOM:
+                continue
+            var u = unify(st.vals[df.name].copy(), nv.copy())
+            if u.kind != K_BOTTOM:
+                struct_set(st, df.name.copy(), u.copy())
+
+
+def _refresh_embed_defs_tree(mut st: Value, fields: List[Field], env: Env) raises:
+    _refresh_embed_defs_on_instance(st, fields, env.copy())
+    for f in fields:
+        if f.kind != F_FIELD or f.label_expr.kind != E_NULL:
+            continue
+        if f.name.byte_length() == 0 or f.name not in st.vals:
+            continue
+        if f.value.kind != E_STRUCT:
+            continue
+        var ch = st.vals[f.name].copy()
+        if ch.kind == K_STRUCT:
+            _refresh_embed_defs_tree(st.vals[f.name], f.value.fields.copy(), env.copy())
+
+
 def _refresh_ident_conjunct_fields(mut st: Value, fields: List[Field], env: Env) raises:
     if st.kind != K_STRUCT:
         return
@@ -3350,6 +3422,7 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
     result = _resolve_undefined(result.copy(), known.copy())
     _refresh_duplicate_field_defs(result, fields, env_in.copy())
     _refresh_ident_conjunct_fields(result, fields, env_in.copy())
+    _refresh_embed_defs_tree(result, fields, env_in.copy())
     _ = apply_patterns(result)
     _apply_patterns_eval(result, env_in.copy())
     _apply_alias_deep(result, env_in.copy())

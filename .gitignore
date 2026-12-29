@@ -1,3 +1,5 @@
+# Go CUE reference clone (see scripts/setup-go-reference.sh)
+third_party/cue/
 
 # Mojo build output
 /main
