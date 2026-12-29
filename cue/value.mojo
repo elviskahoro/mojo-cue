@@ -1743,6 +1743,7 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
             bo.append(b.copy())
         var results = List[Value]()
         var pair_errs = List[String]()
+        var user_pair_errs = List[String]()
         # Prune bottom options when non-bottom alternatives exist on the
         # same side (their errors are retained for the empty-disjunction
         # message). Keeps pair products bounded on large disjunctions.
@@ -1762,12 +1763,18 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
                 if has_nb_a and ao[oi2].kind == K_BOTTOM:
                     if ao[oi2].err.byte_length() > 0:
                         var dup2 = False
-                        for pe2 in pair_errs:
+                        var dest = pair_errs.copy()
+                        if ao[oi2].user_err:
+                            dest = user_pair_errs.copy()
+                        for pe2 in dest:
                             if pe2 == ao[oi2].err:
                                 dup2 = True
                                 break
                         if not dup2:
-                            pair_errs.append(ao[oi2].err.copy())
+                            if ao[oi2].user_err:
+                                user_pair_errs.append(ao[oi2].err.copy())
+                            else:
+                                pair_errs.append(ao[oi2].err.copy())
                     continue
                 ao_idx.append(oi2)
                 ao2.append(ao[oi2].copy())
@@ -1776,12 +1783,18 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
                 if has_nb_b and bo[oj2].kind == K_BOTTOM:
                     if bo[oj2].err.byte_length() > 0:
                         var dup3 = False
-                        for pe3 in pair_errs:
+                        var dest2 = pair_errs.copy()
+                        if bo[oj2].user_err:
+                            dest2 = user_pair_errs.copy()
+                        for pe3 in dest2:
                             if pe3 == bo[oj2].err:
                                 dup3 = True
                                 break
                         if not dup3:
-                            pair_errs.append(bo[oj2].err.copy())
+                            if bo[oj2].user_err:
+                                user_pair_errs.append(bo[oj2].err.copy())
+                            else:
+                                pair_errs.append(bo[oj2].err.copy())
                     continue
                 bo_idx.append(oj2)
                 bo2.append(bo[oj2].copy())
@@ -1805,12 +1818,18 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
                 var u = unify(ao[i].copy(), bo[j].copy())
                 if u.kind == K_BOTTOM and u.err.byte_length() > 0:
                     var seen = False
-                    for pe in pair_errs:
+                    var dest3 = pair_errs.copy()
+                    if u.user_err:
+                        dest3 = user_pair_errs.copy()
+                    for pe in dest3:
                         if pe == u.err:
                             seen = True
                             break
                     if not seen:
-                        pair_errs.append(u.err.copy())
+                        if u.user_err:
+                            user_pair_errs.append(u.err.copy())
+                        else:
+                            pair_errs.append(u.err.copy())
                 if u.kind != K_BOTTOM:
                     var a_def_alt = (
                         a.kind == K_DISJ and a.default_idx == ao_idx[i]
@@ -1897,22 +1916,30 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
         else:
             def_idx = -1
         if len(results) == 0:
-            var nerr = len(pair_errs)
+            var use_errs = pair_errs.copy()
+            if len(user_pair_errs) > 0:
+                use_errs = user_pair_errs.copy()
+            var nerr = len(use_errs)
+            if nerr == 0:
+                return v_bottom(
+                    "conflicting values " + describe(a) + " and " + describe(b)
+                )
+            if nerr == 1 and len(user_pair_errs) > 0:
+                return v_user_bottom(use_errs[0].copy())
             var emsg = String("")
             if nerr > 1:
                 emsg = String(nerr) + " errors in empty disjunction"
             elif nerr == 1:
                 emsg = "empty disjunction"
-            else:
-                return v_bottom(
-                    "conflicting values " + describe(a) + " and " + describe(b)
-                )
             var joined = String("")
-            for pi2 in range(len(pair_errs)):
+            for pi2 in range(len(use_errs)):
                 if pi2 > 0:
                     joined += "; "
-                joined += pair_errs[pi2]
-            return v_bottom(emsg + ": " + joined.copy())
+                joined += use_errs[pi2]
+            var outb = v_bottom(emsg + ": " + joined.copy())
+            if len(user_pair_errs) > 0:
+                outb.user_err = True
+            return outb.copy()
         # Dedup identical results (repeated pattern application and
         # disjunct pairs like (1,1) otherwise duplicate members).
         var deduped = List[Value]()

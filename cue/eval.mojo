@@ -28,6 +28,7 @@ from .value import _scalar_of
 from .value import _is_temporal_bottom
 from .value import _join
 from .value import _unify_structs
+from .value import _name_in
 from .value import _closed_allows
 from .ast import F_PATTERN, F_IMPORT, F_PACKAGE
 from .value import Value, K_NULL, K_BOOL, K_INT, K_FLOAT, K_STRING, K_BYTES
@@ -58,6 +59,196 @@ from .parser import parse_source
 
 
 comptime Env = List[Dict[String, Value]]
+
+
+def _error_arg_resolved(e: Expr, env: Env) raises -> Bool:
+    var v = eval_expr(e.copy(), env.copy())
+    return v.kind == K_STRING or v.kind == K_BYTES
+
+
+def _error_arg_has_dynamic(e: Expr) -> Bool:
+    if e.kind == E_IDENT:
+        return True
+    if e.kind == E_INTERP:
+        for part in e.children:
+            if part.kind == E_IDENT:
+                return True
+    if e.kind == E_BINARY:
+        for ch in e.children:
+            if _error_arg_has_dynamic(ch.copy()):
+                return True
+    if e.kind == E_CALL:
+        for a in e.args:
+            if _error_arg_has_dynamic(a.copy()):
+                return True
+    if e.kind == E_UNARY and len(e.children) > 0:
+        return _error_arg_has_dynamic(e.children[0].copy())
+    return False
+
+
+def _error_arg_needs_defer(e: Expr, env: Env) raises -> Bool:
+    if not _error_arg_has_dynamic(e.copy()):
+        return False
+    return not _error_arg_resolved(e.copy(), env.copy())
+
+
+def _interp_refs_self(e: Expr) -> Bool:
+    if e.kind == E_INTERP:
+        for part in e.children:
+            if part.kind == E_IDENT and part.sval == "self":
+                return True
+    if e.kind == E_CALL:
+        for a in e.args:
+            if a.kind == E_INTERP and _interp_refs_self(a.copy()):
+                return True
+    return False
+
+
+def _error_scalar_concrete(env: Env) raises -> Bool:
+    var esc = _error_scalar_from_env(env.copy())
+    return (
+        esc.kind == K_STRING
+        or esc.kind == K_BYTES
+        or esc.kind == K_INT
+        or esc.kind == K_FLOAT
+        or esc.kind == K_BOOL
+        or esc.kind == K_NULL
+    )
+
+
+def _defer_error_call(e: Expr) -> Value:
+    var d = v_func("error")
+    d.src_exprs.append(e.copy())
+    return d.copy()
+
+
+def _error_message_text(e: Expr, env: Env) raises -> String:
+    if e.kind == E_INTERP:
+        return _render_interp_lenient(e.copy(), env.copy())
+    if e.kind == E_STRING:
+        return e.sval.copy()
+    if e.kind == E_BINARY and e.sval == "+" and len(e.children) >= 2:
+        return (
+            _error_message_text(e.children[0].copy(), env.copy())
+            + _error_message_text(e.children[1].copy(), env.copy())
+        )
+    var av0 = eval_expr(e.copy(), env.copy())
+    if av0.kind == K_BOTTOM:
+        return _expr_text(e.copy())
+    if av0.kind == K_STRING or av0.kind == K_BYTES:
+        return av0.s.copy()
+    return describe(av0.copy())
+
+
+def _materialize_error_call(e: Expr, env: Env) raises -> Value:
+    if len(e.args) != 1:
+        return v_bottom("error expects 1 argument")
+    return v_user_bottom(
+        _error_message_text(e.args[0].copy(), env.copy()).copy()
+    )
+
+
+def _disj_has_deferred_error(d: Value) -> Bool:
+    if d.kind == K_DISJ:
+        for alt in d.items:
+            if _disj_has_deferred_error(alt.copy()):
+                return True
+        return False
+    return (
+        d.kind == K_FUNC and d.s == "error" and len(d.src_exprs) > 0
+    )
+
+
+def _rebuild_disj_errors(d: Value, env: Env) raises -> Value:
+    if d.kind == K_DISJ:
+        var items = List[Value]()
+        for alt in d.items:
+            items.append(_rebuild_disj_errors(alt.copy(), env.copy()))
+        return v_disj(items.copy(), d.default_idx)
+    if d.kind == K_FUNC and d.s == "error" and len(d.src_exprs) > 0:
+        return _materialize_error_call(d.src_exprs[0].copy(), env.copy())
+    return d.copy()
+
+
+def _field_error_env(
+    st: Value,
+    fname: String,
+    val: Value,
+    prev: Value,
+    env: Env,
+) raises -> Env:
+    var inst = st.copy()
+    struct_set(inst, fname.copy(), v_bottom(""))
+    var sc = _struct_scope(inst.copy(), Dict[String, Value]())
+    if (
+        prev.kind == K_STRING
+        or prev.kind == K_BYTES
+        or prev.kind == K_INT
+        or prev.kind == K_FLOAT
+        or prev.kind == K_BOOL
+        or prev.kind == K_NULL
+    ):
+        sc[fname.copy()] = prev.copy()
+    sc["__cue_conjunct__"] = val.copy()
+    return _env_with(env.copy(), sc.copy())
+
+
+def _reunify_deferred_fields(
+    merged: Value, a: Value, b: Value, env: Env
+) raises -> Value:
+    if merged.kind != K_STRUCT or a.kind != K_STRUCT or b.kind != K_STRUCT:
+        return merged.copy()
+    var scratch = v_struct()
+    for nm in a.names:
+        struct_set(scratch, nm.copy(), a.vals[nm].copy())
+    for nm in b.names:
+        struct_set(scratch, nm.copy(), b.vals[nm].copy())
+    var fixed = merged.copy()
+    for name in a.names:
+        if not _name_in(b.names, name.copy()):
+            continue
+        var need = (
+            _disj_has_deferred_error(a.vals[name].copy())
+            or _disj_has_deferred_error(b.vals[name].copy())
+        )
+        if not need:
+            continue
+        var u = _field_unify(
+            scratch.copy(),
+            name.copy(),
+            a.vals[name].copy(),
+            b.vals[name].copy(),
+            env.copy(),
+        )
+        struct_set(fixed, name.copy(), u.copy())
+    return fixed.copy()
+
+
+def _field_unify(
+    st: Value, name: String, prev: Value, val: Value, env: Env
+) raises -> Value:
+    var p = prev.copy()
+    var v = val.copy()
+    if p.kind == K_DISJ and _disj_has_deferred_error(p.copy()):
+        p = _rebuild_disj_errors(
+            p.copy(),
+            _field_error_env(
+                st.copy(), name.copy(), val.copy(), prev.copy(), env.copy()
+            ),
+        )
+    if v.kind == K_DISJ and _disj_has_deferred_error(v.copy()):
+        v = _rebuild_disj_errors(
+            v.copy(),
+            _field_error_env(
+                st.copy(), name.copy(), val.copy(), prev.copy(), env.copy()
+            ),
+        )
+    var env_f = _field_error_env(
+        st.copy(), name.copy(), val.copy(), prev.copy(), env.copy()
+    )
+    p = _materialize_value_deferred_errors(p.copy(), env_f.copy())
+    v = _materialize_value_deferred_errors(v.copy(), env_f.copy())
+    return unify(p.copy(), v.copy())
 
 
 def _compact_self_in_error(st: Value) raises -> String:
@@ -309,9 +500,18 @@ def _is_error_scalar(v: Value) -> Bool:
     )
 
 
+def _is_validator_brace(hit: Value) -> Bool:
+    if hit.kind != K_STRUCT or len(hit.names) > 0:
+        return False
+    if len(hit.src_exprs) > 0:
+        return True
+    if len(hit.embed_exprs) > 0:
+        return True
+    return len(hit.embed_vals) == 1
+
+
 def _scalar_wrap_inner(v: Value) raises -> Value:
-    # Struct literals that only embed a scalar/disjunction validator
-    # (issue4240: {"a"|"b"|error(...)} & "four").
+    # Validator brace → inner conjunct (Go validateScalar / checks).
     if v.kind != K_STRUCT or len(v.names) > 0:
         return v.copy()
     if len(v.embed_vals) == 1:
@@ -319,10 +519,35 @@ def _scalar_wrap_inner(v: Value) raises -> Value:
     return v.copy()
 
 
+def _eval_validator_conjunct(hit: Value, scalar: Value, env: Env) raises -> Value:
+    var esc = Dict[String, Value]()
+    esc["__cue_error_scalar__"] = scalar.copy()
+    esc["__cue_conjunct__"] = scalar.copy()
+    var env_s = _env_with(env.copy(), esc.copy())
+    if len(hit.src_exprs) > 0:
+        return _scalar_wrap_inner(
+            eval_expr(hit.src_exprs[0].copy(), env_s.copy()).copy()
+        )
+    if len(hit.embed_exprs) > 0:
+        return _scalar_of_env(hit.copy(), env_s.copy())
+    return _scalar_wrap_inner(hit.copy())
+
+
 def _render_interp_lenient(e: Expr, env: Env) raises -> String:
     var out_s2 = String("")
     for part in e.children:
         if part.kind == E_IDENT and part.sval == "self":
+            var esc_top = _error_scalar_from_env(env.copy())
+            if esc_top.kind == K_STRING or esc_top.kind == K_BYTES:
+                out_s2 += esc_top.s.copy()
+                continue
+            if esc_top.kind == K_INT:
+                out_s2 += String(esc_top.i)
+                continue
+            var sv = _self_from_env(env.copy())
+            if sv.kind == K_STRUCT and len(sv.names) > 0:
+                out_s2 += _compact_self_in_error(sv.copy())
+                continue
             var cp = _conjunct_partner(env.copy())
             if cp.kind == K_STRING or cp.kind == K_BYTES:
                 out_s2 += cp.s.copy()
@@ -330,7 +555,6 @@ def _render_interp_lenient(e: Expr, env: Env) raises -> String:
             if cp.kind == K_INT:
                 out_s2 += String(cp.i)
                 continue
-            var sv = _self_from_env(env.copy())
             if sv.kind == K_STRUCT:
                 if len(sv.embed_vals) == 1:
                     var esc_ev = sv.embed_vals[0].copy()
@@ -372,6 +596,8 @@ def _render_interp_lenient(e: Expr, env: Env) raises -> String:
             out_s2 += pv2.s
         elif pv2.kind == K_STRUCT:
             out_s2 += _compact(pv2.copy())
+        elif pv2.kind == K_KIND:
+            out_s2 += pv2.s.copy()
         else:
             out_s2 += describe(pv2.copy())
     return out_s2.copy()
@@ -790,13 +1016,42 @@ def _disj_alternatives(v: Value) -> List[Value]:
 def _is_error_disjunct(v: Value) raises -> Bool:
     if v.kind == K_BOTTOM:
         return not v.user_err
+    if v.kind == K_FUNC and v.s == "error":
+        # Deferred error() calls stay until field unify materializes them.
+        return len(v.src_exprs) == 0
     if v.kind == K_STRUCT and "_" in v.vals:
         var fv = v.vals["_"].copy()
         return fv.kind == K_BOTTOM and not fv.user_err
     return False
 
 
-def _merge_disj(lhs: Value, rhs: Value) raises -> Value:
+def _materialize_value_deferred_errors(v: Value, env: Env) raises -> Value:
+    if v.kind == K_DISJ:
+        var items = List[Value]()
+        for alt in v.items:
+            items.append(_materialize_value_deferred_errors(alt.copy(), env.copy()))
+        items = _materialize_disj_deferred_errors(items.copy(), env.copy())
+        return v_disj(items.copy(), v.default_idx)
+    if v.kind == K_FUNC and v.s == "error" and len(v.src_exprs) > 0:
+        return _materialize_error_call(v.src_exprs[0].copy(), env.copy())
+    return v.copy()
+
+
+def _materialize_disj_deferred_errors(
+    opts: List[Value], env: Env
+) raises -> List[Value]:
+    var out = List[Value]()
+    for o in opts:
+        if o.kind == K_FUNC and o.s == "error" and len(o.src_exprs) > 0:
+            out.append(
+                _materialize_error_call(o.src_exprs[0].copy(), env.copy())
+            )
+        else:
+            out.append(o.copy())
+    return out.copy()
+
+
+def _merge_disj(lhs: Value, rhs: Value, env: Env) raises -> Value:
     var opts = List[Value]()
     for v in _disj_alternatives(lhs):
         opts.append(v.copy())
@@ -914,6 +1169,9 @@ def _merge_disj(lhs: Value, rhs: Value) raises -> Value:
     if len(opts) == 0:
         return v_bottom("empty disjunction")
     if len(opts) == 1:
+        var o0 = opts[0].copy()
+        if o0.kind == K_FUNC and o0.s == "error" and len(o0.src_exprs) > 0:
+            opts = _materialize_disj_deferred_errors(opts.copy(), env.copy())
         return opts[0].copy()
     var all_bottom = True
     for o in opts:
@@ -921,6 +1179,7 @@ def _merge_disj(lhs: Value, rhs: Value) raises -> Value:
             all_bottom = False
             break
     if all_bottom:
+        opts = _materialize_disj_deferred_errors(opts.copy(), env.copy())
         var emsgs = List[String]()
         for o in opts:
             if o.err.byte_length() > 0:
@@ -1018,7 +1277,7 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
             var other_val = eval_expr(other.copy(), env2.copy())
             if op == "&":
                 return unify(bound_val.copy(), other_val.copy())
-            var merged = _merge_disj(bound_val.copy(), other_val.copy())
+            var merged = _merge_disj(bound_val.copy(), other_val.copy(), env.copy())
             return merged.copy()
     if op == "&" and e.children[0].kind == E_STRUCT and e.children[1].kind == E_STRUCT:
         var r_st = eval_expr(e.children[1].copy(), env.copy())
@@ -1056,23 +1315,39 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
         var rs0 = eval_expr(e.children[1].copy(), env.copy())
         if _is_error_scalar(rs0.copy()):
             var hit_s = lookup(e.children[0].sval.copy(), env.copy())
-            if hit_s.kind == K_STRUCT and len(hit_s.src_exprs) > 0:
-                var esc_s = Dict[String, Value]()
-                esc_s["__cue_error_scalar__"] = rs0.copy()
-                var env_ls = _env_with(env.copy(), esc_s.copy())
-                var ls0 = _scalar_wrap_inner(
-                    eval_expr(hit_s.src_exprs[0].copy(), env_ls.copy()).copy()
+            var ls0 = v_top()
+            if hit_s.kind == K_DISJ and _disj_has_deferred_error(hit_s.copy()):
+                ls0 = _rebuild_disj_errors(hit_s.copy(), env.copy())
+                ls0 = _materialize_value_deferred_errors(ls0.copy(), env.copy())
+                return unify(ls0.copy(), rs0.copy())
+            if _is_validator_brace(hit_s.copy()):
+                var esc_d = Dict[String, Value]()
+                esc_d["__cue_error_scalar__"] = rs0.copy()
+                esc_d["__cue_conjunct__"] = rs0.copy()
+                var env_u = _env_with(env.copy(), esc_d.copy())
+                ls0 = _eval_validator_conjunct(
+                    hit_s.copy(), rs0.copy(), env.copy()
                 )
+                ls0 = _materialize_value_deferred_errors(ls0.copy(), env_u.copy())
                 return unify(ls0.copy(), rs0.copy())
     if op == "&" and e.children[1].kind == E_IDENT:
         var ls1 = eval_expr(e.children[0].copy(), env.copy())
         if _is_error_scalar(ls1.copy()):
             var hit_s2 = lookup(e.children[1].sval.copy(), env.copy())
-            if hit_s2.kind == K_STRUCT and len(hit_s2.src_exprs) > 0:
-                var esc_s2 = Dict[String, Value]()
-                esc_s2["__cue_error_scalar__"] = ls1.copy()
-                var env_rs = _env_with(env.copy(), esc_s2.copy())
-                var rs1 = eval_expr(hit_s2.src_exprs[0].copy(), env_rs.copy())
+            var rs1 = v_top()
+            if hit_s2.kind == K_DISJ and _disj_has_deferred_error(hit_s2.copy()):
+                rs1 = _rebuild_disj_errors(hit_s2.copy(), env.copy())
+                rs1 = _materialize_value_deferred_errors(rs1.copy(), env.copy())
+                return unify(ls1.copy(), rs1.copy())
+            if _is_validator_brace(hit_s2.copy()):
+                var esc_d2 = Dict[String, Value]()
+                esc_d2["__cue_error_scalar__"] = ls1.copy()
+                esc_d2["__cue_conjunct__"] = ls1.copy()
+                var env_u2 = _env_with(env.copy(), esc_d2.copy())
+                rs1 = _eval_validator_conjunct(
+                    hit_s2.copy(), ls1.copy(), env.copy()
+                )
+                rs1 = _materialize_value_deferred_errors(rs1.copy(), env_u2.copy())
                 return unify(ls1.copy(), rs1.copy())
     if op == "&":
         var r0 = eval_expr(e.children[1].copy(), env.copy())
@@ -1102,7 +1377,7 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
     var l = eval_expr(e.children[0].copy(), env.copy())
     var r = eval_expr(e.children[1].copy(), env.copy())
     if op == "|":
-        return _merge_disj(l, r)
+        return _merge_disj(l, r, env.copy())
     l = _scalar_of_env(l.copy(), env.copy())
     r = _scalar_of_env(r.copy(), env.copy())
     if l.kind == K_DISJ and l.default_idx < 0:
@@ -1879,8 +2154,10 @@ def _eval_call(e: Expr, env: Env) raises -> Value:
                 + kind_name(callee.kind)
                 + ")"
             )
-        if callee.s == "error" and len(e.args) == 1 and e.args[0].kind == E_INTERP:
-            return v_user_bottom(_render_interp_lenient(e.args[0].copy(), env.copy()))
+        if callee.s == "error" and len(e.args) == 1:
+            if _error_arg_needs_defer(e.args[0].copy(), env.copy()):
+                return _defer_error_call(e.copy())
+            return _materialize_error_call(e.copy(), env.copy())
         var fargs = List[Value]()
         for aexpr in e.args:
             var av = eval_expr(aexpr.copy(), env.copy())
@@ -1901,14 +2178,9 @@ def _eval_call(e: Expr, env: Env) raises -> Value:
         if len(e.args) != 1:
             return v_bottom("error expects 1 argument")
         var aexpr0 = e.args[0].copy()
-        if aexpr0.kind == E_INTERP:
-            return v_user_bottom(_render_interp_lenient(aexpr0.copy(), env.copy()))
-        var av0 = eval_expr(aexpr0.copy(), env.copy())
-        if av0.kind == K_BOTTOM:
-            return av0.copy()
-        if av0.kind == K_STRING or av0.kind == K_BYTES:
-            return v_user_bottom(av0.s.copy())
-        return v_user_bottom(describe(av0.copy()))
+        if _error_arg_needs_defer(aexpr0.copy(), env.copy()):
+            return _defer_error_call(e.copy())
+        return _materialize_error_call(e.copy(), env.copy())
     if name == "__test_experiment":
         if not _exp_on(e.copy(), "testing"):
             return v_bottom(
@@ -2044,7 +2316,7 @@ def _eval_call(e: Expr, env: Env) raises -> Value:
                 uniq.append(item.copy())
         var acc2 = uniq[0].copy()
         for i in range(1, len(uniq)):
-            acc2 = _merge_disj(acc2.copy(), uniq[i].copy())
+            acc2 = _merge_disj(acc2.copy(), uniq[i].copy(), env.copy())
         return acc2.copy()
     if name == "not":
         if len(e.args) != 1:
@@ -2616,10 +2888,10 @@ def _copy_struct_fields(mut dest: Value, src: Value):
     dest.src_exprs = src.src_exprs.copy()
 
 
-def _set_field(mut st: Value, name: String, val: Value) raises -> Bool:
+def _set_field(mut st: Value, name: String, val: Value, env: Env) raises -> Bool:
     if struct_has(st, name):
         var prev_v = struct_get(st, name)
-        var u = unify(prev_v.copy(), val.copy())
+        var u = _field_unify(st.copy(), name.copy(), prev_v.copy(), val.copy(), env.copy())
         if u.kind == K_BOTTOM:
             if (
                 ": field not allowed" in u.err
@@ -2632,6 +2904,8 @@ def _set_field(mut st: Value, name: String, val: Value) raises -> Bool:
                     return True
             struct_set(st, name, u)
             return True
+        if prev_v.kind == K_STRUCT and val.kind == K_STRUCT:
+            u = _reunify_deferred_fields(u.copy(), prev_v.copy(), val.copy(), env.copy())
         var prev = to_cue(struct_get(st, name))
         struct_set(st, name, u)
         return to_cue(u) != prev
@@ -2738,7 +3012,7 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
             and (val.kind == K_STRUCT or val.kind == K_LIST or val.kind == K_DISJ)
         ):
             val = _close_deep(val.copy())
-        var changed = _set_field(st, fname.copy(), val.copy())
+        var changed = _set_field(st, fname.copy(), val.copy(), env.copy())
         if not f.optional and fname not in st.present_fields:
             st.present_fields.append(fname.copy())
         if fname.byte_length() > 0 and String(fname[byte=0:1]) == "#":
@@ -3370,7 +3644,7 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
                 var disj_all_struct = ev.kind == K_DISJ
                 if disj_all_struct:
                     for oi2 in ev.items:
-                        if oi2.kind == K_LIST:
+                        if oi2.kind != K_STRUCT:
                             disj_all_struct = False
                             break
                 if disj_all_struct:

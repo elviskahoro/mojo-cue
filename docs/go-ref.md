@@ -60,6 +60,7 @@ Do **not** iterate on Mojo-only guesses until you have read the Go side for the 
 | Concern | Mojo | Go (typical; grep in `third_party/cue`) |
 |--------|------|----------------------------------------|
 | Evaluate structs, fixpoint, if/for | `cue/eval.mojo` | `internal/core/adt/`, eval/composite |
+| Validators, `error(self)`, brace `{…\|…}` | `cue/eval.mojo` (`_eval_validator_conjunct`, `_scalar_wrap_inner`), `cue/value.mojo` (embed unwrap unify) | `BuiltinValidator.validate` in `internal/core/adt/expr.go`, `nodeContext.validateScalar` / `runChecks` in `unify.go`, spec validators (~2989+) |
 | Unify, closed, patterns | `cue/value.mojo` | `internal/core/adt/unify.go`, `closed.go` |
 | Lex / parse | `cue/lexer.mojo`, `cue/parser.mojo` | `cue/parser`, `internal/core/syntax` |
 | Builtins (`len`, `strings.*`, …) | `cue/stdlib.mojo` | `pkg/strconv`, `internal/…` + builtin dispatch in adt |

@@ -1,6 +1,5 @@
 basicrewrite/018_self-reference_cycles.txtar
 builtins/closed.txtar
-builtins/error.txtar
 builtins/exists.txtar
 builtins/list/sort.txtar
 builtins/matchn.txtar

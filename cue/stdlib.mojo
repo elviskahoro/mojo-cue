@@ -842,10 +842,23 @@ def _eval_stdlib_inner(name: String, args: List[Value]) raises -> Value:
             for it0 in a.items:
                 var it = _scalar_of(it0.copy())
                 if it.kind == K_BOTTOM:
-                    return v_bottom("error in call to list.Concat: " + it.err.copy())
+                    var cmsg = String(
+                        "error in call to list.Concat: " + it.err.copy()
+                    )
+                    if it.user_err:
+                        return v_user_bottom(cmsg.copy())
+                    return v_bottom(cmsg.copy())
                 if it.kind == K_LIST:
                     for sub in it.items:
-                        out.append(sub.copy())
+                        var sb = _scalar_of(sub.copy())
+                        if sb.kind == K_BOTTOM:
+                            var cmsg2 = String(
+                                "error in call to list.Concat: " + sb.err.copy()
+                            )
+                            if sb.user_err:
+                                return v_user_bottom(cmsg2.copy())
+                            return v_bottom(cmsg2.copy())
+                        out.append(sb.copy())
                 else:
                     out.append(it.copy())
         return v_list(out.copy())

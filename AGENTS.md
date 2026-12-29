@@ -29,7 +29,7 @@ If `third_party/cue` is missing, **stop and run the script** instead of guessing
 3. In **`third_party/cue`**, find the **same txtar** or issue (see `docs/go-ref.md`).
 4. Read the **Go code** that implements that behavior (adt closedness, embed, comprehensions, disjunctions, etc.).
 5. Write down the **invariant** Go enforces (one sentence).
-6. Implement the **smallest** Mojo change that preserves that invariant.
+6. Implement the **smallest** Mojo change that preserves that invariant (**port**, don’t bolt on harness-only branches — match Go adt/unify/validator behavior and `pkg/*` semantics).
 7. Verify with **`scripts/upstream-case.sh`** on that file (+ a few regression txtars if eval core changed).
 8. Remove the path from `upstream-failures.txt` when it passes; commit with a message that mentions the behavior, not only the filename.
 
