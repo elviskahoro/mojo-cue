@@ -1,0 +1,100 @@
+# Deterministic agent bootstrap bundle for mojo-cue upstream parity.
+# Produces artifacts you can paste into Conductor / agent chats.
+#
+#   rwx run .rwx/agent-context.yml --wait
+#   rwx artifacts download <run-id> agent-context
+#
+# Optional env (RWX CLI / task env):
+#   TARGET=comprehensions/fields.txtar
+#   SKIP_CASE=1
+on:
+  cli:
+    init:
+      commit-sha: ${{ event.git.sha }}
+
+base:
+  image: ubuntu:26.04
+  config: rwx/base 1.2.4
+
+tool-cache:
+  vault: mojo-cue-agent-context
+
+tasks:
+  - key: code
+    call: git/clone 2.5.0
+    with:
+      repository: https://github.com/elviskahoro/mojo-cue.git
+      ref: ${{ init.commit-sha }}
+
+  - key: pixi
+    tool-cache: mojo-cue-agent-context-pixi
+    run: |
+      case "$(uname -m)" in
+        x86_64) pa=x86_64; ph=6d2a576bde0a7b26533a068fec0aea6e4ee21c36668efc1dc73fce90110906ae ;;
+        aarch64) pa=aarch64; ph=0957b6352d077bb3ffcce913f90b1e6cfbc6b98888a45d59ee2910e8c4811110 ;;
+      esac
+      curl -fsSL --retry 3 -o /tmp/pixi.tgz "https://github.com/prefix-dev/pixi/releases/download/v0.84.2/pixi-$pa-unknown-linux-musl.tar.gz"
+      echo "$ph  /tmp/pixi.tgz" | sha256sum -c -
+      mkdir -p "$HOME/.pixi/bin"
+      tar xzf /tmp/pixi.tgz -C "$HOME/.pixi/bin" pixi
+      echo "$HOME/.pixi/bin" >> "$RWX_ENV/PATH"
+
+  - key: build-tools
+    tool-cache: mojo-cue-agent-context-build-tools
+    run: |
+      sudo apt-get update -qq
+      sudo apt-get install -y -qq build-essential git python3 ripgrep curl
+
+  - key: pixi-install
+    use: [code, pixi, build-tools]
+    filter:
+      - pixi.toml
+      - pixi.lock
+    tool-cache: mojo-cue-agent-context-pixi-install
+    run: pixi install --locked
+
+  - key: agent-context
+    use: [code, pixi, build-tools, pixi-install]
+    tool-cache: mojo-cue-agent-context-bundle
+    timeout: 15m
+    runner:
+      memory: 4GB
+    run: |
+      chmod +x scripts/agent-context.sh dagger/dagger.sh
+      OUT_DIR="$RWX_ARTIFACTS/agent-context" \
+        TARGET="${TARGET:-}" \
+        SKIP_CASE="${SKIP_CASE:-0}" \
+        ./scripts/agent-context.sh
+      echo "brief at $RWX_ARTIFACTS/agent-context/brief.md"
+    outputs:
+      artifacts:
+        - key: agent-context
+          path: agent-context
+
+  # Optional: same bundle via Dagger when a container runtime is available on the runner.
+  - key: agent-context-dagger
+    after: ${{ agent-context.finished }}
+    use: [code, pixi, build-tools, pixi-install]
+    tool-cache: mojo-cue-agent-context-dagger
+    timeout: 20m
+    run: |
+      if ! command -v docker >/dev/null 2>&1 && ! command -v podman >/dev/null 2>&1; then
+        echo "skip: no container runtime for Dagger engine"
+        echo "skipped" > "$RWX_VALUES/dagger_status"
+        exit 0
+      fi
+      curl -fsSL https://dl.dagger.io/dagger/install.sh | BIN_DIR="$HOME/.local/bin" sh
+      echo "$HOME/.local/bin" >> "$RWX_ENV/PATH"
+      export PATH="$HOME/.local/bin:$PATH"
+      if [ ! -f dagger/dagger.sh ]; then
+        echo "skip: dagger/dagger.sh missing"
+        echo "skipped" > "$RWX_VALUES/dagger_status"
+        exit 0
+      fi
+      chmod +x dagger/dagger.sh
+      dagger/dagger.sh agent-context "$RWX_ARTIFACTS/agent-context-dagger"
+      echo "ok" > "$RWX_VALUES/dagger_status"
+    outputs:
+      artifacts:
+        - key: agent-context-dagger
+          path: agent-context-dagger

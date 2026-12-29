@@ -3165,12 +3165,14 @@ def _refresh_embed_defs_on_instance(mut st: Value, fields: List[Field], env: Env
                 continue
             if df.name in prim:
                 continue
-            var nv = eval_expr(df.value.copy(), env0.copy())
+            var nv = _collapse_error_struct(
+                eval_expr(df.value.copy(), env0.copy()).copy()
+            ).copy()
             if nv.kind == K_BOTTOM:
+                struct_set(st, df.name.copy(), nv.copy())
                 continue
-            var u = unify(st.vals[df.name].copy(), nv.copy())
-            if u.kind != K_BOTTOM:
-                struct_set(st, df.name.copy(), u.copy())
+            # Re-evaluated def fields replace stale incomplete embed results.
+            struct_set(st, df.name.copy(), nv.copy())
 
 
 def _refresh_embed_defs_tree(mut st: Value, fields: List[Field], env: Env) raises:
@@ -3184,7 +3186,12 @@ def _refresh_embed_defs_tree(mut st: Value, fields: List[Field], env: Env) raise
             continue
         var ch = st.vals[f.name].copy()
         if ch.kind == K_STRUCT:
-            _refresh_embed_defs_tree(st.vals[f.name], f.value.fields.copy(), env.copy())
+            var child_env = _env_with(
+                env.copy(), _struct_scope(st.copy(), Dict[String, Value]())
+            )
+            _refresh_embed_defs_tree(
+                st.vals[f.name], f.value.fields.copy(), child_env.copy()
+            )
 
 
 def _refresh_ident_conjunct_fields(mut st: Value, fields: List[Field], env: Env) raises:
@@ -3420,9 +3427,12 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
     for nm in lets:
         known.append(nm.copy())
     result = _resolve_undefined(result.copy(), known.copy())
-    _refresh_duplicate_field_defs(result, fields, env_in.copy())
-    _refresh_ident_conjunct_fields(result, fields, env_in.copy())
-    _refresh_embed_defs_tree(result, fields, env_in.copy())
+    var final_env = _env_with(
+        env_in.copy(), _struct_scope(result.copy(), lets.copy())
+    )
+    _refresh_duplicate_field_defs(result, fields, final_env.copy())
+    _refresh_ident_conjunct_fields(result, fields, final_env.copy())
+    _refresh_embed_defs_tree(result, fields, final_env.copy())
     _ = apply_patterns(result)
     _apply_patterns_eval(result, env_in.copy())
     _apply_alias_deep(result, env_in.copy())
@@ -3451,10 +3461,25 @@ def _collapse_def_errors(mut st: Value) raises:
         if not struct_has(st, nm.copy()):
             continue
         var dv = st.vals[nm].copy()
-        if dv.kind == K_STRUCT and struct_has(dv, "_"):
+        if dv.kind != K_STRUCT:
+            continue
+        if struct_has(dv, "_"):
             var eb = struct_get(dv, "_")
             if eb.kind == K_BOTTOM:
                 struct_set(st, nm.copy(), eb.copy())
+                continue
+        for fi in range(len(dv.names)):
+            var field_nm = dv.names[fi].copy()
+            if field_nm == "_":
+                continue
+            if field_nm not in dv.vals:
+                continue
+            var fv = dv.vals[field_nm].copy()
+            if fv.kind == K_STRUCT and struct_has(fv, "_"):
+                var fe = struct_get(fv, "_")
+                if fe.kind == K_BOTTOM:
+                    struct_set(dv, field_nm.copy(), fe.copy())
+        struct_set(st, nm.copy(), dv.copy())
 
 
 def _check_stale_conditionals(

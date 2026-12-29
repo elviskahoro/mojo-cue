@@ -35,6 +35,15 @@ If `third_party/cue` is missing, **stop and run the script** instead of guessing
 
 Full corpus / CI shards: `SKIP_LOCAL=1 pixi run test` — use after ratchet is near zero or you changed widely shared eval paths.
 
+## Agent bootstrap (deterministic context)
+
+```bash
+./scripts/agent-context.sh
+rwx run .rwx/agent-context.yml --wait   # artifact: agent-context/brief.md
+```
+
+See **`docs/agent-context.md`** and **`skills/mojo-cue-upstream-parity/SKILL.md`**.
+
 ## Fast testing
 
 | Task | Command |
