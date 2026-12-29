@@ -182,15 +182,7 @@ def _field_error_env(
     var inst = st.copy()
     struct_set(inst, fname.copy(), v_bottom(""))
     var sc = _struct_scope(inst.copy(), Dict[String, Value]())
-    if (
-        prev.kind == K_STRING
-        or prev.kind == K_BYTES
-        or prev.kind == K_INT
-        or prev.kind == K_FLOAT
-        or prev.kind == K_BOOL
-        or prev.kind == K_NULL
-    ):
-        sc[fname.copy()] = prev.copy()
+    sc[fname.copy()] = prev.copy()
     sc["__cue_conjunct__"] = val.copy()
     return _env_with(env.copy(), sc.copy())
 
@@ -250,6 +242,8 @@ def _field_unify(
     )
     p = _materialize_value_deferred_errors(p.copy(), env_f.copy())
     v = _materialize_value_deferred_errors(v.copy(), env_f.copy())
+    p = _scalar_field_conjunct(p.copy(), env_f.copy(), v.copy(), name.copy())
+    v = _scalar_field_conjunct(v.copy(), env_f.copy(), p.copy(), name.copy())
     return unify(p.copy(), v.copy())
 
 
@@ -711,7 +705,12 @@ def lookup(name: String, env: Env) raises -> Value:
 
 def _validator_call_bool(fname: String, arg: Value) raises -> Value:
     # Go: net.IPv4(x) etc. in if conditions (BuiltinValidator as predicate).
-    if arg.kind == K_TOP or arg.kind == K_DISJ:
+    if arg.kind == K_TOP:
+        return v_top()
+    if arg.kind == K_DISJ:
+        var dd = _validator_detail(fname.copy(), arg.copy())
+        if dd.byte_length() == 0:
+            return v_bool(True)
         return v_top()
     if arg.kind == K_BOTTOM:
         if _is_temporal_bottom(arg.copy()):
@@ -1258,6 +1257,65 @@ def _scalar_of_env(v_in: Value, env: Env) raises -> Value:
         if have:
             return acc.copy()
     return _scalar_of(v.copy())
+
+
+def _scalar_field_shell_only(st: Value) raises -> Bool:
+    if st.kind != K_STRUCT or len(st.pat_labels) > 0:
+        return False
+    for nm in st.names:
+        if nm != "_":
+            return False
+        var fv = st.vals[nm].copy()
+        if fv.kind == K_BOTTOM and "incomplete bool" in fv.err:
+            continue
+        return False
+    return True
+
+
+def _scalar_field_conjunct(
+    v_in: Value, env: Env, prev: Value, fname: String
+) raises -> Value:
+    # Struct shells with only scalar embeds (e.g. `x: {if P(x) {=~"…"}}`)
+    # are scalar conjuncts on the field, not nested struct values.
+    var v = v_in.copy()
+    if v.kind != K_STRUCT:
+        return v.copy()
+    if _is_validator_brace(v.copy()):
+        var scl = v_top()
+        if (
+            prev.kind == K_STRING
+            or prev.kind == K_BYTES
+            or prev.kind == K_INT
+            or prev.kind == K_FLOAT
+            or prev.kind == K_BOOL
+            or prev.kind == K_NULL
+        ):
+            scl = prev.copy()
+        var vc = _eval_validator_conjunct(v.copy(), scl.copy(), env.copy())
+        if vc.kind != K_STRUCT:
+            return vc.copy()
+        var flatvc = _scalar_of_env(vc.copy(), env.copy())
+        if flatvc.kind != K_STRUCT:
+            return flatvc.copy()
+        return collapse_scalar_embed(vc.copy())
+    if not _scalar_field_shell_only(v.copy()):
+        return v.copy()
+    if len(v.embed_exprs) > 0:
+        _refresh_embeds(v, env.copy())
+    if len(v.embed_exprs) == 0 and len(v.embed_vals) == 0:
+        return v_top()
+    if len(v.embed_exprs) > 0 or len(v.embed_vals) > 0:
+        var flat = _scalar_of_env(v.copy(), env.copy())
+        if flat.kind != K_STRUCT:
+            return flat.copy()
+    if len(v.embed_exprs) == 0:
+        var collapsed = collapse_scalar_embed(v.copy())
+        if collapsed.kind != K_STRUCT:
+            return collapsed.copy()
+    if len(v.src_exprs) > 0:
+        var re = eval_expr(v.src_exprs[0].copy(), env.copy())
+        return _scalar_field_conjunct(re.copy(), env.copy(), prev.copy(), fname.copy())
+    return v.copy()
 
 
 def _disj_text(v: Value) raises -> String:
@@ -3714,6 +3772,15 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
                         local.copy(),
                         _prev_seed_scope(st.vals[f.name].copy(), f.name.copy()).copy(),
                     )
+                if (
+                    f.kind == F_FIELD
+                    and f.label_expr.kind == E_NULL
+                    and f.name.byte_length() > 0
+                    and struct_has(next_st, f.name.copy())
+                ):
+                    var sc_conj = Dict[String, Value]()
+                    sc_conj[f.name.copy()] = struct_get(next_st, f.name.copy()).copy()
+                    env4 = _env_with(env4.copy(), sc_conj.copy())
                 _ = _apply_field(next_st, f.copy(), env4.copy())
                 _merge_conjunct_fields(next_st, env_in.copy())
                 if (
