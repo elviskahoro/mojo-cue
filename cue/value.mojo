@@ -1632,9 +1632,18 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
                         cmatch = False
                         break
                     var rv2 = cu.vals[rn2].copy()
-                    if rv2.kind == K_KIND or rv2.kind == K_TOP or rv2.kind == K_BOUND:
+                    if rv2.kind == K_KIND or rv2.kind == K_TOP:
                         cmatch = False
                         break
+                if cmatch:
+                    for cn in cond.names:
+                        if cn not in cu.vals:
+                            continue
+                        var cschema = cond.vals[cn].copy()
+                        if cschema.kind == K_BOUND:
+                            if not _bound_satisfied(cschema.copy(), cu.vals[cn].copy()):
+                                cmatch = False
+                                break
             var target = fval2.items[1].copy()
             if not cmatch and len(fval2.items) > 2:
                 target = fval2.items[2].copy()

@@ -2798,6 +2798,42 @@ def _refresh_embeds(mut v: Value, env: Env) raises:
             v.items[i] = ch2.copy()
 
 
+def _refresh_duplicate_field_defs(mut st: Value, fields: List[Field], env: Env) raises:
+    if st.kind != K_STRUCT:
+        return
+    var indices = Dict[String, List[Int]]()
+    for i in range(len(fields)):
+        var f = fields[i].copy()
+        if f.kind != F_FIELD or f.label_expr.kind != E_NULL:
+            continue
+        if f.name.byte_length() == 0:
+            continue
+        if f.name not in indices:
+            indices[f.name] = List[Int]()
+        indices[f.name].append(i)
+    for name in indices:
+        if len(indices[name]) < 2:
+            continue
+        if name not in st.vals:
+            continue
+        var scope = _struct_scope(st.copy(), Dict[String, Value]())
+        var env0 = _env_with(env.copy(), scope.copy())
+        var acc = st.vals[name].copy()
+        for idx in indices[name]:
+            var f2 = fields[idx].copy()
+            var env_p = _env_with(
+                env0.copy(),
+                _prev_seed_scope(acc.copy(), name.copy()).copy(),
+            )
+            if acc.kind == K_STRUCT:
+                env_p = _env_with(
+                    env_p.copy(), _struct_scope(acc.copy(), Dict[String, Value]())
+                )
+            var nv = eval_expr(f2.value.copy(), env_p.copy())
+            acc = unify(acc.copy(), nv.copy())
+        st.vals[name] = acc.copy()
+
+
 def _refresh_ident_conjunct_fields(mut st: Value, fields: List[Field], env: Env) raises:
     if st.kind != K_STRUCT:
         return
@@ -3030,6 +3066,7 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
     for nm in lets:
         known.append(nm.copy())
     result = _resolve_undefined(result.copy(), known.copy())
+    _refresh_duplicate_field_defs(result, fields, env_in.copy())
     _refresh_ident_conjunct_fields(result, fields, env_in.copy())
     _ = apply_patterns(result)
     _apply_patterns_eval(result, env_in.copy())
