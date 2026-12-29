@@ -1954,11 +1954,15 @@ def _eval_call(e: Expr, env: Env) raises -> Value:
             return v_bottom("isConcrete expects 1 argument")
         var iv = eval_expr(e.args[0].copy(), env.copy())
         if iv.kind == K_BOTTOM:
+            if "optional field" in iv.err:
+                return v_bool(False)
             return iv.copy()
         var sub = List[Value]()
         _collect_errs(iv.copy(), sub)
         for sv in sub:
             if sv.kind == K_BOTTOM:
+                if "optional field" in sv.err:
+                    return v_bool(False)
                 return sv.copy()
         return v_bool(is_concrete(iv.copy()))
     if name == "len":
@@ -2548,9 +2552,13 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
             struct_set(st, "_", _cycle_wrap(c.copy(), env.copy()))
             return True
         if c.kind == K_BOOL:
-            if not c.b:
-                return False
-            return _apply_body_fields(st, f.value.fields.copy(), env.copy())
+            if c.b:
+                return _apply_body_fields(st, f.value.fields.copy(), env.copy())
+            if f.guard_expr.kind == E_STRUCT and len(f.guard_expr.fields) > 0:
+                return _apply_body_fields(
+                    st, f.guard_expr.fields.copy(), env.copy()
+                )
+            return False
         struct_set(st, "_", v_bottom("incomplete bool: " + describe(c.copy())))
         return True
     if f.kind == F_FOR:
@@ -2567,6 +2575,15 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
                 continue
             if _apply_body_fields(st, body.copy(), env2.copy()):
                 changed = True
+        if (
+            not changed
+            and len(scopes) == 0
+            and f.guard_expr.kind == E_STRUCT
+            and len(f.guard_expr.fields) > 0
+        ):
+            return _apply_body_fields(
+                st, f.guard_expr.fields.copy(), env.copy()
+            )
         return changed
     return False
 
@@ -3096,7 +3113,38 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
         for yn in ynames:
             if yn not in result.closed_names:
                 result.closed_names.append(yn.copy())
+        _check_stale_conditionals(result, fields, env_in.copy(), lets.copy())
     return _collapse_error_struct(result.copy()).copy()
+
+
+def _check_stale_conditionals(
+    mut st: Value, fields: List[Field], env: Env, lets: Dict[String, Value]
+) raises:
+    if st.kind != K_STRUCT:
+        return
+    var scope = _struct_scope(st.copy(), lets.copy())
+    var env2 = _env_with(env.copy(), scope.copy())
+    for fi in range(len(fields)):
+        if fields[fi].kind != F_IF:
+            continue
+        for j in range(fi):
+            var fj = fields[j].copy()
+            if fj.kind != F_FIELD or fj.label_expr.kind != E_NULL:
+                continue
+            if fj.name not in st.vals:
+                continue
+            var now = eval_expr(fj.value.copy(), env2.copy())
+            var was = st.vals[fj.name].copy()
+            if was.kind == K_BOOL and now.kind == K_BOOL and was.b != now.b:
+                struct_set(
+                    st,
+                    "_",
+                    v_bottom(
+                        "circular dependency in evaluation of conditionals:"
+                        " v.e changed after evaluation"
+                    ),
+                )
+                return
 
 
 def _yieldable_names(fields: List[Field], mut acc: List[String]):

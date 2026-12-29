@@ -223,7 +223,13 @@ struct Parser(Copyable, Movable):
             if i > 0:
                 out += " "
             out += self.experiments[i]
-        return out^
+        return out.copy()
+
+    def _try_on(self) -> Bool:
+        for e in self.experiments:
+            if e == "try":
+                return True
+        return False
 
     def parse_decls_until(mut self, end_kind: Int) raises -> List[Field]:
         var out = List[Field]()
@@ -263,7 +269,14 @@ struct Parser(Copyable, Movable):
             self.expect(T_LBRACE, "'{' after if condition")
             var body = self.parse_decls_until(T_RBRACE)
             self.expect(T_RBRACE, "'}' to close if body")
-            return field_if(cond, body)
+            var iff = field_if(cond, body)
+            if self._try_on() and self.at_ident("else"):
+                _ = self.advance()
+                self.expect(T_LBRACE, "'{' after else")
+                var else_body = self.parse_decls_until(T_RBRACE)
+                self.expect(T_RBRACE, "'}' to close else body")
+                iff.guard_expr = expr_struct(else_body.copy())
+            return iff.copy()
         if self.at_ident("for"):
             return self._parse_for_decl()
         if self.at(T_ELLIPSIS):
@@ -380,6 +393,12 @@ struct Parser(Copyable, Movable):
             body = self.parse_decls_until(T_RBRACE)
             self.expect(T_RBRACE, "'}' to close for body")
         clause.value = expr_struct(body.copy())
+        if self._try_on() and self.at_ident("fallback"):
+            _ = self.advance()
+            self.expect(T_LBRACE, "'{' after fallback")
+            var fb_body = self.parse_decls_until(T_RBRACE)
+            self.expect(T_RBRACE, "'}' to close fallback body")
+            clause.guard_expr = expr_struct(fb_body.copy())
         return clause.copy()
 
     def _looks_like_decl(self) -> Bool:

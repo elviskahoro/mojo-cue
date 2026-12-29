@@ -9,7 +9,6 @@ builtins/matchn.txtar
 builtins/reclose.txtar
 comprehensions/closed.txtar
 comprehensions/deferfieldsetknown.txtar
-comprehensions/else_on_error.txtar
 comprehensions/fields.txtar
 comprehensions/issue1732.txtar
 comprehensions/issue4448.txtar
