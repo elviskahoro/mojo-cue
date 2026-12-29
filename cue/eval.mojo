@@ -3364,7 +3364,24 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
             if yn not in result.closed_names:
                 result.closed_names.append(yn.copy())
         _check_stale_conditionals(result, fields, env_in.copy(), lets.copy())
+        _collapse_def_errors(result)
     return _collapse_error_struct(result.copy()).copy()
+
+
+def _collapse_def_errors(mut st: Value) raises:
+    if st.kind != K_STRUCT:
+        return
+    for ni in range(len(st.names)):
+        var nm = st.names[ni].copy()
+        if nm.byte_length() == 0 or String(nm[byte=0:1]) != "#":
+            continue
+        if not struct_has(st, nm.copy()):
+            continue
+        var dv = st.vals[nm].copy()
+        if dv.kind == K_STRUCT and struct_has(dv, "_"):
+            var eb = struct_get(dv, "_")
+            if eb.kind == K_BOTTOM:
+                struct_set(st, nm.copy(), eb.copy())
 
 
 def _check_stale_conditionals(
@@ -3400,12 +3417,16 @@ def _check_stale_conditionals(
 def _yieldable_names(fields: List[Field], mut acc: List[String]):
     for f in fields:
         if f.kind == F_IF:
+            if f.cond.kind == E_BOOL and not f.cond.bval:
+                continue
             _yieldable_names_if(f.value.fields.copy(), acc)
 
 
 def _yieldable_names_if(fields: List[Field], mut acc: List[String]):
     for f in fields:
         if f.kind == F_IF:
+            if f.cond.kind == E_BOOL and not f.cond.bval:
+                continue
             _yieldable_names_if(f.value.fields.copy(), acc)
         elif f.kind == F_FIELD and f.label_expr.kind == E_NULL:
             if f.name.byte_length() > 0 and f.name not in acc:
