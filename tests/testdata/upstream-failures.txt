@@ -4,7 +4,6 @@ builtins/matchn.txtar
 comprehensions/issue1732.txtar
 comprehensions/issue843.txtar
 cycle/023_reentrance.txtar
-cycle/049_self-reference_cycles_conflicts_with_strings.txtar
 cycle/051_resolved_self-reference_cycles_with_disjunction.txtar
 cycle/chain.txtar
 cycle/constraints.txtar

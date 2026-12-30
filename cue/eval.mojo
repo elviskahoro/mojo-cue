@@ -4819,6 +4819,43 @@ def _refresh_ident_conjunct_fields(mut st: Value, fields: List[Field], env: Env)
 
 
 
+def _conflict_core(err0: String) -> String:
+    var err_t = err0.copy()
+    while (
+        err_t.byte_length() > 7 and String(err_t[byte=0:7]) == "field '"
+    ):
+        var colon_at = -1
+        for ci_t in range(err_t.byte_length() - 1):
+            if ci_t + 3 <= err_t.byte_length() and String(
+                err_t[byte = ci_t : ci_t + 3]
+            ) == "': ":
+                colon_at = ci_t + 3
+                break
+        if colon_at < 0:
+            break
+        err_t = String(err_t[byte = colon_at : err_t.byte_length()]).copy()
+    return err_t.copy()
+
+
+def _quoted_values(err0: String) -> List[String]:
+    var out = List[String]()
+    var i = 0
+    while i < err0.byte_length():
+        if String(err0[byte=i : i + 1]) == String("\""):
+            var j = i + 1
+            var buf = String("")
+            while j < err0.byte_length() and String(err0[byte=j : j + 1]) != String("\""):
+                if String(err0[byte=j : j + 1]) == "\\" and j + 1 < err0.byte_length():
+                    j += 1
+                buf += String(err0[byte=j : j + 1])
+                j += 1
+            out.append(buf.copy())
+            i = j + 1
+        else:
+            i += 1
+    return out.copy()
+
+
 def _prefer_prev_concrete(prev: Value, next_v: Value) raises -> Value:
     # Fixpoint monotonicity guard: a fresh rebuild must not regress a
     # concrete scalar field to a bare kind from a later re-evaluation
@@ -4846,6 +4883,37 @@ def _prefer_prev_concrete(prev: Value, next_v: Value) raises -> Value:
         and _is_temporal_bottom(n.copy())
     ):
         return p.copy()
+    # Cyclic string equations oscillate bottom<->concrete with growing
+    # strings (x: y+"?", y: x+"!" plus a concrete conjunct for x). The
+    # prefix guard below never sees two consecutive concrete values.
+    # Go's partial evaluation keeps the first concrete value and the
+    # first conflict; a later bottom whose conflict quotes the prev
+    # concrete, or a later concrete quoted in the prev conflict, is
+    # that same oscillation one step grown. Prefer prev in both cases.
+    if p.kind == K_STRING and p.s != String("") and n.kind == K_BOTTOM:
+        var nc = _conflict_core(n.err.copy())
+        if nc.startswith("conflicting values"):
+            for q in _quoted_values(nc.copy()):
+                if q != p.s and q.startswith(p.s):
+                    return p.copy()
+    if p.kind == K_BOTTOM and n.kind == K_STRING and n.s != String(""):
+        var pc = _conflict_core(p.err.copy())
+        if pc.startswith("conflicting values"):
+            for q in _quoted_values(pc.copy()):
+                if q != n.s and n.s.startswith(q):
+                    return p.copy()
+    if p.kind == K_BOTTOM and n.kind == K_BOTTOM:
+        var pc2 = _conflict_core(p.err.copy())
+        var nc2 = _conflict_core(n.err.copy())
+        if (
+            pc2.startswith("conflicting values")
+            and nc2.startswith("conflicting values")
+            and nc2.byte_length() > pc2.byte_length()
+        ):
+            for qn in _quoted_values(nc2.copy()):
+                for qp in _quoted_values(pc2.copy()):
+                    if qn != qp and qn.startswith(qp):
+                        return p.copy()
     if (
         p.kind == K_STRING
         and n.kind == K_STRING
