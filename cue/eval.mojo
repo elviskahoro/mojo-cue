@@ -4108,6 +4108,16 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
         # references inside see sibling-conjunct fields (fulleval/006).
         # Scope-only seeding: the result is still built fresh below.
         var env3 = env.copy()
+        if fname not in st.vals:
+            # Prev-iteration value visible in scope (merged prev scope):
+            # seed it as __cue_prev__ so pattern-conjunct fields from the
+            # parent vertex resolve inside this field (fulleval/030).
+            var pv_seed = lookup(fname.copy(), env.copy())
+            if pv_seed.kind == K_STRUCT:
+                env3 = _env_with(
+                    env3.copy(),
+                    _prev_seed_scope(pv_seed.copy(), fname.copy()).copy(),
+                )
         if fname in st.vals:
             var sc_prev = Dict[String, Value]()
             sc_prev[fname.copy()] = st.vals[fname].copy()

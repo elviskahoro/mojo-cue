@@ -36,7 +36,6 @@ eval/issue599.txtar
 eval/notify.txtar
 fulleval/008_nested_templates_in_one_field.txtar
 fulleval/021_complex_groundness_2.txtar
-fulleval/030_retain_references_with_interleaved_embedding.txtar
 references/incomplete.txtar
 references/optional.txtar
 disjunctions/embed.txtar
