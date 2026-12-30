@@ -2164,11 +2164,7 @@ def _select(base: Value, name: String, via_literal: Bool = False) raises -> Valu
     if base.kind == K_STRUCT:
         if struct_has(base, "_"):
             var ev0 = struct_get(base, "_")
-            var ibp = String("incomplete bool")
-            if ev0.kind == K_BOTTOM and not (
-                ev0.err.byte_length() >= ibp.byte_length()
-                and String(ev0.err[byte = 0 : ibp.byte_length()]) == ibp
-            ):
+            if ev0.kind == K_BOTTOM:
                 return ev0.copy()
         if name in base.optional and not _is_present_field(base.copy(), name.copy()):
             if via_literal:
