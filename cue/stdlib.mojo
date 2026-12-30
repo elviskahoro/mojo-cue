@@ -92,6 +92,8 @@ def _strings_pkg() -> Value:
     f.append("strings.SplitAfter")
     n.append("Contains")
     f.append("strings.Contains")
+    n.append("ContainsAny")
+    f.append("strings.ContainsAny")
     n.append("HasPrefix")
     f.append("strings.HasPrefix")
     n.append("HasSuffix")
@@ -1033,6 +1035,7 @@ def _eval_stdlib_inner(name: String, args: List[Value]) raises -> Value:
         return v_list(out.copy())
     if (
         name == "strings.Contains"
+        or name == "strings.ContainsAny"
         or name == "strings.HasPrefix"
         or name == "strings.HasSuffix"
     ):
@@ -1043,6 +1046,8 @@ def _eval_stdlib_inner(name: String, args: List[Value]) raises -> Value:
                 return v_bottom(name + " expects strings")
             if name == "strings.Contains":
                 return v_func("strings.Contains:" + sub1.copy())
+            if name == "strings.ContainsAny":
+                return v_func("strings.ContainsAny:" + sub1.copy())
             if name == "strings.HasPrefix":
                 return v_func("strings.HasPrefix:" + sub1.copy())
             return v_func("strings.HasSuffix:" + sub1.copy())
@@ -1052,6 +1057,11 @@ def _eval_stdlib_inner(name: String, args: List[Value]) raises -> Value:
             return v_bottom(name + " expects strings")
         if name == "strings.Contains":
             return v_bool(_find_sub(s.copy(), sub.copy()) >= 0)
+        if name == "strings.ContainsAny":
+            for ci in range(sub.byte_length()):
+                if String(sub[byte=ci : ci + 1]) in s.copy():
+                    return v_bool(True)
+            return v_bool(False)
         if name == "strings.HasPrefix":
             return v_bool(
                 s.byte_length() >= sub.byte_length()

@@ -68,7 +68,6 @@ fulleval/035_optionals_with_label_filters.txtar
 references/incomplete.txtar
 references/optional.txtar
 resolve/012_bound_conversions.txtar
-resolve/013_custom_validators.txtar
 resolve/025_definitions.txtar
 resolve/027_new-style_definitions.txtar
 resolve/040_references_from_template_to_concrete.txtar

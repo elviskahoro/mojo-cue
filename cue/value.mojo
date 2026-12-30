@@ -1513,6 +1513,14 @@ def _validator_detail(fname: String, other: Value) raises -> String:
         if needle in other.s:
             return String("")
         return "string does not contain " + needle.copy()
+    if fname.byte_length() > 20 and String(fname[byte=0:20]) == "strings.ContainsAny:":
+        var chars = String(fname[byte = 20 : fname.byte_length()])
+        if other.kind != K_STRING:
+            return "not a string"
+        for ci2 in range(chars.byte_length()):
+            if String(chars[byte=ci2 : ci2 + 1]) in other.s:
+                return String("")
+        return "string does not contain any of " + chars.copy()
     if fname.byte_length() > 16 and String(fname[byte=0:16]) == "strings.MinRunes":
         var parts3 = _split_char(fname.copy(), ":")
         if len(parts3) != 2 or other.kind != K_STRING:
