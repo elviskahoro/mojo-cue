@@ -2348,6 +2348,8 @@ def _is_temporal_bottom(v: Value) -> Bool:
         return True
     if "empty list in call to or" in err_t:
         return True
+    if "unresolved disjunction" in err_t:
+        return True
     var pp = "pending field: "
     if (
         err_t.byte_length() > pp.byte_length()
