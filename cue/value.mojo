@@ -1621,17 +1621,28 @@ def _collect_permanent_errs(v0: Value, mut acc: List[String]) raises:
 
 def _err_weight(err: String) -> Int:
     # Nested empty-disjunction errors flatten into the parent count
-    # with their own count plus the nesting level itself.
+    # with their own count plus the nesting level itself. The count
+    # may sit behind field-wrapping prefixes ("field 'f2': ...").
     var marker = String(" errors in empty disjunction")
     var at = err.find(marker)
     if at is None or at.value() == 0:
+        # Singular nested "empty disjunction: ..." counts as its one
+        # error plus the nesting level.
+        if "empty disjunction" in err:
+            return 2
         return 1
-    var num_s = String(err[byte=0:at.value()])
-    var val = 0
-    for ci in range(num_s.byte_length()):
-        var c = Int(num_s.as_bytes()[ci])
+    var end_d = at.value()
+    var start_d = end_d
+    while start_d > 0:
+        var c = Int(err.as_bytes()[start_d - 1])
         if c < 48 or c > 57:
-            return 1
+            break
+        start_d -= 1
+    if start_d == end_d:
+        return 1
+    var val = 0
+    for ci in range(start_d, end_d):
+        var c = Int(err.as_bytes()[ci])
         val = val * 10 + (c - 48)
     return val + 1
 
