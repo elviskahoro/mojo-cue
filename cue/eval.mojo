@@ -243,6 +243,10 @@ def _defsrc_push(env: Env, name: String) raises -> Env:
 
 def _eval_sibling_conjuncts(name: String, env: Env) raises -> Value:
     var rf = _cycle_rf(env.copy())
+    if rf == name:
+        return v_bottom("structural cycle detected")
+    if _defsrc_in_stack(env.copy(), name.copy()):
+        return v_bottom("structural cycle detected")
     var env2 = _defsrc_push(_env_cycle_frame(env.copy(), name.copy(), rf.copy()), name.copy())
     var acc = v_top()
     var n = _sibling_conjunct_count(name.copy(), env.copy())
@@ -1131,6 +1135,8 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
                     if part_defsrc == e.sval:
                         in_stack = True
                         break
+                if in_stack:
+                    return _def_close_if(e.sval.copy(), hit.copy())
                 var dsc_defsrc = Dict[String, Value]()
                 dsc_defsrc["__def_src_stack__"] = v_string(
                     stack_defsrc + "," + e.sval.copy()
@@ -3388,6 +3394,9 @@ def _set_field(mut st: Value, name: String, val: Value, env: Env) raises -> Bool
             u = _reunify_deferred_fields(
                 u.copy(), prev_v.copy(), val.copy(), env.copy()
             )
+        if _node_count_over(prev_v.copy(), 4000) or _node_count_over(u.copy(), 4000):
+            struct_set(st, name, collapse_scalar_embed(u.copy()))
+            return True
         var prev = to_cue(struct_get(st, name))
         struct_set(st, name, collapse_scalar_embed(u.copy()))
         return to_cue(u) != prev
