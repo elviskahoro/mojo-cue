@@ -4112,7 +4112,14 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
             # Prev-iteration value visible in scope (merged prev scope):
             # seed it as __cue_prev__ so pattern-conjunct fields from the
             # parent vertex resolve inside this field (fulleval/030).
-            var pv_seed = lookup(fname.copy(), env.copy())
+            var pv_seed = v_top()
+            var si_seed = len(env) - 1
+            while si_seed >= 0:
+                if fname in env[si_seed]:
+                    if "self" in env[si_seed]:
+                        pv_seed = env[si_seed][fname].copy()
+                    break
+                si_seed -= 1
             if pv_seed.kind == K_STRUCT:
                 env3 = _env_with(
                     env3.copy(),
