@@ -4398,6 +4398,29 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
         var embed_val = val.copy()
         if was_closed:
             embed_val = _open_deep(val.copy())
+        # Re-specialize embedded struct snapshots against the
+        # embedder's current value (prev iteration self): an embed
+        # conjunct is a real conjunct of this vertex, so fields like
+        # _dk: {_kj & {_objs: _deps}}._out must see the sibling _deps
+        # declared beside the embed (cycle/issue4203). The ident&
+        # struct form already does this via ident re-eval.
+        if embed_val.kind == K_STRUCT and len(val.src_exprs) > 0:
+            var self_hint = _self_from_env(env.copy())
+            if self_hint.kind == K_STRUCT and len(self_hint.names) > 0:
+                var hint_e = unify(val.copy(), self_hint.copy())
+                if hint_e.kind != K_STRUCT:
+                    hint_e = self_hint.copy()
+                var re_embed = _reeval_src_with_prev(
+                    val.src_exprs[0].copy(),
+                    val.copy(),
+                    env.copy(),
+                    hint_e.copy(),
+                    String(""),
+                )
+                if re_embed.kind == K_STRUCT:
+                    embed_val = re_embed.copy()
+                    if was_closed:
+                        embed_val = _open_deep(embed_val.copy())
         if was_closed:
             for en in embed_val.names:
                 if en not in st.closed_names:
