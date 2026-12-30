@@ -26,6 +26,7 @@ from .stdlib import stdlib_package, eval_stdlib_func, _cue_cmp
 from .value import K_FUNC
 from .value import _scalar_of
 from .value import _is_temporal_bottom
+from .value import _is_conflict_bottom
 from .value import _join
 from .value import _unify_structs
 from .value import _name_in
@@ -61,6 +62,171 @@ from .parser import parse_source
 
 
 comptime Env = List[Dict[String, Value]]
+
+
+def _collect_expr_idents(e: Expr, mut out: List[String]) raises:
+    if e.kind == E_IDENT:
+        out.append(e.sval.copy())
+        return
+    for ch in e.children:
+        _collect_expr_idents(ch.copy(), out)
+    if e.kind == E_LIST or e.kind == E_STRUCT or e.kind == E_COMP:
+        for el in e.elems:
+            _collect_expr_idents(el.copy(), out)
+    if e.kind == E_STRUCT:
+        for f in e.fields:
+            if f.label_expr.kind != E_NULL:
+                _collect_expr_idents(f.label_expr.copy(), out)
+            _collect_expr_idents(f.value.copy(), out)
+
+
+def _cycle_rf(env: Env) raises -> String:
+    var v = lookup("__cue_rf__", env.copy())
+    if v.kind == K_STRING:
+        return v.s.copy()
+    return String("")
+
+
+def _cycle_rp(env: Env) raises -> String:
+    var v = lookup("__cue_rp__", env.copy())
+    if v.kind == K_STRING:
+        return v.s.copy()
+    return String("")
+
+
+def _mutual_ref_paired(a: String, b: String, env: Env) raises -> Bool:
+    if a.byte_length() == 0 or b.byte_length() == 0:
+        return False
+    var k1 = String("__cue_mut__" + a + "__" + b)
+    var v1 = lookup(k1.copy(), env.copy())
+    if v1.kind == K_BOOL and v1.b:
+        return True
+    var k2 = String("__cue_mut__" + b + "__" + a)
+    var v2 = lookup(k2.copy(), env.copy())
+    return v2.kind == K_BOOL and v2.b
+
+
+def _env_cycle_frame(env: Env, rf: String, rp: String) raises -> Env:
+    var layer = Dict[String, Value]()
+    layer["__cue_rf__"] = v_string(rf.copy())
+    layer["__cue_rp__"] = v_string(rp.copy())
+    return _env_with(env.copy(), layer.copy())
+
+
+def _env_with_sibling_conjuncts(fields: List[Field], env: Env) raises -> Env:
+    var layer = Dict[String, Value]()
+    layer["__cue_rf__"] = v_string("")
+    layer["__cue_rp__"] = v_string("")
+    var names = List[String]()
+    var counts = Dict[String, Int]()
+    for f in fields:
+        if (
+            f.kind == F_FIELD
+            and f.label_expr.kind == E_NULL
+            and f.name.byte_length() > 0
+            and not f.is_let
+        ):
+            if f.name not in names:
+                names.append(f.name.copy())
+            var n = 0
+            if f.name in counts:
+                n = counts[f.name]
+            layer["__cue_sib__" + f.name + "__" + String(n)] = v_string(
+                _expr_src_text(f.value.copy())
+            )
+            counts[f.name] = n + 1
+    for nm in counts:
+        layer["__cue_sib_n__" + nm.copy()] = v_int(counts[nm])
+    var deps = Dict[String, List[String]]()
+    for f in fields:
+        if (
+            f.kind != F_FIELD
+            or f.label_expr.kind != E_NULL
+            or f.name.byte_length() == 0
+            or f.is_let
+        ):
+            continue
+        var idents = List[String]()
+        _collect_expr_idents(f.value.copy(), idents)
+        var sibs = List[String]()
+        for idn in idents:
+            for sn in names:
+                if idn == sn and idn not in sibs:
+                    sibs.append(idn.copy())
+        deps[f.name] = sibs.copy()
+    for a in names:
+        if a not in deps:
+            continue
+        for b in deps[a]:
+            if b in deps and a in deps[b]:
+                layer["__cue_mut__" + a + "__" + b] = v_bool(True)
+                layer["__cue_mut__" + b + "__" + a] = v_bool(True)
+    return _env_with(env.copy(), layer.copy())
+
+
+def _sibling_conjunct_count(name: String, env: Env) raises -> Int:
+    var ck = String("__cue_sib_n__" + name)
+    var v = lookup(ck.copy(), env.copy())
+    if v.kind == K_INT:
+        return v.i
+    return 0
+
+
+def _expr_refs_ident(e: Expr, name: String) raises -> Bool:
+    var idents = List[String]()
+    _collect_expr_idents(e.copy(), idents)
+    for idn in idents:
+        if idn == name:
+            return True
+    return False
+
+
+def _delayed_conjunct_scalar(
+    target: String, consumer: String, env: Env
+) raises -> Value:
+    # Go evalPartial: a dependent field may use a concrete conjunct of a
+    # sibling in conflict if that conjunct does not mention the consumer
+    # (cycle/021 delayed constraint failure).
+    var n = _sibling_conjunct_count(target.copy(), env.copy())
+    if n <= 0:
+        return v_top()
+    var env_plain = _env_cycle_frame(env.copy(), String(""), String(""))
+    var i = 0
+    while i < n:
+        var sk = String("__cue_sib__" + target + "__" + String(i))
+        var sv = lookup(sk.copy(), env.copy())
+        if sv.kind == K_STRING:
+            var ex = _parse_conjunct_src(sv.s.copy())
+            if not _expr_refs_ident(ex.copy(), consumer.copy()):
+                var nv = eval_expr(ex.copy(), env_plain.copy())
+                if nv.kind != K_BOTTOM and is_concrete(nv.copy()):
+                    return nv.copy()
+        i += 1
+    return v_top()
+
+
+def _parse_conjunct_src(src: String) raises -> Expr:
+    var wrapped = parse_source(String("v: ") + src.copy())
+    if len(wrapped.fields) > 0:
+        return wrapped.fields[0].value.copy()
+    return parse_source(src.copy())
+
+
+def _eval_sibling_conjuncts(name: String, env: Env) raises -> Value:
+    var rf = _cycle_rf(env.copy())
+    var env2 = _env_cycle_frame(env.copy(), name.copy(), rf.copy())
+    var acc = v_top()
+    var n = _sibling_conjunct_count(name.copy(), env.copy())
+    var i = 0
+    while i < n:
+        var sk = String("__cue_sib__" + name + "__" + String(i))
+        var sv = lookup(sk.copy(), env.copy())
+        if sv.kind == K_STRING:
+            var ex = _parse_conjunct_src(sv.s.copy())
+            var nv = eval_expr(ex.copy(), env2.copy())
+            acc = unify(acc.copy(), nv.copy())
+        i += 1
+    return acc.copy()
 
 
 def _error_arg_resolved(e: Expr, env: Env) raises -> Bool:
@@ -785,6 +951,7 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
         var operand = eval_expr(e.children[0].copy(), env.copy())
         if operand.kind == K_BOTTOM:
             return operand.copy()
+        operand = _cmp_operand(operand.copy())
         if e.sval == "=~":
             if operand.kind != K_STRING and operand.kind != K_BYTES:
                 return v_bottom(
@@ -867,7 +1034,23 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
     if e.kind == E_BOTTOMLIT:
         return v_bottom("explicit error (_|_ literal) in source")
     if e.kind == E_IDENT:
+        var rf0 = _cycle_rf(env.copy())
         var hit = lookup(e.sval, env)
+        if (
+            rf0.byte_length() > 0
+            and e.sval != rf0
+            and _sibling_conjunct_count(e.sval.copy(), env.copy()) > 0
+            and _mutual_ref_paired(rf0.copy(), e.sval.copy(), env.copy())
+        ):
+            if e.sval == _cycle_rp(env.copy()):
+                return v_bottom("cycle with field: " + e.sval.copy())
+            var alt0 = _delayed_conjunct_scalar(
+                e.sval.copy(), rf0.copy(), env.copy()
+            )
+            if alt0.kind != K_TOP:
+                return alt0.copy()
+            if hit.kind == K_TOP or _is_temporal_bottom(hit.copy()):
+                return _eval_sibling_conjuncts(e.sval.copy(), env.copy())
         if hit.kind == K_STRUCT and len(hit.src_exprs) > 0:
             var has_prev = False
             var prev_field = String("")
@@ -886,7 +1069,7 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
                 )
             ):
                 return eval_expr(hit.src_exprs[0].copy(), env.copy())
-        return hit.copy()
+        return _resolve_ident_lookup(hit.copy(), e.sval.copy(), env.copy())
     if e.kind == E_LIST:
         var items = List[Value]()
         var open_list = False
@@ -983,9 +1166,16 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
     return v_bottom("unsupported expression kind " + String(e.kind))
 
 
-def _cycle_wrap(v: Value, env: Env) -> Value:
+def _cycle_wrap(v: Value, env: Env, resolver: String = String("")) -> Value:
     if v.kind != K_BOTTOM:
         return v.copy()
+    var cprefix = "cycle with field: "
+    if (
+        v.err.byte_length() >= cprefix.byte_length()
+        and String(v.err[byte = 0 : cprefix.byte_length()]) == cprefix
+        and resolver.byte_length() > 0
+    ):
+        return v_bottom("cycle with field: " + resolver.copy())
     var prefix = "undefined identifier: "
     if (
         v.err.byte_length() <= prefix.byte_length()
@@ -995,8 +1185,15 @@ def _cycle_wrap(v: Value, env: Env) -> Value:
     var nm = String(v.err[byte = prefix.byte_length() : v.err.byte_length()])
     for scope in env:
         if nm in scope:
-            return v_bottom("cycle with field: " + nm)
+            var field_nm = resolver.copy() if resolver.byte_length() > 0 else nm.copy()
+            return v_bottom("cycle with field: " + field_nm)
     return v.copy()
+
+
+def _resolve_ident_lookup(hit: Value, resolver: String, env: Env) -> Value:
+    if hit.kind != K_BOTTOM:
+        return hit.copy()
+    return _cycle_wrap(hit.copy(), env.copy(), resolver.copy())
 
 
 def _float_of(v: Value) -> Float64:
@@ -1465,6 +1662,9 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
         return v_bottom("unresolved disjunction " + _disj_text(l.copy()))
     if r.kind == K_DISJ and r.default_idx < 0:
         return v_bottom("unresolved disjunction " + _disj_text(r.copy()))
+    if op == "+" or op == "-" or op == "*" or op == "/" or op == "%":
+        l = _cmp_operand(l.copy())
+        r = _cmp_operand(r.copy())
     if op == "==" or op == "!=":
         var lb = l.kind == K_BOTTOM
         var rb = r.kind == K_BOTTOM
@@ -1495,9 +1695,15 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
             "non-concrete value " + describe(kv.copy()) + " in operand to " + op
         )
     elif l.kind == K_BOTTOM:
-        return _cycle_wrap(l.copy(), env.copy())
+        var lres = String("")
+        if e.children[0].kind == E_IDENT:
+            lres = e.children[0].sval.copy()
+        return _cycle_wrap(l.copy(), env.copy(), lres.copy())
     elif r.kind == K_BOTTOM:
-        return _cycle_wrap(r.copy(), env.copy())
+        var rres = String("")
+        if e.children[1].kind == E_IDENT:
+            rres = e.children[1].sval.copy()
+        return _cycle_wrap(r.copy(), env.copy(), rres.copy())
     if op == "+" and l.kind == K_STRING and r.kind == K_STRING:
         return v_string(l.s + r.s)
     if op == "+" and l.kind == K_BYTES and r.kind == K_BYTES:
@@ -2746,7 +2952,10 @@ def _expr_src_text(e: Expr) raises -> String:
         var parts = List[String]()
         for a in e.args:
             parts.append(_expr_src_text(a.copy()))
-        return _expr_src_text(e.children[0].copy()) + "(" + _join(parts, ", ") + ")"
+        var callee = String(e.sval.copy())
+        if len(e.children) > 0:
+            callee = _expr_src_text(e.children[0].copy())
+        return callee + "(" + _join(parts, ", ") + ")"
     if e.kind == E_LIST:
         var parts2 = List[String]()
         for el in e.elems:
@@ -3096,7 +3305,12 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
                     env3.copy(),
                     _prev_seed_scope(st.vals[fname].copy(), fname.copy()).copy(),
                 )
-        var val = eval_expr(f.value.copy(), env3.copy())
+        var env_eval = env3.copy()
+        if fname.byte_length() > 0:
+            env_eval = _env_cycle_frame(
+                env3.copy(), fname.copy(), _cycle_rf(env3.copy())
+            )
+        var val = eval_expr(f.value.copy(), env_eval.copy())
         if (
             fname.byte_length() > 0
             and String(fname[byte=0:1]) == "#"
@@ -3693,7 +3907,7 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
     # fresh scope each iteration (scope-only; result built fresh).
     var have_prev = False
     var prev_st = v_struct()
-    var env_in = env.copy()
+    var env_in = _env_with_sibling_conjuncts(fields.copy(), env.copy())
     for i in range(len(env_in) - 1, -1, -1):
         if "__cue_prev__" in env_in[i]:
             var pv0 = env_in[i]["__cue_prev__"].copy()

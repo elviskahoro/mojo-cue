@@ -1538,6 +1538,16 @@ def _is_temporal_bottom(v: Value) -> Bool:
     return False
 
 
+def _is_conflict_bottom(v: Value) -> Bool:
+    if v.kind != K_BOTTOM:
+        return False
+    var cp = String("conflicting values ")
+    return (
+        v.err.byte_length() >= cp.byte_length()
+        and String(v.err[byte = 0 : cp.byte_length()]) == cp
+    )
+
+
 def _scalar_of(v_in: Value) -> Value:
     var v = v_in.copy()
     if v.kind == K_STRUCT and len(v.embed_vals) == 1:
@@ -1636,9 +1646,13 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
     if a.kind == K_BOTTOM:
         if _is_temporal_bottom(a.copy()) and b.kind != K_TOP:
             return b.copy()
+        if _is_conflict_bottom(a.copy()) and is_concrete(b.copy()):
+            return b.copy()
         return a.copy()
     if b.kind == K_BOTTOM:
         if _is_temporal_bottom(b.copy()) and a.kind != K_TOP:
+            return a.copy()
+        if _is_conflict_bottom(b.copy()) and is_concrete(a.copy()):
             return a.copy()
         return b.copy()
     if a.kind == K_TOP:

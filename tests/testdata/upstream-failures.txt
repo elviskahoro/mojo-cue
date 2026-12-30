@@ -1,4 +1,3 @@
-basicrewrite/018_self-reference_cycles.txtar
 builtins/closed.txtar
 builtins/exists.txtar
 builtins/list/sort.txtar
@@ -7,7 +6,6 @@ builtins/reclose.txtar
 comprehensions/issue1732.txtar
 comprehensions/issue4448.txtar
 comprehensions/issue843.txtar
-cycle/021_delayed_constraint_failure.txtar
 cycle/023_reentrance.txtar
 cycle/049_self-reference_cycles_conflicts_with_strings.txtar
 cycle/051_resolved_self-reference_cycles_with_disjunction.txtar
