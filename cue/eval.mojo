@@ -4847,6 +4847,12 @@ def _refresh_duplicate_field_defs(mut st: Value, fields: List[Field], env: Env) 
                 env_p = _env_with(
                     env_p.copy(), _struct_scope(acc.copy(), Dict[String, Value]())
                 )
+                # Self-reference: ident `name` is this vertex (acc
+                # whole), not acc's inner field of the same name
+                # (foo: foo: 25|44 / foo: foo — issue3570).
+                var self_sc = Dict[String, Value]()
+                self_sc[name.copy()] = acc.copy()
+                env_p = _env_with(env_p.copy(), self_sc.copy())
             var nv = eval_expr(f2.value.copy(), env_p.copy())
             acc = unify(acc.copy(), nv.copy())
         st.vals[name] = acc.copy()

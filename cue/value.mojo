@@ -3056,6 +3056,23 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
             var outb = v_bottom(emsg + ": " + joined.copy())
             if len(user_pair_errs) > 0:
                 outb.user_err = True
+            # Go vertices retain arcs when a struct conjunct empties
+            # against every disjunct (foo: foo: 25|44 / foo — the
+            # struct shape survives with bottomed arcs for partial
+            # evaluation and @test(eq) deref).
+            var struct_side = v_struct()
+            var has_struct_side = False
+            if a.kind == K_STRUCT:
+                struct_side = a.copy()
+                has_struct_side = True
+            elif b.kind == K_STRUCT:
+                struct_side = b.copy()
+                has_struct_side = True
+            if has_struct_side and len(user_pair_errs) == 0:
+                var arc_out = struct_side.copy()
+                for nm_arc in arc_out.names:
+                    arc_out.vals[nm_arc] = outb.copy()
+                return arc_out.copy()
             return outb.copy()
         # Dedup identical results (repeated pattern application and
         # disjunct pairs like (1,1) otherwise duplicate members).
