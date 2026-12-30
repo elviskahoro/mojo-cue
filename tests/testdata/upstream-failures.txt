@@ -93,4 +93,3 @@ resolve/045_range_unification.txtar
 resolve/046_predefined_ranges_error.txtar
 resolve/047_struct_comprehensions.txtar
 resolve/048_builtins.txtar
-scalars/embed.txtar
