@@ -1598,6 +1598,24 @@ def _collect_permanent_errs(v0: Value, mut acc: List[String]) raises:
                 stack.append(it9.copy())
 
 
+
+def _err_weight(err: String) -> Int:
+    # Nested empty-disjunction errors flatten into the parent count
+    # with their own count plus the nesting level itself.
+    var marker = String(" errors in empty disjunction")
+    var at = err.find(marker)
+    if at is None or at.value() == 0:
+        return 1
+    var num_s = String(err[byte=0:at.value()])
+    var val = 0
+    for ci in range(num_s.byte_length()):
+        var c = Int(num_s.as_bytes()[ci])
+        if c < 48 or c > 57:
+            return 1
+        val = val * 10 + (c - 48)
+    return val + 1
+
+
 def _unify_structs(a: Value, b: Value, partial: Bool = False) raises -> Value:
     var out = v_struct()
     out.closed = a.closed or b.closed
@@ -2436,6 +2454,7 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
         and len(a.names) == 0
         and len(a.embed_vals) == 0
         and len(a.embed_exprs) == 0
+        and len(a.src_exprs) == 0
         and (b.kind == K_FUNC or b.kind == K_BOUND or b.kind == K_KIND)
     ):
         return b.copy()
@@ -2462,6 +2481,7 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
         and len(b.names) == 0
         and len(b.embed_vals) == 0
         and len(b.embed_exprs) == 0
+        and len(b.src_exprs) == 0
         and (a.kind == K_FUNC or a.kind == K_BOUND or a.kind == K_KIND)
     ):
         return a.copy()
@@ -2858,10 +2878,11 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
                         joined9 += "; "
                     joined9 += perm_errs[pi9].copy()
                 var emsg9 = String("")
-                if len(perm_errs) > 1:
-                    emsg9 = String(len(perm_errs)) + " errors in empty disjunction"
-                elif len(perm_errs) == 1:
-                    emsg9 = String("empty disjunction")
+                var w9 = 0
+                for pe9 in perm_errs:
+                    w9 += _err_weight(pe9.copy())
+                if w9 > 1:
+                    emsg9 = String(w9) + " errors in empty disjunction"
                 else:
                     emsg9 = String("empty disjunction")
                 return v_bottom(emsg9 + ": " + joined9.copy())
@@ -2877,9 +2898,12 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
             if nerr == 1 and len(user_pair_errs) > 0:
                 return v_user_bottom(use_errs[0].copy())
             var emsg = String("")
-            if nerr > 1:
-                emsg = String(nerr) + " errors in empty disjunction"
-            elif nerr == 1:
+            var werr = 0
+            for pe8 in use_errs:
+                werr += _err_weight(pe8.copy())
+            if werr > 1:
+                emsg = String(werr) + " errors in empty disjunction"
+            elif werr == 1:
                 emsg = "empty disjunction"
             var joined = String("")
             for pi2 in range(len(use_errs)):
