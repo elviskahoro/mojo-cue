@@ -12,7 +12,6 @@ cycle/compbottom.txtar
 cycle/constraints.txtar
 cycle/disjunction.txtar
 cycle/inline_non_recursive.txtar
-cycle/issue1446.txtar
 cycle/issue306.txtar
 cycle/issue3118.txtar
 cycle/issue3527.txtar
