@@ -1396,6 +1396,129 @@ def _float_of(v: Value) -> Float64:
     return v.f
 
 
+def _dec_parse(text0: String) -> Tuple[String, Int]:
+    # Parse a decimal (optional exponent) into signed digit string and
+    # scale >= 0 (value = digits * 10^-scale). ("", 0) on failure.
+    var text = text0.copy()
+    var neg = False
+    var i = 0
+    if i < text.byte_length() and String(text[byte=i : i + 1]) == "-":
+        neg = True
+        i += 1
+    elif i < text.byte_length() and String(text[byte=i : i + 1]) == "+":
+        i += 1
+    var digits = String("")
+    var scale = 0
+    var seen_dot = False
+    var seen_digit = False
+    while i < text.byte_length():
+        var ch = String(text[byte=i : i + 1])
+        if ch == ".":
+            if seen_dot:
+                return (String(""), 0)
+            seen_dot = True
+        elif ch == "e" or ch == "E":
+            break
+        elif ch >= "0" and ch <= "9":
+            digits += ch
+            seen_digit = True
+            if seen_dot:
+                scale += 1
+        else:
+            return (String(""), 0)
+        i += 1
+    if not seen_digit:
+        return (String(""), 0)
+    var exp = 0
+    if i < text.byte_length():
+        i += 1
+        var eneg = False
+        if i < text.byte_length() and String(text[byte=i : i + 1]) == "-":
+            eneg = True
+            i += 1
+        elif i < text.byte_length() and String(text[byte=i : i + 1]) == "+":
+            i += 1
+        var eval_exp = 0
+        var any_exp = False
+        while i < text.byte_length():
+            var ch2 = String(text[byte=i : i + 1])
+            if ch2 < "0" or ch2 > "9":
+                return (String(""), 0)
+            eval_exp = eval_exp * 10 + (Int(ch2.as_bytes()[0]) - 48)
+            any_exp = True
+            i += 1
+        if not any_exp:
+            return (String(""), 0)
+        exp = -eval_exp if eneg else eval_exp
+    scale -= exp
+    while scale < 0:
+        digits += "0"
+        scale += 1
+    # Strip leading zeros (keep one digit).
+    var start = 0
+    while start + 1 < digits.byte_length() and String(digits[byte=start : start + 1]) == "0":
+        start += 1
+    if start > 0:
+        digits = String(digits[byte=start : digits.byte_length()]).copy()
+    if neg and digits != "0":
+        digits = "-" + digits.copy()
+    return (digits.copy(), scale)
+
+
+def _dec_arith(l: Value, r: Value, op: String) raises -> Tuple[Bool, Float64]:
+    # Exact decimal +,-,* on shortest-repr operands via bigint strings.
+    # Go evaluates CUE numbers as arbitrary-precision rationals; f64
+    # arithmetic makes 12.1 - 10.0 != 2.1 spuriously conflict.
+    var lp = _dec_parse(describe(l.copy()))
+    var rp = _dec_parse(describe(r.copy()))
+    if lp[0].byte_length() == 0 or rp[0].byte_length() == 0:
+        return (False, 0.0)
+    var ld = lp[0].copy()
+    var rd = rp[0].copy()
+    var ls = lp[1]
+    var rs = rp[1]
+    var res_scale = 0
+    if op == "*":
+        var prod = _bi_op(ld.copy(), rd.copy(), String("*"))
+        if prod.byte_length() == 0:
+            return (False, 0.0)
+        ld = prod.copy()
+        res_scale = ls + rs
+    else:
+        if ls > rs:
+            for _ in range(ls - rs):
+                rd += "0"
+            res_scale = ls
+        else:
+            for _ in range(rs - ls):
+                ld += "0"
+            res_scale = rs
+        var summed = _bi_op(ld.copy(), rd.copy(), op.copy())
+        if summed.byte_length() == 0:
+            return (False, 0.0)
+        ld = summed.copy()
+    # Rebuild decimal text and parse to nearest Float64.
+    var neg2 = False
+    var mag = ld.copy()
+    if mag.byte_length() > 0 and String(mag[byte=0 : 1]) == "-":
+        neg2 = True
+        mag = String(mag[byte=1 : mag.byte_length()]).copy()
+    var text2 = String("-") if neg2 else String("")
+    if res_scale == 0:
+        text2 += mag.copy()
+    else:
+        while mag.byte_length() <= res_scale:
+            mag = "0" + mag.copy()
+        var cut = mag.byte_length() - res_scale
+        text2 += String(mag[byte=0:cut]).copy()
+        text2 += "."
+        text2 += String(mag[byte=cut : mag.byte_length()]).copy()
+    try:
+        return (True, Float64(text2.copy()))
+    except:
+        return (False, 0.0)
+
+
 def _eval_unary(e: Expr, env: Env) raises -> Value:
     var op = e.sval
     var x = eval_expr(e.children[0].copy(), env.copy())
@@ -2341,6 +2464,13 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
             if res_text.byte_length() == 0:
                 return v_bottom("failed arithmetic: exponent out of range")
             return v_bigint(res_text.copy())
+        if (
+            (op == "+" or op == "-" or op == "*")
+            and (l.kind == K_FLOAT or r.kind == K_FLOAT)
+        ):
+            var dec_res = _dec_arith(l.copy(), r.copy(), op.copy())
+            if dec_res[0]:
+                return _num_result(dec_res[1], False)
         var lf = _float_of(l)
         var rf = _float_of(r)
         if (
@@ -3926,21 +4056,21 @@ def _has_patterns(v: Value, depth: Int = 0) raises -> Bool:
 
 
 def _apply_alias_deep(
-    mut v: Value, env: Env, depth: Int = 0, shallow: Bool = False
+    mut v: Value, env: Env, depth: Int = 0, shallow: Bool = False, include_plain: Bool = False
 ) raises:
     if depth > 8:
         return
     if v.kind == K_STRUCT:
         if len(v.pat_labels) > 0 and not _node_count_over(v.copy(), 48):
-            _apply_patterns_eval(v, env.copy(), shallow)
+            _apply_patterns_eval(v, env.copy(), shallow, include_plain)
         for nm in v.names:
             var child = v.vals[nm].copy()
-            _apply_alias_deep(child, env.copy(), depth + 1, shallow)
+            _apply_alias_deep(child, env.copy(), depth + 1, shallow, include_plain)
             v.vals[nm] = child.copy()
     elif v.kind == K_LIST or v.kind == K_DISJ:
         for i in range(len(v.items)):
             var child2 = v.items[i].copy()
-            _apply_alias_deep(child2, env.copy(), depth + 1, shallow)
+            _apply_alias_deep(child2, env.copy(), depth + 1, shallow, include_plain)
             v.items[i] = child2.copy()
 
 
@@ -3957,12 +4087,12 @@ def _pv_has_pat2(v: Value) raises -> Bool:
 
 
 def _apply_patterns_eval(
-    mut st: Value, env: Env, skip_nested: Bool = False
+    mut st: Value, env: Env, skip_nested: Bool = False, include_plain: Bool = False
 ) raises:
     for pi in range(len(st.pat_labels)):
         var a1 = st.pat_a1[pi].copy()
         var a2 = st.pat_a2[pi].copy()
-        if a1.byte_length() == 0 and a2.byte_length() == 0:
+        if a1.byte_length() == 0 and a2.byte_length() == 0 and not include_plain:
             continue
         var label = st.pat_labels[pi].copy()
         var pexpr = st.pat_exprs[pi].copy()
@@ -5216,8 +5346,8 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
     _refresh_ident_conjunct_fields(result, fields, final_env.copy())
     _refresh_embed_defs_tree(result, fields, final_env.copy())
     _ = apply_patterns(result)
-    _apply_patterns_eval(result, env_in.copy())
-    _apply_alias_deep(result, env_in.copy())
+    _apply_patterns_eval(result, final_env.copy(), False, True)
+    _apply_alias_deep(result, final_env.copy(), 0, False, True)
     result = _resolve_undefined(result.copy(), known.copy())
     if result.kind == K_STRUCT:
         # Closedness boundary must include fields an if-comprehension
