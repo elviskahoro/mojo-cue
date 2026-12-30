@@ -537,7 +537,52 @@ def _incomplete_kind(v: Value) raises -> Int:
 def value_eq(a: Value, b: Value) raises -> Bool:
     if a.kind == K_BOTTOM and b.kind == K_BOTTOM:
         return True
-    return to_cue(a.copy()) == to_cue(b.copy())
+    if to_cue(a.copy()) == to_cue(b.copy()):
+        return True
+    if a.kind == K_STRUCT and b.kind == K_STRUCT:
+        if len(a.names) != len(b.names):
+            return False
+        for nm in a.names:
+            if nm not in b.vals:
+                return False
+            if not value_eq(a.vals[nm].copy(), b.vals[nm].copy()):
+                return False
+        return True
+    if a.kind == K_LIST and b.kind == K_LIST:
+        if len(a.items) != len(b.items):
+            return False
+        for i in range(len(a.items)):
+            if not value_eq(a.items[i].copy(), b.items[i].copy()):
+                return False
+        return True
+    # Semantic equality (Go inlinetest compares values, not renderings):
+    # disjunction arm order is an artifact of distribution scheduling,
+    # so compare arm multisets including effective default marks.
+    if a.kind == K_DISJ and b.kind == K_DISJ and len(a.items) == len(b.items):
+        var used = List[Bool]()
+        for _ in range(len(b.items)):
+            used.append(False)
+        for i in range(len(a.items)):
+            var a_def = i == a.default_idx or (
+                a.default_idx < 0 and a.items[i].is_default
+            )
+            var found = False
+            for j in range(len(b.items)):
+                if used[j]:
+                    continue
+                var b_def = j == b.default_idx or (
+                    b.default_idx < 0 and b.items[j].is_default
+                )
+                if a_def == b_def and value_eq(
+                    a.items[i].copy(), b.items[j].copy()
+                ):
+                    used[j] = True
+                    found = True
+                    break
+            if not found:
+                return False
+        return True
+    return False
 
 
 def _name_in(names: List[String], name: String) -> Bool:
@@ -727,7 +772,7 @@ def _describe_compact(v_in: Value) raises -> String:
         var parts3 = List[String]()
         for i in range(len(v.items)):
             var p3 = _describe_compact(v.items[i].copy())
-            if i == v.default_idx or (v.default_idx < 0 and v.items[i].is_default):
+            if i == v.default_idx or (v.default_idx < 0 and v.items[i].copy().is_default):
                 p3 = "*" + p3
             parts3.append(p3.copy())
         return _join(parts3, "|")
@@ -3062,8 +3107,21 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
                     ):
                         all_scalar = False
                         break
+                # Only collapse to the default arm when the scalar
+                # side is a concrete value. Against a kind/bound/top
+                # (e.g. disjunction & string from a pattern value),
+                # every satisfying arm survives (Go distribution).
                 if all_scalar:
-                    return results[def_idx].copy()
+                    var other_sc = b.copy() if a.kind == K_DISJ else a.copy()
+                    if (
+                        other_sc.kind == K_INT
+                        or other_sc.kind == K_FLOAT
+                        or other_sc.kind == K_STRING
+                        or other_sc.kind == K_BYTES
+                        or other_sc.kind == K_BOOL
+                        or other_sc.kind == K_NULL
+                    ):
+                        return results[def_idx].copy()
         if len(results) == 1 and def_idx < 0:
             return results[0].copy()
         if len(results) == 1:
@@ -3528,9 +3586,7 @@ def to_cue(v_in: Value, depth: Int = 0) raises -> String:
         var parts = List[String]()
         for i in range(len(v.items)):
             var p = to_cue(v.items[i].copy(), depth + 1)
-            if i == v.default_idx or (
-                v.default_idx < 0 and v.items[i].is_default
-            ):
+            if i == v.default_idx or (v.default_idx < 0 and v.items[i].copy().is_default):
                 var marked = String("*") + p
                 p = marked
             parts.append(p)

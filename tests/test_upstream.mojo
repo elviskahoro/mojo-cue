@@ -646,7 +646,10 @@ def _sem_eq(a0: Value, b0: Value) raises -> Bool:
         return True
     if a.kind == K_BOUND:
         if a.s != b.s or len(a.items) != len(b.items):
-            return False
+            # Same bound, different internal wrapping (e.g. a unary
+            # bound nested under "&" from distribution vs a plain
+            # bound): rendering equality is the semantic check.
+            return to_cue(a.copy()) == to_cue(b.copy())
         for i in range(len(a.items)):
             if not _sem_eq(a.items[i].copy(), b.items[i].copy()):
                 return False

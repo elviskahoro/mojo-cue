@@ -4112,7 +4112,11 @@ def _apply_patterns_eval(
                 sc[a1] = v_string(nm.copy())
             if a2.byte_length() > 0 and a2 != "_":
                 sc[a2] = st.vals[nm].copy()
-            var env2 = _env_with(env.copy(), sc.copy())
+            var env2 = _env_with(
+                env.copy(),
+                _struct_scope(st.copy(), Dict[String, Value]()).copy(),
+            )
+            env2 = _env_with(env2.copy(), sc.copy())
             # Seed with the target field's current value: pattern fields
             # referencing sibling fields (a: c + b.str) must see the
             # concrete target value, not the pattern's own constraints.
