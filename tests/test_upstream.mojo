@@ -264,6 +264,15 @@ def _split_args(inner: String) raises -> List[String]:
             _skip_string(inner, i)
             cur += String(inner[byte=start:i])
             continue
+        if (
+            c == 47
+            and i + 1 < inner.byte_length()
+            and Int(inner.as_bytes()[i + 1]) == 47
+        ):
+            # Skip // comment to end of line (may contain commas).
+            while i < inner.byte_length() and Int(inner.as_bytes()[i]) != 10:
+                i += 1
+            continue
         if c == 40 or c == 91 or c == 123:
             depth += 1
         elif c == 41 or c == 93 or c == 125:
@@ -516,6 +525,16 @@ def _trunc(s0: String, n: Int) -> String:
     return String(s[byte=0:m]).copy()
 
 
+def _strip_comment_lines(src: String) raises -> String:
+    var out = String("")
+    for line in src.split("\n"):
+        var t = String(line.strip())
+        if t.byte_length() >= 2 and String(t[byte=0:2]) == "//":
+            continue
+        out += String(line) + "\n"
+    return out.copy()
+
+
 def _strip_at_test(src: String) raises -> String:
     # Remove @test(...) annotations (balanced parens, string-aware).
     var out = String("")
@@ -650,7 +669,7 @@ def _sem_eq(a0: Value, b0: Value) raises -> Bool:
         for ai2 in range(len(a.items)):
             if a.items[ai2].kind == K_BOTTOM and a.items[ai2].user_err:
                 continue
-            if ai2 == a.default_idx:
+            if ai2 == a.default_idx or a.items[ai2].is_default:
                 a_def2 = len(a_items)
             a_items.append(a.items[ai2].copy())
         var b_items = List[Value]()
@@ -658,7 +677,7 @@ def _sem_eq(a0: Value, b0: Value) raises -> Bool:
         for bi2 in range(len(b.items)):
             if b.items[bi2].kind == K_BOTTOM and b.items[bi2].user_err:
                 continue
-            if bi2 == b.default_idx:
+            if bi2 == b.default_idx or b.items[bi2].is_default:
                 b_def2 = len(b_items)
             b_items.append(b.items[bi2].copy())
         if len(a_items) != len(b_items):
@@ -980,8 +999,8 @@ def _run_case(rel: String) raises -> String:
         if directive == "eq":
             if len(args) < 2:
                 continue
-            var expected_src = _strip_dollar_tags(
-                _strip_at_test(String(args[1].strip()))
+            var expected_src = _strip_comment_lines(
+                _strip_dollar_tags(_strip_at_test(String(args[1].strip())))
             )
             if expected_src == "_|_":
                 if _err_matches(vals.copy(), String("")):

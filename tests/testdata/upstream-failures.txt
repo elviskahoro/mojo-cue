@@ -39,7 +39,6 @@ disjunctions/incomplete.txtar
 disjunctions/issue1445.txtar
 disjunctions/issue2209.txtar
 disjunctions/issue3857.txtar
-disjunctions/issue4339.txtar
 disjunctions/nested.txtar
 disjunctions/specdeviation.txtar
 eval/bulk.txtar
