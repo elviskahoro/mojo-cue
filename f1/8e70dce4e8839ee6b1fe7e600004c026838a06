@@ -1,0 +1,14 @@
+tests/test_upstream.mojo
+  h_2de9cc37cded86 1004-1009,1011,1028-1044
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f18e70dce4e8839ee6b1fe7e600004c026838a06",
+  "prompts": {},
+  "humans": {
+    "h_2de9cc37cded86": {
+      "author": "elvis kahoro <github@elvis.ai>"
+    }
+  }
+}
