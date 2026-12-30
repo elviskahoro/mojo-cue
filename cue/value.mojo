@@ -1805,6 +1805,38 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
             + "): "
             + detail.copy()
         )
+    if a.kind == K_STRUCT and b.kind == K_DISJ and len(a.embed_vals) == 1:
+        var evs = a.embed_vals[0].copy()
+        if (
+            evs.kind == K_INT
+            or evs.kind == K_FLOAT
+            or evs.kind == K_STRING
+            or evs.kind == K_BYTES
+            or evs.kind == K_KIND
+        ):
+            var uemb = unify(evs.copy(), b.copy())
+            if uemb.kind != K_BOTTOM:
+                var outs = a.copy()
+                if uemb.kind == K_INT or uemb.kind == K_FLOAT or uemb.kind == K_STRING or uemb.kind == K_BYTES or uemb.kind == K_KIND:
+                    outs.embed_vals = List[Value]()
+                    outs.embed_vals.append(uemb.copy())
+                return outs.copy()
+    if b.kind == K_STRUCT and a.kind == K_DISJ and len(b.embed_vals) == 1:
+        var evs2 = b.embed_vals[0].copy()
+        if (
+            evs2.kind == K_INT
+            or evs2.kind == K_FLOAT
+            or evs2.kind == K_STRING
+            or evs2.kind == K_BYTES
+            or evs2.kind == K_KIND
+        ):
+            var uemb2 = unify(a.copy(), evs2.copy())
+            if uemb2.kind != K_BOTTOM:
+                var outs2 = b.copy()
+                if uemb2.kind == K_INT or uemb2.kind == K_FLOAT or uemb2.kind == K_STRING or uemb2.kind == K_BYTES or uemb2.kind == K_KIND:
+                    outs2.embed_vals = List[Value]()
+                    outs2.embed_vals.append(uemb2.copy())
+                return outs2.copy()
     if a.kind == K_DISJ or b.kind == K_DISJ:
         if (_nodes_over(a.copy(), 250) and _contains_nested_disj(a.copy(), 0)) or (
             _nodes_over(b.copy(), 250) and _contains_nested_disj(b.copy(), 0)
@@ -1933,6 +1965,8 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
                         if uc not in both_def_cues:
                             both_def_cues.append(uc.copy())
                             both_def_idx.append(len(results))
+                    if a_def_alt or b_def_alt:
+                        u.is_default = True
                     results.append(u.copy())
                     hard_flags.append(_contains_hard_bottom(u.copy()))
         var any_hard = False
@@ -2038,13 +2072,43 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
                 deduped.append(results[ri].copy())
                 old_to_new.append(len(deduped) - 1)
             else:
+                if results[ri].is_default:
+                    deduped[found_at].is_default = True
                 old_to_new.append(found_at)
+        if def_idx < 0:
+            for di_def in range(len(results)):
+                if results[di_def].is_default:
+                    def_idx = di_def
+                    break
         if def_idx >= 0:
             if def_idx >= len(old_to_new):
                 def_idx = -1
             else:
                 def_idx = old_to_new[def_idx]
         results = deduped.copy()
+        if (
+            len(results) > 1
+            and def_idx >= 0
+            and def_idx < len(results)
+            and (a_has_def or b_has_def)
+        ):
+            var one_disj = (a.kind == K_DISJ) != (b.kind == K_DISJ)
+            if one_disj:
+                var all_scalar = True
+                for ri_sc in range(len(results)):
+                    var rk = results[ri_sc].kind
+                    if (
+                        rk != K_INT
+                        and rk != K_FLOAT
+                        and rk != K_STRING
+                        and rk != K_BYTES
+                        and rk != K_BOOL
+                        and rk != K_NULL
+                    ):
+                        all_scalar = False
+                        break
+                if all_scalar:
+                    return results[def_idx].copy()
         if len(results) == 1 and def_idx < 0:
             return results[0].copy()
         if len(results) == 1:
@@ -2375,7 +2439,9 @@ def to_cue(v_in: Value) raises -> String:
         var parts = List[String]()
         for i in range(len(v.items)):
             var p = to_cue(v.items[i].copy())
-            if i == v.default_idx:
+            if i == v.default_idx or (
+                v.default_idx < 0 and v.items[i].is_default
+            ):
                 var marked = String("*") + p
                 p = marked
             parts.append(p)
