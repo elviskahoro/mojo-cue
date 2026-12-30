@@ -702,7 +702,9 @@ def _conjunct_patch(env: Env) raises -> Bool:
     return False
 
 
-def _merge_conjunct_fields(mut st: Value, env: Env) raises:
+def _merge_conjunct_fields(
+    mut st: Value, env: Env, patch_here: Bool = True
+) raises:
     var p = _conjunct_partner(env.copy())
     if st.kind != K_STRUCT or p.kind != K_STRUCT:
         return
@@ -714,7 +716,7 @@ def _merge_conjunct_fields(mut st: Value, env: Env) raises:
         var u = unify(st.vals[nm].copy(), pv.copy())
         if u.kind != K_BOTTOM:
             struct_set(st, nm.copy(), u.copy())
-    if not _conjunct_patch(env.copy()):
+    if not patch_here:
         return
     for pj in range(len(p.names)):
         var pn = p.names[pj].copy()
@@ -1919,10 +1921,13 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
             )
             if chk.kind == K_BOTTOM:
                 return chk.copy()
-            return _prefer_concrete(
-                unify(hit_ref.copy(), r_ref.copy()),
-                unify(l_ref.copy(), r_ref.copy()),
+            var dbg_plain = unify(hit_ref.copy(), r_ref.copy())
+            var dbg_re = unify(l_ref.copy(), r_ref.copy())
+            var dbg_merged = _prefer_concrete(
+                dbg_plain.copy(),
+                dbg_re.copy(),
             )
+            return dbg_merged.copy()
     if op == "&" and e.children[0].kind == E_IDENT:
         var rs0 = eval_expr(e.children[1].copy(), env.copy())
         if _is_error_scalar(rs0.copy()):
@@ -3084,6 +3089,7 @@ def _eval_list_sort(e: Expr, env: Env) raises -> Value:
     if less_e.kind == E_NULL:
         return v_bottom("error in call to list.Sort: comparator has no less field")
     var items = lv.items.copy()
+    print("DBGSORT items=", len(items))
     for i in range(len(items)):
         for j in range(i + 1, len(items)):
             var sc = Dict[String, Value]()
@@ -4828,6 +4834,13 @@ def _prefer_prev_concrete(prev: Value, next_v: Value) raises -> Value:
     ):
         return p.copy()
     if (
+        p.kind == K_LIST
+        and n.kind == K_LIST
+        and len(p.items) > 0
+        and len(n.items) == 0
+    ):
+        return p.copy()
+    if (
         n.kind == K_BOTTOM
         and p.kind != K_BOTTOM
         and _is_temporal_bottom(n.copy())
@@ -4903,6 +4916,15 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
                     env2.append(env_in[j].copy())
             env_in = env2.copy()
             break
+    var patch_here = _conjunct_patch(env_in.copy())
+    if patch_here:
+        var env_stripped = Env()
+        for li in range(len(env_in)):
+            var lay = env_in[li].copy()
+            if "__cue_conjunct_patch__" in lay:
+                lay["__cue_conjunct_patch__"] = v_bool(False)
+            env_stripped.append(lay.copy())
+        env_in = env_stripped.copy()
     for iter_no in range(20):
         var scope = _struct_scope(st, lets)
         if have_prev:
@@ -5020,7 +5042,7 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
                     sc_conj[f.name.copy()] = struct_get(next_st, f.name.copy()).copy()
                     env4 = _env_with(env4.copy(), sc_conj.copy())
                 _ = _apply_field(next_st, f.copy(), env4.copy())
-                _merge_conjunct_fields(next_st, env_in.copy())
+                _merge_conjunct_fields(next_st, env_in.copy(), patch_here)
                 if (
                     f.kind == F_FIELD
                     and f.label_expr.kind != E_NULL
