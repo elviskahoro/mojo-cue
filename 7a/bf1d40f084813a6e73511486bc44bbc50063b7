@@ -1,0 +1,14 @@
+cue/eval.mojo
+  h_2de9cc37cded86 4411-4421
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7abf1d40f084813a6e73511486bc44bbc50063b7",
+  "prompts": {},
+  "humans": {
+    "h_2de9cc37cded86": {
+      "author": "elvis kahoro <github@elvis.ai>"
+    }
+  }
+}
