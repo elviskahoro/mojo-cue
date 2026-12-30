@@ -1,0 +1,16 @@
+cue/eval.mojo
+  h_2de9cc37cded86 1675
+tests/testdata/upstream-failures.txt
+  h_2de9cc37cded86 71
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "dd414de0ade37b5d7e72cbdcb127f7c5d97d1db5",
+  "prompts": {},
+  "humans": {
+    "h_2de9cc37cded86": {
+      "author": "elvis kahoro <github@elvis.ai>"
+    }
+  }
+}
