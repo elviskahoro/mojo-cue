@@ -68,3 +68,4 @@ resolve/040_references_from_template_to_concrete.txtar
 resolve/045_range_unification.txtar
 resolve/047_struct_comprehensions.txtar
 resolve/048_builtins.txtar
+disjunctions/embed.txtar

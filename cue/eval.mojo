@@ -243,10 +243,6 @@ def _defsrc_push(env: Env, name: String) raises -> Env:
 
 def _eval_sibling_conjuncts(name: String, env: Env) raises -> Value:
     var rf = _cycle_rf(env.copy())
-    if rf == name:
-        return v_bottom("structural cycle detected")
-    if _defsrc_in_stack(env.copy(), name.copy()):
-        return v_bottom("structural cycle detected")
     var env2 = _defsrc_push(_env_cycle_frame(env.copy(), name.copy(), rf.copy()), name.copy())
     var acc = v_top()
     var n = _sibling_conjunct_count(name.copy(), env.copy())
@@ -1135,8 +1131,6 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
                     if part_defsrc == e.sval:
                         in_stack = True
                         break
-                if in_stack:
-                    return _def_close_if(e.sval.copy(), hit.copy())
                 var dsc_defsrc = Dict[String, Value]()
                 dsc_defsrc["__def_src_stack__"] = v_string(
                     stack_defsrc + "," + e.sval.copy()
@@ -1678,13 +1672,9 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
             var esc_id = Dict[String, Value]()
             esc_id["__cue_conjunct__"] = r_ref.copy()
             esc_id["__cue_conjunct_patch__"] = v_bool(True)
-            var hint_ref = unify(hit_ref.copy(), r_ref.copy())
-            var l_ref = _reeval_src_with_prev(
+            var l_ref = eval_expr(
                 hit_ref.src_exprs[0].copy(),
-                hit_ref.copy(),
                 _env_with(env.copy(), esc_id.copy()),
-                hint_ref.copy(),
-                e.children[0].sval.copy(),
             )
             var chk = _def_rhs_field_check(
                 e.children[0].sval.copy(), hit_ref.copy(), r_ref.copy()
