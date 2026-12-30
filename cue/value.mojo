@@ -1221,6 +1221,52 @@ def _unify_structs(a: Value, b: Value, partial: Bool = False) raises -> Value:
             b.pat_groups[pi] + max_group + 1 if b.closed else b.pat_groups[pi]
         )
         out.pat_closed[idx2] = b.pat_closed[pi]
+    # Dedup identical patterns (same label/value/aliases): self-unifies
+    # during fixpoint re-evaluation otherwise duplicate pattern lists
+    # every iteration, blowing up pattern application.
+    var seen_pat = List[String]()
+    var keep_pat = List[Int]()
+    for pi4 in range(len(out.pat_labels)):
+        var key_pat = (
+            to_cue(out.pat_labels[pi4].copy())
+            + "="
+            + to_cue(out.pat_vals[pi4].copy())
+            + "="
+            + out.pat_a1[pi4].copy()
+            + "="
+            + out.pat_a2[pi4].copy()
+        )
+        var dup_pat = False
+        for sk in seen_pat:
+            if sk == key_pat:
+                dup_pat = True
+                break
+        if not dup_pat:
+            seen_pat.append(key_pat.copy())
+            keep_pat.append(pi4)
+    if len(keep_pat) < len(out.pat_labels):
+        var nl = List[Value]()
+        var nv2 = List[Value]()
+        var ne = List[Expr]()
+        var ng = List[Int]()
+        var nc = List[Bool]()
+        var na1 = List[String]()
+        var na2 = List[String]()
+        for ki in keep_pat:
+            nl.append(out.pat_labels[ki].copy())
+            nv2.append(out.pat_vals[ki].copy())
+            ne.append(out.pat_exprs[ki].copy())
+            ng.append(out.pat_groups[ki])
+            nc.append(out.pat_closed[ki])
+            na1.append(out.pat_a1[ki].copy())
+            na2.append(out.pat_a2[ki].copy())
+        out.pat_labels = nl.copy()
+        out.pat_vals = nv2.copy()
+        out.pat_exprs = ne.copy()
+        out.pat_groups = ng.copy()
+        out.pat_closed = nc.copy()
+        out.pat_a1 = na1.copy()
+        out.pat_a2 = na2.copy()
     _ = apply_patterns(out)
     if defer_disj_embeds:
         var base = out.copy()
