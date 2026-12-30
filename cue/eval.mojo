@@ -1057,7 +1057,9 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
                 return alt0.copy()
             var reeval_depth = _env_int(env_e.copy(), "__eval_depth__", 0)
             if (hit.kind == K_TOP or _is_temporal_bottom(hit.copy())) and reeval_depth < 64:
-                return _eval_sibling_conjuncts(e.sval.copy(), env_e.copy())
+                return _def_close_if(
+                    e.sval.copy(), _eval_sibling_conjuncts(e.sval.copy(), env_e.copy())
+                )
         if hit.kind == K_STRUCT and len(hit.src_exprs) > 0:
             var has_prev = False
             var prev_field = String("")
@@ -1075,8 +1077,12 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
                     and String(e.sval[byte=0:1]) == "#"
                 )
             ):
-                return eval_expr(hit.src_exprs[0].copy(), env_e.copy())
-        return _resolve_ident_lookup(hit.copy(), e.sval.copy(), env_e.copy())
+                return _def_close_if(
+                    e.sval.copy(), eval_expr(hit.src_exprs[0].copy(), env_e.copy())
+                )
+        return _def_close_if(
+            e.sval.copy(), _resolve_ident_lookup(hit.copy(), e.sval.copy(), env_e.copy())
+        )
     if e.kind == E_LIST:
         var items = List[Value]()
         var open_list = False
@@ -1194,6 +1200,18 @@ def _cycle_wrap(v: Value, env: Env, resolver: String = String("")) -> Value:
         if nm in scope:
             var field_nm = resolver.copy() if resolver.byte_length() > 0 else nm.copy()
             return v_bottom("cycle with field: " + field_nm)
+    return v.copy()
+
+
+def _def_close_if(name: String, v: Value) raises -> Value:
+    # A definition reference yields the recursively closed vertex
+    # (Go adt: CloseInfo.FromDef closes deep), however it was resolved.
+    if (
+        name.byte_length() > 0
+        and String(name[byte=0:1]) == "#"
+        and (v.kind == K_STRUCT or v.kind == K_LIST or v.kind == K_DISJ)
+    ):
+        return _close_deep(v.copy()).copy()
     return v.copy()
 
 
@@ -3381,7 +3399,12 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
                     var before2 = to_cue(st)
                     _copy_struct_fields(st, u2)
                     return to_cue(st) != before2
-            struct_set(st, "_", v_bottom("embed non-struct " + describe(sval2.copy())))
+            if sval2.kind == K_BOTTOM:
+                struct_set(st, "_", sval2.copy())
+                return True
+            # Scalar spread: a scalar conjunct embedded in the struct
+            # (Go: struct vertex with a scalar conjunct).
+            st.embed_vals.append(sval2.copy())
             return True
         var val = eval_expr(f.value.copy(), env.copy())
         if val.kind == K_BOTTOM:

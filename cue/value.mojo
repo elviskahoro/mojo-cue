@@ -506,6 +506,33 @@ def _range_bounds(name: String) -> List[String]:
     return List[String]()
 
 
+def _describe_compact(v_in: Value) raises -> String:
+    var v = v_in.copy()
+    if v.kind == K_STRUCT:
+        var parts = List[String]()
+        for nm in v.names:
+            if nm == "_":
+                continue
+            parts.append(nm.copy() + ":" + _describe_compact(v.vals[nm].copy()))
+        return "{" + _join(parts, ",") + "}"
+    if v.kind == K_LIST:
+        var parts2 = List[String]()
+        for it in v.items:
+            parts2.append(_describe_compact(it.copy()))
+        return "[" + _join(parts2, ",") + "]"
+    if v.kind == K_DISJ:
+        var parts3 = List[String]()
+        for i in range(len(v.items)):
+            var p3 = _describe_compact(v.items[i].copy())
+            if i == v.default_idx or (v.default_idx < 0 and v.items[i].is_default):
+                p3 = "*" + p3
+            parts3.append(p3.copy())
+        return _join(parts3, "|")
+    if v.kind == K_BOTTOM:
+        return v.err.copy()
+    return describe(v.copy())
+
+
 def describe(v: Value) -> String:
     if v.kind == K_INT:
         return String(v.i)
@@ -2416,6 +2443,24 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
             return a.copy()
         if a.kind == K_NULL:
             return a.copy()
+    if a.kind == K_STRUCT or b.kind == K_STRUCT:
+        # Go renders the struct value compactly and first.
+        var first = a.copy()
+        var second = b.copy()
+        if b.kind == K_STRUCT and a.kind != K_STRUCT:
+            first = b.copy()
+            second = a.copy()
+        return v_bottom(
+            "conflicting values "
+            + _describe_compact(first.copy())
+            + " and "
+            + _describe_compact(second.copy())
+            + " (mismatched types "
+            + _type_name(first.copy())
+            + " and "
+            + _type_name(second.copy())
+            + ")"
+        )
     return v_bottom(
         "conflicting values "
         + describe(a)
