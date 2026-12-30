@@ -3,7 +3,6 @@ builtins/exists.txtar
 builtins/list/sort.txtar
 builtins/matchn.txtar
 comprehensions/issue1732.txtar
-comprehensions/issue4448.txtar
 comprehensions/issue843.txtar
 cycle/023_reentrance.txtar
 cycle/049_self-reference_cycles_conflicts_with_strings.txtar
@@ -20,7 +19,6 @@ cycle/issue3527.txtar
 cycle/issue3570.txtar
 cycle/issue4203.txtar
 cycle/issue4244.txtar
-cycle/issue4253.txtar
 cycle/issue4357.txtar
 cycle/issue4397.txtar
 cycle/issue4399.txtar

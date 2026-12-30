@@ -1001,8 +1001,14 @@ def _run_case(rel: String) raises -> String:
         if directive == "eq":
             if len(args) < 2:
                 continue
+            var at_eq = _arg_value(args.copy(), "at")
+            var exp_idx = 1
+            if at_eq.byte_length() > 0:
+                exp_idx = 2
+            if len(args) <= exp_idx:
+                continue
             var expected_src = _strip_comment_lines(
-                _strip_dollar_tags(_strip_at_test(String(args[1].strip())))
+                _strip_dollar_tags(_strip_at_test(String(args[exp_idx].strip())))
             )
             if expected_src == "_|_":
                 if _err_matches(vals.copy(), String("")):
@@ -1019,10 +1025,23 @@ def _run_case(rel: String) raises -> String:
                     + _trunc(String(e), 60)
                 )
             var matched = False
-            for v in vals:
-                if _sem_eq(v.copy(), expected.copy()):
-                    matched = True
-                    break
+            if at_eq.byte_length() > 0:
+                for v in vals:
+                    var gp = _get_path(v.copy(), at_eq.copy())
+                    if gp[0]:
+                        var sub = List[Value]()
+                        _collect(gp[1].copy(), sub)
+                        for sv in sub:
+                            if _sem_eq(sv.copy(), expected.copy()):
+                                matched = True
+                                break
+                    if matched:
+                        break
+            else:
+                for v in vals:
+                    if _sem_eq(v.copy(), expected.copy()):
+                        matched = True
+                        break
             if not matched:
                 return String("fail:eq-not-found:" + _trunc(expected_src.copy(), 200))
         elif directive == "err":
