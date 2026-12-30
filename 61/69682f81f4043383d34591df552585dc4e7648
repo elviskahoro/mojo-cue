@@ -1,0 +1,14 @@
+cue/value.mojo
+  h_2de9cc37cded86 656-658,666-852,855-856,929,931-932,937-941,952-993,1003-1010
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "6169682f81f4043383d34591df552585dc4e7648",
+  "prompts": {},
+  "humans": {
+    "h_2de9cc37cded86": {
+      "author": "elvis kahoro <github@elvis.ai>"
+    }
+  }
+}
