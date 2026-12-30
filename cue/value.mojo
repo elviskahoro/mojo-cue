@@ -1543,12 +1543,19 @@ def apply_patterns(mut st: Value) raises -> Bool:
         var pval = st.pat_vals[pi].copy()
         # Alias patterns ([_]~(k, v): ...) are applied by the evaluator
         # with the alias bound per field; their eagerly evaluated pat_val
-        # contains undefined-alias bottoms and must not be unified here.
+        # must not be unified here: free alias vars either bottom
+        # (undefined) or, worse, resolve coincidentally to same-named
+        # sibling fields (nested templates, fulleval/008). Throwaway
+        # aliases (_, _) need no binding and keep the snapshot path.
         if pi < len(st.pat_a1) and pi < len(st.pat_a2):
             var has_alias = (
-                st.pat_a1[pi].byte_length() > 0 or st.pat_a2[pi].byte_length() > 0
+                st.pat_a1[pi].byte_length() > 0
+                and st.pat_a1[pi] != "_"
+            ) or (
+                st.pat_a2[pi].byte_length() > 0
+                and st.pat_a2[pi] != "_"
             )
-            if has_alias and _contains_bottom(pval.copy()):
+            if has_alias:
                 continue
         var cpval = pval.copy()
         # Pattern values keep their own closedness: Go checks fields

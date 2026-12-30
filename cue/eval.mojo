@@ -4068,7 +4068,22 @@ def _apply_alias_deep(
             _apply_patterns_eval(v, env.copy(), shallow, include_plain)
         for nm in v.names:
             var child = v.vals[nm].copy()
-            _apply_alias_deep(child, env.copy(), depth + 1, shallow, include_plain)
+            # Thread alias bindings: nested patterns inside this
+            # field's value reference outer alias vars (A in
+            # [string]~(A,_): b: [string]~(B,_): {name: A}) — fulleval/008.
+            var env_nm = env.copy()
+            for pi3 in range(len(v.pat_labels)):
+                if pattern_matches(v.pat_labels[pi3].copy(), nm):
+                    var sc3 = Dict[String, Value]()
+                    var pa1 = v.pat_a1[pi3].copy()
+                    var pa2 = v.pat_a2[pi3].copy()
+                    if pa1.byte_length() > 0 and pa1 != "_":
+                        sc3[pa1] = v_string(nm.copy())
+                    if pa2.byte_length() > 0 and pa2 != "_":
+                        sc3[pa2] = child.copy()
+                    if len(sc3) > 0:
+                        env_nm = _env_with(env_nm.copy(), sc3.copy())
+            _apply_alias_deep(child, env_nm.copy(), depth + 1, shallow, include_plain)
             v.vals[nm] = child.copy()
     elif v.kind == K_LIST or v.kind == K_DISJ:
         for i in range(len(v.items)):
