@@ -3634,6 +3634,13 @@ def _apply_patterns_eval(mut st: Value, env: Env) raises:
             if a2.byte_length() > 0 and a2 != "_":
                 sc[a2] = st.vals[nm].copy()
             var env2 = _env_with(env.copy(), sc.copy())
+            # Seed with the target field's current value: pattern fields
+            # referencing sibling fields (a: c + b.str) must see the
+            # concrete target value, not the pattern's own constraints.
+            env2 = _env_with(
+                env2.copy(),
+                _prev_seed_scope(st.vals[nm].copy(), nm.copy()).copy(),
+            )
             var pv = eval_expr(pexpr.copy(), env2.copy())
             var u = unify(st.vals[nm].copy(), pv.copy())
             st.vals[nm] = u.copy()
