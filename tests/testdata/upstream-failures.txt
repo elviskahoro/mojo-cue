@@ -42,7 +42,6 @@ eval/embed.txtar
 eval/issue2337.txtar
 eval/issue3301.txtar
 eval/issue3330.txtar
-eval/issue3709.txtar
 eval/issue3787.txtar
 eval/issue599.txtar
 eval/notify.txtar
