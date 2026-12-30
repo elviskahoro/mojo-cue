@@ -11,7 +11,6 @@ cycle/disjunction.txtar
 cycle/inline_non_recursive.txtar
 cycle/issue3118.txtar
 cycle/issue502.txtar
-definitions/issue317.txtar
 disjunctions/edge.txtar
 disjunctions/issue2209.txtar
 disjunctions/issue3857.txtar

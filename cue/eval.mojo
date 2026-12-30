@@ -4142,6 +4142,8 @@ def _apply_patterns_eval(
             var pv = eval_expr(pexpr.copy(), env2.copy())
             if skip_nested and pv.kind == K_STRUCT and _pv_has_pat2(pv.copy()):
                 continue
+            if pv.kind == K_STRUCT and "__patval__" not in pv.validators:
+                pv.validators.append("__patval__")
             var u = unify(st.vals[nm].copy(), pv.copy())
             if u.kind == K_STRUCT and len(pv.src_exprs) > 0:
                 u.src_exprs = pv.src_exprs.copy()

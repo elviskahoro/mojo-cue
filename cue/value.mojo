@@ -1558,6 +1558,8 @@ def apply_patterns(mut st: Value) raises -> Bool:
             if has_alias:
                 continue
         var cpval = pval.copy()
+        if cpval.kind == K_STRUCT and "__patval__" not in cpval.validators:
+            cpval.validators.append("__patval__")
         # Pattern values keep their own closedness: Go checks fields
         # against pattern constraints in the parent validator, and a
         # definition closes the pattern value via _close_deep, not by
@@ -1788,7 +1790,16 @@ def _unify_structs(a: Value, b: Value, partial: Bool = False) raises -> Value:
                 continue
             struct_set(out, name, u)
         else:
-            if b.closed and not a.closed and not _closed_allows(b.copy(), name):
+            if (
+                b.closed
+                and not a.closed
+                and not _closed_allows(b.copy(), name)
+                and not (
+                    len(a.pat_labels) == 0
+                    and "__patval__" in a.validators
+                    and name in a.names
+                )
+            ):
                 if partial:
                     struct_set(out, name, v_bottom(name + ": field not allowed"))
                     continue
@@ -1796,7 +1807,16 @@ def _unify_structs(a: Value, b: Value, partial: Bool = False) raises -> Value:
             struct_set(out, name, a.vals[name].copy())
     for name in b.names:
         if not _name_in(a.names, name):
-            if a.closed and not b.closed and not _closed_allows(a.copy(), name):
+            if (
+                a.closed
+                and not b.closed
+                and not _closed_allows(a.copy(), name)
+                and not (
+                    len(b.pat_labels) == 0
+                    and "__patval__" in b.validators
+                    and name in b.names
+                )
+            ):
                 if partial:
                     struct_set(out, name, v_bottom(name + ": field not allowed"))
                     continue
