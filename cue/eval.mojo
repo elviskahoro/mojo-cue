@@ -849,17 +849,22 @@ def lookup(name: String, env: Env) raises -> Value:
         return v_func("error")
     var i = len(env) - 1
     var kind_hit = v_top().copy()
+    var saw_top = False
     while i >= 0:
         var scope = env[i].copy()
         if name in scope:
             var hitv = scope[name].copy()
             if hitv.kind != K_KIND and hitv.kind != K_TOP and hitv.kind != K_BOUND:
                 return hitv.copy()
-            if kind_hit.kind == K_TOP:
+            if hitv.kind == K_TOP:
+                saw_top = True
+            if kind_hit.kind == K_TOP and hitv.kind != K_TOP:
                 kind_hit = hitv.copy()
         i -= 1
     if kind_hit.kind != K_TOP:
         return kind_hit.copy()
+    if saw_top:
+        return v_top().copy()
     if _is_callable_builtin(name):
         return v_func(name.copy())
     return v_bottom("undefined identifier: " + name)
@@ -3037,6 +3042,13 @@ def _comp_scopes(
                 if on2 == name:
                     in_opt = True
                     break
+            var in_present = False
+            for pf2 in it.present_fields:
+                if pf2 == name:
+                    in_present = True
+                    break
+            if in_opt and not in_present:
+                continue
             if in_opt and is_constraint_only:
                 continue
             var sc = Dict[String, Value]()

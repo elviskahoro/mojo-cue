@@ -56,8 +56,6 @@ eval/issue3787.txtar
 eval/issue3919.txtar
 eval/issue599.txtar
 eval/notify.txtar
-eval/resolve_basic.txtar
-eval/selectors.txtar
 export/issue2119.txtar
 fulleval/008_nested_templates_in_one_field.txtar
 fulleval/020_complex_interaction_of_groundness.txtar

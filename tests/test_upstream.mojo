@@ -591,6 +591,12 @@ def _sem_eq(a0: Value, b0: Value) raises -> Bool:
             a.kind == K_BYTES and b.kind == K_STRING
         ):
             return a.s == b.s
+        # A sized-int kind (uint8) is the range conjunction
+        # (>=0 & <=255 & int) in Go's predeclared ranges.
+        if (a.kind == K_KIND and b.kind == K_BOUND) or (
+            a.kind == K_BOUND and b.kind == K_KIND
+        ):
+            return to_cue(a.copy()) == to_cue(b.copy())
         return False
     if a.kind == K_INT:
         return a.i == b.i
