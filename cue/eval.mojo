@@ -4625,16 +4625,15 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
                         local.copy(),
                         _prev_seed_scope(st.vals[f.name].copy(), f.name.copy()).copy(),
                     )
-                if f.kind == F_FIELD and f.label_expr.kind == E_NULL:
-                    # Seed ident lookup with all fields computed so far
-                    # this iteration (conjunct-merged values included),
-                    # so later fields see concrete earlier fields
-                    # (Gauss-Seidel vertex evaluation).
+                if (
+                    f.kind == F_FIELD
+                    and f.label_expr.kind == E_NULL
+                    and f.name.byte_length() > 0
+                    and struct_has(next_st, f.name.copy())
+                ):
                     var sc_conj = Dict[String, Value]()
-                    for nm2 in next_st.names:
-                        sc_conj[nm2.copy()] = next_st.vals[nm2].copy()
-                    if len(sc_conj) > 0:
-                        env4 = _env_with(env4.copy(), sc_conj.copy())
+                    sc_conj[f.name.copy()] = struct_get(next_st, f.name.copy()).copy()
+                    env4 = _env_with(env4.copy(), sc_conj.copy())
                 _ = _apply_field(next_st, f.copy(), env4.copy())
                 _merge_conjunct_fields(next_st, env_in.copy())
                 if (
