@@ -5150,6 +5150,69 @@ def _propagate_req_tag(dst: Value, src: Value) -> Value:
     return out.copy()
 
 
+def _struct_depth_go(v: Value, cur: Int, cap: Int) raises -> Int:
+    if cur > cap:
+        return cur
+    if v.kind == K_STRUCT:
+        var mx = cur
+        for nm in v.names:
+            var d = _struct_depth_go(v.vals[nm].copy(), cur + 1, cap)
+            if d > mx:
+                mx = d
+            if mx > cap:
+                return mx
+        return mx
+    if v.kind == K_LIST or v.kind == K_DISJ:
+        var mx2 = cur
+        for it in v.items:
+            var d2 = _struct_depth_go(it.copy(), cur + 1, cap)
+            if d2 > mx2:
+                mx2 = d2
+            if mx2 > cap:
+                return mx2
+        return mx2
+    return cur
+
+
+def _break_repeated_paths(
+    v: Value, names: List[String], fps: List[String]
+) raises -> Value:
+    # Structural cycles (settings.controller = ancestor #Controller):
+    # the same field name reappears along a path with the same
+    # fingerprint prefix. Go reports a structural cycle error at the
+    # repeated vertex instead of expanding it forever.
+    if v.kind == K_STRUCT:
+        var out = v.copy()
+        for nm in v.names:
+            var child = v.vals[nm].copy()
+            var fp = _fingerprint(child.copy())
+            var pre = fp.copy()
+            if pre.byte_length() > 12:
+                pre = String(pre[byte=0:12]).copy()
+            var repeated = False
+            for pi2 in range(len(names)):
+                if names[pi2] == nm and fps[pi2] == pre:
+                    repeated = True
+                    break
+            if repeated:
+                out.vals[nm] = v_bottom("structural cycle detected")
+                continue
+            var nn = names.copy()
+            nn.append(nm.copy())
+            var nf = fps.copy()
+            nf.append(pre.copy())
+            out.vals[nm] = _break_repeated_paths(child.copy(), nn.copy(), nf.copy())
+        return out.copy()
+    if v.kind == K_LIST or v.kind == K_DISJ:
+        var out2 = v.copy()
+        for ii in range(len(v.items)):
+            out2.items[ii] = _break_repeated_paths(
+                v.items[ii].copy(), names.copy(), fps.copy()
+            )
+        return out2.copy()
+    return v.copy()
+
+
 def eval_struct(fields: List[Field], env: Env) raises -> Value:
     # Fresh struct per iteration: a bottom produced by an early iteration
     # (e.g. a forward reference not yet in scope) must not stick via
@@ -5157,6 +5220,7 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
     var st = v_struct()
     var lets = Dict[String, Value]()
     var prev_nodes = 0
+    var prev_depth = 0
     # Consume a "__cue_prev__" scope entry (seeded by _apply_field with
     # this struct's value from earlier conjuncts): merged UNDER the
     # fresh scope each iteration (scope-only; result built fresh).
@@ -5325,6 +5389,16 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
             ):
                 blown = True
                 break
+            # Structural-cycle growth: depth increasing every iteration
+            # (settings.controller admits one more #Controller level
+            # per pass). Cut early; final result is bottomed at the
+            # repeated path by _break_repeated_paths.
+            if iter_no >= 2:
+                var depth_now = _struct_depth_go(next_st.copy(), 0, 8)
+                if depth_now > 8 and depth_now > prev_depth:
+                    blown = True
+                    break
+                prev_depth = depth_now
         if blown:
             st = next_st.copy()
             lets = next_lets.copy()
@@ -5391,6 +5465,10 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
                 result.closed_names.append(yn.copy())
         _check_stale_conditionals(result, fields, env_in.copy(), lets.copy())
         _collapse_def_errors(result)
+    if _struct_depth_go(result.copy(), 0, 6) > 6:
+        result = _break_repeated_paths(
+            result.copy(), List[String](), List[String]()
+        )
     return _collapse_error_struct(result.copy()).copy()
 
 
