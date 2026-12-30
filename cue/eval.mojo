@@ -4816,6 +4816,13 @@ def _prefer_prev_concrete(prev: Value, next_v: Value) raises -> Value:
     var p = prev.copy()
     var n = next_v.copy()
     if (
+        p.kind == K_STRING
+        and n.kind == K_STRING
+        and p.s != String("")
+        and n.s == String("")
+    ):
+        return p.copy()
+    if (
         n.kind == K_BOTTOM
         and p.kind != K_BOTTOM
         and _is_temporal_bottom(n.copy())
@@ -4824,6 +4831,8 @@ def _prefer_prev_concrete(prev: Value, next_v: Value) raises -> Value:
     if (
         p.kind == K_STRING
         and n.kind == K_STRING
+        and p.s != String("")
+        and n.s != String("")
         and p.s != n.s
         and (n.s.startswith(p.s) or p.s.startswith(n.s))
     ):
