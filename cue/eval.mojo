@@ -3604,6 +3604,38 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
             _copy_struct_fields(st, u)
             if was_closed:
                 st.closed = True
+            # An embedded closed struct (or closed embed conjunct)
+            # closes the embedder and contributes its closed names
+            # and pattern constraints (v0.17 embed semantics).
+            var closed_embeds = List[Value]()
+            if was_closed:
+                closed_embeds.append(val.copy())
+            elif embed_val.kind == K_STRUCT and embed_val.closed:
+                closed_embeds.append(embed_val.copy())
+            for ev9 in embed_val.embed_vals:
+                if ev9.kind == K_STRUCT and ev9.closed:
+                    closed_embeds.append(ev9.copy())
+            for cev in closed_embeds:
+                st.closed = True
+                for cn9 in cev.closed_names:
+                    if cn9 not in st.closed_names:
+                        st.closed_names.append(cn9.copy())
+                for cn8 in cev.names:
+                    if cn8 not in st.closed_names and cn8 not in st.optional:
+                        st.closed_names.append(cn8.copy())
+                var max_g9 = -1
+                for g9 in st.pat_groups:
+                    if g9 > max_g9:
+                        max_g9 = g9
+                for pi9 in range(len(cev.pat_labels)):
+                    st.pat_labels.append(cev.pat_labels[pi9].copy())
+                    st.pat_vals.append(cev.pat_vals[pi9].copy())
+                    st.pat_exprs.append(cev.pat_exprs[pi9].copy())
+                    var grp9 = cev.pat_groups[pi9] if pi9 < len(cev.pat_groups) else 0
+                    st.pat_groups.append(max_g9 + 1 + grp9)
+                    st.pat_closed.append(True)
+                    st.pat_a1.append(cev.pat_a1[pi9].copy())
+                    st.pat_a2.append(cev.pat_a2[pi9].copy())
             return to_cue(st) != before
         if u.kind == K_BOTTOM:
             if conj_expr and st.kind == K_STRUCT:
