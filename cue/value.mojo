@@ -2346,6 +2346,8 @@ def _is_temporal_bottom(v: Value) -> Bool:
         err_t = String(err_t[byte=ip.byte_length():err_t.byte_length()])
     if "non-concrete argument" in err_t:
         return True
+    if "empty list in call to or" in err_t:
+        return True
     var pp = "pending field: "
     if (
         err_t.byte_length() > pp.byte_length()
