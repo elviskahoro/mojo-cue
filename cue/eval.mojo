@@ -1095,11 +1095,19 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
                 if (
                     pv.err.byte_length() >= tpref.byte_length()
                     and String(pv.err[byte = 0 : tpref.byte_length()]) == tpref
-                ) or (
+                ):
+                    return pv.copy()
+                if (
                     pv.err.byte_length() >= cpref.byte_length()
                     and String(pv.err[byte = 0 : cpref.byte_length()]) == cpref
                 ):
-                    return pv.copy()
+                    # Cyclic interpolation operands surface as
+                    # invalid interpolation in Go (issue4244).
+                    if pv.err.byte_length() >= 24 and String(
+                        pv.err[byte=0:24]
+                    ) == "invalid interpolation: ":
+                        return pv.copy()
+                    return v_bottom("invalid interpolation: " + pv.err.copy())
                 return v_bottom("invalid interpolation: " + pv.err.copy())
             if (
                 pv.kind == K_DISJ

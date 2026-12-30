@@ -2253,6 +2253,12 @@ def _is_temporal_bottom(v: Value) -> Bool:
         and String(err_t[byte = 0 : p4.byte_length()]) == p4
     ):
         return True
+    var ip = "invalid interpolation: "
+    while (
+        err_t.byte_length() > ip.byte_length()
+        and String(err_t[byte=0:ip.byte_length()]) == ip
+    ):
+        err_t = String(err_t[byte=ip.byte_length():err_t.byte_length()])
     var pp = "pending field: "
     if (
         err_t.byte_length() > pp.byte_length()
