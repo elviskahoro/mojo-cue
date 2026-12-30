@@ -3241,6 +3241,14 @@ def value_errors(v: Value, path: String, depth: Int = 0) raises -> List[String]:
             if name != "_":
                 child_path = name if path == "" else path + "." + name
             var child_v = v.vals[name].copy()
+            var req_miss = String("")
+            for tg in child_v.validators:
+                if tg.startswith("__reqmissing__:"):
+                    req_miss = String(tg[byte=15:tg.byte_length()])
+                    break
+            if req_miss != "":
+                out.append(child_path + ": required field missing: " + req_miss.copy())
+                continue
             if child_v.kind == K_DISJ:
                 for tag in child_v.validators:
                     if tag.byte_length() >= 11 and String(tag[byte=0:11]) == "__undsel__:":

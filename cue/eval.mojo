@@ -2602,6 +2602,20 @@ def _eval_cmp(op: String, l0: Value, r0: Value) raises -> Value:
     )
 
 
+def _is_placeholder(v: Value) raises -> Bool:
+    # A required arc whose vertex only carries further required
+    # declarations (values still top) has no materialized value yet:
+    # Go reports ArcRequired at that arc, not deeper.
+    if v.kind == K_TOP:
+        return True
+    if v.kind == K_STRUCT and len(v.names) > 0:
+        for nm in v.names:
+            if not _is_placeholder(v.vals[nm].copy()):
+                return False
+        return True
+    return False
+
+
 def _select(base: Value, name: String, via_literal: Bool = False) raises -> Value:
     if base.kind == K_BOTTOM:
         return base.copy()  # cycle wrap applied by caller via _eval_binary paths
@@ -2630,10 +2644,20 @@ def _select(base: Value, name: String, via_literal: Bool = False) raises -> Valu
             return v_bottom("cannot reference optional field: " + name)
         if name in base.required and struct_has(base, name):
             var rv = struct_get(base, name.copy())
-            if rv.kind == K_STRUCT and len(rv.present_fields) == 0:
-                return v_bottom("required field missing: " + name)
-            if rv.kind == K_TOP:
-                return v_bottom("required field missing: " + name)
+            if _is_placeholder(rv.copy()):
+                # First traversal of a required placeholder arc tags the
+                # value; selecting through it errors at the deeper arc
+                # (Go ArcRequired surfaces at the first forced arc).
+                var base_marked = False
+                for tg in base.validators:
+                    if tg.startswith("__reqmissing__:"):
+                        base_marked = True
+                        break
+                if base_marked:
+                    return v_bottom("required field missing: " + name)
+                var tagged = rv.copy()
+                tagged.validators.append("__reqmissing__:" + name.copy())
+                return tagged.copy()
         if struct_has(base, name):
             return struct_get(base, name)
         return v_bottom("undefined field: " + name)
@@ -4779,6 +4803,14 @@ def _prefer_prev_concrete(prev: Value, next_v: Value) raises -> Value:
     return n.copy()
 
 
+def _propagate_req_tag(dst: Value, src: Value) -> Value:
+    var out = dst.copy()
+    for tg in src.validators:
+        if tg.startswith("__reqmissing__:") and tg not in out.validators:
+            out.validators.append(tg.copy())
+    return out.copy()
+
+
 def eval_struct(fields: List[Field], env: Env) raises -> Value:
     # Fresh struct per iteration: a bottom produced by an early iteration
     # (e.g. a forward reference not yet in scope) must not stick via
@@ -4828,16 +4860,18 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
                         psc2[kk] = scope[kk].copy()
                     else:
                         var u0 = unify(psc2[kk].copy(), scope[kk].copy())
-                        psc2[kk] = (
-                            u0.copy() if u0.kind != K_BOTTOM else scope[kk].copy()
+                        psc2[kk] = _propagate_req_tag(
+                            u0.copy() if u0.kind != K_BOTTOM else scope[kk].copy(),
+                            scope[kk].copy(),
                         )
                 elif kk in psc2:
                     if kk.byte_length() > 0 and String(kk[byte=0:1]) == "[":
                         psc2[kk] = scope[kk].copy()
                     else:
                         var u1 = unify(psc2[kk].copy(), scope[kk].copy())
-                        psc2[kk] = (
-                            u1.copy() if u1.kind != K_BOTTOM else scope[kk].copy()
+                        psc2[kk] = _propagate_req_tag(
+                            u1.copy() if u1.kind != K_BOTTOM else scope[kk].copy(),
+                            scope[kk].copy(),
                         )
                 else:
                     psc2[kk] = scope[kk].copy()

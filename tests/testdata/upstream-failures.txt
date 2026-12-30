@@ -16,7 +16,6 @@ cycle/issue3118.txtar
 cycle/issue3527.txtar
 cycle/issue3570.txtar
 cycle/issue4203.txtar
-cycle/issue4357.txtar
 cycle/issue4397.txtar
 cycle/issue4399.txtar
 cycle/issue502.txtar
