@@ -23,7 +23,6 @@ cycle/issue4357.txtar
 cycle/issue4397.txtar
 cycle/issue4399.txtar
 cycle/issue502.txtar
-definitions/exclude.txtar
 definitions/hidden.txtar
 definitions/issue271.txtar
 definitions/issue317.txtar
@@ -31,7 +30,6 @@ definitions/issue342.txtar
 disjunctions/discriminator.txtar
 disjunctions/edge.txtar
 disjunctions/incomplete.txtar
-disjunctions/issue1445.txtar
 disjunctions/issue2209.txtar
 disjunctions/issue3857.txtar
 disjunctions/nested.txtar

@@ -1867,6 +1867,41 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
                             unify(sv9.copy(), ov9.copy()),
                             unify(reval10.copy(), ov9.copy()),
                         )
+        # Disjunction unified with a struct: re-evaluate each arm's
+        # source with the conjunct seeded, so fields computed from
+        # the arm's own incomplete values (interpolations over a
+        # not-yet-unified content field) resolve like Go's vertex
+        # evaluation; incompatible arms then drop out in unify.
+        var disj_side = v_top()
+        var other_side = v_top()
+        var disj_is_lhs = True
+        if l0.kind == K_DISJ and r0.kind == K_STRUCT:
+            disj_side = l0.copy()
+            other_side = r0.copy()
+        elif r0.kind == K_DISJ and l0.kind == K_STRUCT:
+            disj_side = r0.copy()
+            other_side = l0.copy()
+            disj_is_lhs = False
+        if disj_side.kind == K_DISJ:
+            var arms2 = List[Value]()
+            var esc_dj = Dict[String, Value]()
+            esc_dj["__cue_conjunct__"] = other_side.copy()
+            esc_dj["__cue_conjunct_patch__"] = v_bool(True)
+            var env_dj = _env_with(env.copy(), esc_dj.copy())
+            var any_reval = False
+            for arm9 in disj_side.items:
+                if arm9.kind == K_STRUCT and len(arm9.src_exprs) > 0:
+                    var re_arm = eval_expr(arm9.src_exprs[0].copy(), env_dj.copy())
+                    if re_arm.kind == K_STRUCT:
+                        arms2.append(re_arm.copy())
+                        any_reval = True
+                        continue
+                arms2.append(arm9.copy())
+            if any_reval:
+                var rebuilt = v_disj(arms2.copy(), disj_side.default_idx)
+                if disj_is_lhs:
+                    return unify(rebuilt.copy(), r0.copy())
+                return unify(l0.copy(), rebuilt.copy())
         return unify(l0.copy(), r0.copy())
     var l = eval_expr(e.children[0].copy(), env.copy())
     var r = eval_expr(e.children[1].copy(), env.copy())
