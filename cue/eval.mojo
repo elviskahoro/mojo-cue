@@ -619,6 +619,8 @@ def _prefer_concrete(plain: Value, reval: Value) raises -> Value:
     var r = reval.copy()
     if r.kind == K_BOTTOM and p.kind != K_BOTTOM:
         return p.copy()
+    if r.kind == K_KIND and p.kind == K_DISJ:
+        return p.copy()
     if p.kind == K_STRUCT and r.kind == K_STRUCT:
         var out = r.copy()
         for nm in p.names:
