@@ -2379,7 +2379,12 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
         if len(results) == 1:
             var single = results.copy()
             return single[0].copy()
-        return v_disj(results, def_idx)
+        var rd2 = v_disj(results, def_idx)
+        for tv in a.validators:
+            rd2.validators.append(tv.copy())
+        for tv2 in b.validators:
+            rd2.validators.append(tv2.copy())
+        return rd2.copy()
     if a.kind == K_BOUND or b.kind == K_BOUND:
         return _unify_bound(a.copy(), b.copy())
     if a.kind == K_KIND or b.kind == K_KIND:
@@ -2542,6 +2547,52 @@ def value_errors(v: Value, path: String, depth: Int = 0) raises -> List[String]:
             var child_path = path
             if name != "_":
                 child_path = name if path == "" else path + "." + name
+            var child_v = v.vals[name].copy()
+            if child_v.kind == K_DISJ:
+                for tag in child_v.validators:
+                    if tag.byte_length() >= 11 and String(tag[byte=0:11]) == "__undsel__:":
+                        var alts_text = String(tag[byte = 11 : tag.byte_length()])
+                        var resolved = False
+                        for sib in v.names:
+                            if sib == name:
+                                continue
+                            var sv = v.vals[sib].copy()
+                            if sv.kind == K_STRUCT:
+                                var sc = _describe_compact(sv.copy())
+                                var rest_alts = alts_text.copy()
+                                while rest_alts.byte_length() > 0:
+                                    var barpos = -1
+                                    for ci3 in range(rest_alts.byte_length() - 2):
+                                        if String(
+                                            rest_alts[byte = ci3 : ci3 + 3]
+                                        ) == " | ":
+                                            barpos = ci3
+                                            break
+                                    var one_alt = ""
+                                    if barpos < 0:
+                                        one_alt = rest_alts.copy()
+                                        rest_alts = String("")
+                                    else:
+                                        one_alt = String(
+                                            rest_alts[byte=0:barpos]
+                                        ).copy()
+                                        rest_alts = String(
+                                            rest_alts[
+                                                byte = barpos + 3 : rest_alts.byte_length()
+                                            ]
+                                        ).copy()
+                                    if one_alt == sc:
+                                        resolved = True
+                                        break
+                            if resolved:
+                                break
+                        if not resolved:
+                            out.append(
+                                child_path
+                                + ": unresolved disjunction "
+                                + alts_text.copy()
+                                + " (type struct)"
+                            )
             var errs = value_errors(v.vals[name].copy(), child_path, depth + 1)
             for e in errs:
                 out.append(e.copy())

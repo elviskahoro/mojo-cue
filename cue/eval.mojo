@@ -50,6 +50,7 @@ from .value import (
 )
 from .value import struct_has, struct_get, struct_set, struct_add_optional
 from .value import struct_add_required, describe, is_concrete, to_cue, kind_name
+from .value import _describe_compact
 from .value import (
     struct_add_pattern,
     apply_patterns,
@@ -1342,7 +1343,10 @@ def _materialize_value_deferred_errors(v: Value, env: Env) raises -> Value:
         for alt in v.items:
             items.append(_materialize_value_deferred_errors(alt.copy(), env.copy()))
         items = _materialize_disj_deferred_errors(items.copy(), env.copy())
-        return v_disj(items.copy(), v.default_idx)
+        var rd3 = v_disj(items.copy(), v.default_idx)
+        for tv3 in v.validators:
+            rd3.validators.append(tv3.copy())
+        return rd3.copy()
     if v.kind == K_FUNC and v.s == "error" and len(v.src_exprs) > 0:
         return _materialize_error_call(v.src_exprs[0].copy(), env.copy())
     return v.copy()
@@ -2153,6 +2157,20 @@ def _eval_cmp(op: String, l0: Value, r0: Value) raises -> Value:
 def _select(base: Value, name: String, via_literal: Bool = False) raises -> Value:
     if base.kind == K_BOTTOM:
         return base.copy()  # cycle wrap applied by caller via _eval_binary paths
+    if base.kind == K_DISJ:
+        # Distribute over disjuncts (Go: reference dereferences to the
+        # disjunct under evaluation); unification elsewhere prunes.
+        # Tag the result unresolved: if the source disjunction never
+        # resolves, this selection is an incomplete error (Go adt
+        # "unresolved disjunction"), unlike a declared disjunction.
+        var sels = List[Value]()
+        var alt_texts = List[String]()
+        for alt in base.items:
+            sels.append(_select(alt.copy(), name.copy(), via_literal))
+            alt_texts.append(_describe_compact(alt.copy()))
+        var rd = v_disj(sels.copy(), -1)
+        rd.validators.append("__undsel__:" + _join(alt_texts.copy(), " | "))
+        return rd.copy()
     if base.kind == K_STRUCT:
         if struct_has(base, "_"):
             var ev0 = struct_get(base, "_")
@@ -2512,6 +2530,43 @@ def _exp_on(e: Expr, name: String) -> Bool:
     return padded.find(" " + name + " ") is not None
 
 
+def _divmod_int(name: String, a: Value, b: Value) -> Value:
+    if a.kind != K_INT:
+        return v_bottom(
+            "cannot use "
+            + describe(a.copy())
+            + " (type "
+            + kind_name(a.kind)
+            + ") as int in argument 1 to "
+            + name
+        )
+    if b.kind != K_INT:
+        return v_bottom(
+            "cannot use "
+            + describe(b.copy())
+            + " (type "
+            + kind_name(b.kind)
+            + ") as int in argument 2 to "
+            + name
+        )
+    if b.i == 0:
+        return v_bottom("division by zero")
+    var qt = a.i // b.i
+    if a.i % b.i != 0 and ((a.i < 0) != (b.i < 0)):
+        qt += 1
+    if name == "quo":
+        return v_int(qt)
+    if name == "rem":
+        return v_int(a.i - qt * b.i)
+    var qe = qt
+    var re_ = a.i - qe * b.i
+    if re_ < 0:
+        qe = qe - 1 if b.i > 0 else qe + 1
+    if name == "div":
+        return v_int(qe)
+    return v_int(a.i - qe * b.i)
+
+
 def _eval_call(e: Expr, env: Env) raises -> Value:
     var name = e.sval
     if name.byte_length() > 0:
@@ -2730,6 +2785,24 @@ def _eval_call(e: Expr, env: Env) raises -> Value:
             return a.copy()
         if b.kind == K_BOTTOM:
             return b.copy()
+        if a.kind == K_DISJ or b.kind == K_DISJ:
+            var a_items = List[Value]()
+            if a.kind == K_DISJ:
+                for ai3 in a.items:
+                    a_items.append(ai3.copy())
+            else:
+                a_items.append(a.copy())
+            var b_items = List[Value]()
+            if b.kind == K_DISJ:
+                for bi3 in b.items:
+                    b_items.append(bi3.copy())
+            else:
+                b_items.append(b.copy())
+            var dres = List[Value]()
+            for ai4 in a_items:
+                for bi4 in b_items:
+                    dres.append(_divmod_int(name.copy(), ai4.copy(), bi4.copy()))
+            return v_disj(dres.copy(), -1).copy()
         if True:
             if a.kind != K_INT:
                 return v_bottom(
@@ -3682,6 +3755,48 @@ def _resolve_inner(
             ):
                 out.vals[nm] = v_bottom("structural cycle detected")
                 continue
+            if out.vals[nm].kind == K_DISJ:
+                var undsel_alts = String("")
+                for tag5 in out.vals[nm].validators:
+                    if tag5.byte_length() >= 11 and String(tag5[byte=0:11]) == "__undsel__:":
+                        undsel_alts = String(tag5[byte = 11 : tag5.byte_length()])
+                        break
+                if undsel_alts.byte_length() > 0:
+                    var sib_resolved = False
+                    for sib5 in out.names:
+                        if sib5 == nm:
+                            continue
+                        var sv5 = out.vals[sib5].copy()
+                        if sv5.kind == K_STRUCT:
+                            var sc5 = _describe_compact(sv5.copy())
+                            var rest5 = undsel_alts.copy()
+                            while rest5.byte_length() > 0:
+                                var bp5 = -1
+                                for ci5 in range(rest5.byte_length() - 2):
+                                    if String(rest5[byte = ci5 : ci5 + 3]) == " | ":
+                                        bp5 = ci5
+                                        break
+                                var one5 = ""
+                                if bp5 < 0:
+                                    one5 = rest5.copy()
+                                    rest5 = String("")
+                                else:
+                                    one5 = String(rest5[byte=0:bp5]).copy()
+                                    rest5 = String(
+                                        rest5[byte = bp5 + 3 : rest5.byte_length()]
+                                    ).copy()
+                                if one5 == sc5:
+                                    sib_resolved = True
+                                    break
+                        if sib_resolved:
+                            break
+                    if not sib_resolved:
+                        out.vals[nm] = v_bottom(
+                            "unresolved disjunction "
+                            + undsel_alts.copy()
+                            + " (type struct)"
+                        )
+                        continue
             var resolved = _resolve_inner(
                 out.vals[nm].copy(), known.copy(), my_ancestors.copy()
             )
@@ -3706,7 +3821,12 @@ def _resolve_inner(
                 elif len(kept) == 1:
                     resolved = kept[0].copy()
                 else:
-                    resolved = v_disj(kept.copy(), new_def)
+                    var rd4 = v_disj(kept.copy(), new_def)
+                    for tv4 in resolved.validators:
+                        rd4.validators.append(tv4.copy())
+                    for tb4 in resolved.bounds:
+                        rd4.bounds.append(tb4.copy())
+                    resolved = rd4.copy()
             out.vals[nm] = resolved.copy()
         return out.copy()
     if out.kind == K_LIST:
@@ -4222,6 +4342,7 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
     _ = apply_patterns(result)
     _apply_patterns_eval(result, env_in.copy())
     _apply_alias_deep(result, env_in.copy())
+    result = _resolve_undefined(result.copy(), known.copy())
     if result.kind == K_STRUCT:
         # Closedness boundary must include fields an if-comprehension
         # would contribute when its guard resolves (fulleval/042):
