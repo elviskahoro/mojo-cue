@@ -569,6 +569,24 @@ def _reeval_src_with_prev(
     return l_ref.copy()
 
 
+def _prefer_concrete(plain: Value, reval: Value) raises -> Value:
+    # Prev-seeded re-evaluation must not clobber a concrete field that
+    # plain unification already produced (e.g. RHS #test.out literal
+    # overriding an LHS field computed from a now-stale scalar).
+    var p = plain.copy()
+    var r = reval.copy()
+    if r.kind == K_BOTTOM and p.kind != K_BOTTOM:
+        return p.copy()
+    if p.kind == K_STRUCT and r.kind == K_STRUCT:
+        var out = r.copy()
+        for nm in p.names:
+            if nm in out.vals:
+                var merged = _prefer_concrete(p.vals[nm].copy(), out.vals[nm].copy())
+                struct_set(out, nm, merged.copy())
+        return out.copy()
+    return r.copy()
+
+
 def _self_from_env(env: Env) raises -> Value:
     var i = len(env) - 1
     while i >= 0:
@@ -1559,9 +1577,36 @@ def _scalar_of_env(v_in: Value, env: Env) raises -> Value:
                 rv = flat.copy()
             acc = unify(acc.copy(), rv.copy())
             have = True
-        if have:
+        if have and acc.kind != K_KIND and acc.kind != K_TOP and acc.kind != K_STRUCT:
             return acc.copy()
-    return _scalar_of(v.copy())
+        if have:
+            var acc0e = acc.copy()
+            var fb0 = _scalar_seed_fallback(acc0e.copy(), env.copy())
+            return fb0.copy()
+    var acc0 = _scalar_of(v.copy())
+    return _scalar_seed_fallback(acc0.copy(), env.copy())
+
+
+def _scalar_seed_fallback(acc0: Value, env: Env) raises -> Value:
+    if acc0.kind == K_KIND or acc0.kind == K_TOP or acc0.kind == K_STRUCT:
+        # A snapshot struct (e.g. `let R = self` bound before the scalar
+        # conjunct landed) still reads its scalar from the prev-seed or
+        # conjunct value in scope (Go: self is the unified vertex).
+        var seed_keys = List[String]()
+        seed_keys.append("__cue_prev__")
+        seed_keys.append("__cue_conjunct__")
+        for seed_key in seed_keys:
+            var pv9 = lookup(seed_key.copy(), env.copy())
+            if pv9.kind == K_STRUCT:
+                var ps9 = _scalar_of(pv9.copy())
+                if (
+                    ps9.kind != K_KIND
+                    and ps9.kind != K_TOP
+                    and ps9.kind != K_BOTTOM
+                    and ps9.kind != K_STRUCT
+                ):
+                    return ps9.copy()
+    return acc0.copy()
 
 
 def _scalar_field_shell_only(st: Value) raises -> Bool:
@@ -1678,16 +1723,35 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
             var esc_id = Dict[String, Value]()
             esc_id["__cue_conjunct__"] = r_ref.copy()
             esc_id["__cue_conjunct_patch__"] = v_bool(True)
-            var l_ref = eval_expr(
-                hit_ref.src_exprs[0].copy(),
-                _env_with(env.copy(), esc_id.copy()),
-            )
+            var env_id = _env_with(env.copy(), esc_id.copy())
+            var l_ref = eval_expr(hit_ref.src_exprs[0].copy(), env_id.copy())
+            var r_scalar = _scalar_of(r_ref.copy())
+            if (
+                r_scalar.kind != K_STRUCT
+                and r_scalar.kind != K_LIST
+                and r_scalar.kind != K_DISJ
+                and r_scalar.kind != K_KIND
+                and r_scalar.kind != K_TOP
+                and r_scalar.kind != K_BOTTOM
+            ):
+                var hint_id = unify(hit_ref.copy(), r_ref.copy())
+                if hint_id.kind == K_STRUCT:
+                    l_ref = _reeval_src_with_prev(
+                        hit_ref.src_exprs[0].copy(),
+                        hit_ref.copy(),
+                        env_id.copy(),
+                        hint_id.copy(),
+                        e.children[0].sval.copy(),
+                    )
             var chk = _def_rhs_field_check(
                 e.children[0].sval.copy(), hit_ref.copy(), r_ref.copy()
             )
             if chk.kind == K_BOTTOM:
                 return chk.copy()
-            return unify(l_ref.copy(), r_ref.copy())
+            return _prefer_concrete(
+                unify(hit_ref.copy(), r_ref.copy()),
+                unify(l_ref.copy(), r_ref.copy()),
+            )
     if op == "&" and e.children[0].kind == E_IDENT:
         var rs0 = eval_expr(e.children[1].copy(), env.copy())
         if _is_error_scalar(rs0.copy()):
@@ -1746,6 +1810,63 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
             l0 = _scalar_wrap_inner(l0.copy())
         if _is_error_scalar(l0.copy()) and r0.kind == K_STRUCT:
             r0 = _scalar_wrap_inner(r0.copy())
+        if op == "&":
+            # Struct with a scalar embed conjunct unified with a scalar:
+            # re-evaluate the struct source with self seeded by the
+            # unified scalar (Go: self is the unified vertex).
+            var sides = List[Value]()
+            sides.append(l0.copy())
+            sides.append(r0.copy())
+            for si9 in range(2):
+                var sv9 = sides[si9].copy()
+                var ov9 = sides[1 - si9].copy()
+                if (
+                    sv9.kind == K_STRUCT
+                    and len(sv9.src_exprs) > 0
+                    and len(sv9.embed_vals) >= 1
+                    and ov9.kind != K_STRUCT
+                    and ov9.kind != K_LIST
+                    and ov9.kind != K_DISJ
+                    and ov9.kind != K_BOTTOM
+                ):
+                    var hint9 = sv9.copy()
+                    var emb9 = unify(sv9.embed_vals[0].copy(), ov9.copy())
+                    if emb9.kind != K_BOTTOM:
+                        hint9.embed_vals[0] = emb9.copy()
+                        var reval9 = _reeval_src_with_prev(
+                            sv9.src_exprs[0].copy(),
+                            sv9.copy(),
+                            env.copy(),
+                            hint9.copy(),
+                            String(""),
+                        )
+                        return _prefer_concrete(
+                            unify(sv9.copy(), ov9.copy()),
+                            unify(reval9.copy(), ov9.copy()),
+                        )
+                var ov_scalar = _scalar_of(ov9.copy()) if ov9.kind == K_STRUCT else v_top()
+                if (
+                    sv9.kind == K_STRUCT
+                    and len(sv9.src_exprs) > 0
+                    and ov9.kind == K_STRUCT
+                    and ov_scalar.kind != K_STRUCT
+                    and ov_scalar.kind != K_KIND
+                    and ov_scalar.kind != K_TOP
+                    and ov_scalar.kind != K_BOTTOM
+                ):
+                    var hint10 = unify(sv9.copy(), ov9.copy())
+                    if hint10.kind == K_STRUCT:
+                        var reval10 = _reeval_src_with_prev(
+                            sv9.src_exprs[0].copy(),
+                            sv9.copy(),
+                            env.copy(),
+                            hint10.copy(),
+                            String(""),
+                        )
+                        return _prefer_concrete(
+                            unify(sv9.copy(), ov9.copy()),
+                            unify(reval10.copy(), ov9.copy()),
+                        )
         return unify(l0.copy(), r0.copy())
     var l = eval_expr(e.children[0].copy(), env.copy())
     var r = eval_expr(e.children[1].copy(), env.copy())

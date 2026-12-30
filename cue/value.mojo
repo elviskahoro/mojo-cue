@@ -1426,6 +1426,13 @@ def _loose_eq(a: Value, b: Value) raises -> Bool:
 
 
 def _validator_detail(fname: String, other: Value) raises -> String:
+    if fname == "regexp.Valid":
+        if other.kind != K_STRING:
+            return "not a string"
+        var rev2 = Regex(other.s.copy())
+        if rev2.error.byte_length() == 0:
+            return String("")
+        return "invalid regex: " + rev2.error.copy()
     # Empty string: satisfied. "__nv__": not a validator name.
     if (
         other.kind == K_BOUND
@@ -1726,22 +1733,38 @@ def _is_temporal_bottom(v: Value) -> Bool:
     # Unifying with a concrete conjunct keeps the concrete side; if the
     # reference never resolves, the fixpoint leaves a temporal bottom in
     # the referencing field itself (never unified away there).
+    var err_t = v.err.copy()
+    while String(err_t[byte=0:7]) == "field '" and err_t.byte_length() > 7:
+        var colon_at = -1
+        for ci_t in range(err_t.byte_length() - 1):
+            if String(err_t[byte = ci_t : ci_t + 3]) == "': ":
+                colon_at = ci_t + 3
+                break
+        if colon_at < 0:
+            break
+        err_t = String(err_t[byte = colon_at : err_t.byte_length()]).copy()
+    var p4 = "non-concrete value"
+    if (
+        err_t.byte_length() > p4.byte_length()
+        and String(err_t[byte = 0 : p4.byte_length()]) == p4
+    ):
+        return True
     var p1 = "undefined identifier: "
     var p2 = "cycle with field: "
     var p3 = "cannot reference optional field: "
     if (
-        v.err.byte_length() > p1.byte_length()
-        and String(v.err[byte = 0 : p1.byte_length()]) == p1
+        err_t.byte_length() > p1.byte_length()
+        and String(err_t[byte = 0 : p1.byte_length()]) == p1
     ):
         return True
     if (
-        v.err.byte_length() > p2.byte_length()
-        and String(v.err[byte = 0 : p2.byte_length()]) == p2
+        err_t.byte_length() > p2.byte_length()
+        and String(err_t[byte = 0 : p2.byte_length()]) == p2
     ):
         return True
     if (
-        v.err.byte_length() > p3.byte_length()
-        and String(v.err[byte = 0 : p3.byte_length()]) == p3
+        err_t.byte_length() > p3.byte_length()
+        and String(err_t[byte = 0 : p3.byte_length()]) == p3
     ):
         return True
     return False
@@ -2494,6 +2517,24 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
             return a.copy()
         if a.kind == K_NULL:
             return a.copy()
+    # Struct with a scalar embed conjunct unified with a scalar: the
+    # scalar becomes the embed conjunct (Go vertex with both conjuncts).
+    if a.kind == K_STRUCT and len(a.embed_vals) >= 1 and b.kind != K_STRUCT and b.kind != K_LIST and b.kind != K_DISJ:
+        var ea = a.embed_vals[0].copy()
+        if ea.kind != K_STRUCT and ea.kind != K_LIST and ea.kind != K_DISJ:
+            var ue = unify(ea.copy(), b.copy())
+            if ue.kind != K_BOTTOM:
+                var merged_s = a.copy()
+                merged_s.embed_vals[0] = ue.copy()
+                return merged_s.copy()
+    if b.kind == K_STRUCT and len(b.embed_vals) >= 1 and a.kind != K_STRUCT and a.kind != K_LIST and a.kind != K_DISJ:
+        var eb = b.embed_vals[0].copy()
+        if eb.kind != K_STRUCT and eb.kind != K_LIST and eb.kind != K_DISJ:
+            var ue2 = unify(a.copy(), eb.copy())
+            if ue2.kind != K_BOTTOM:
+                var merged_s2 = b.copy()
+                merged_s2.embed_vals[0] = ue2.copy()
+                return merged_s2.copy()
     if a.kind == K_STRUCT or b.kind == K_STRUCT:
         # Go renders the struct value compactly and first.
         var first = a.copy()

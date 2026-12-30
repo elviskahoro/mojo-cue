@@ -20,6 +20,7 @@ from .value import (
     v_user_bottom,
 )
 from .value import struct_has, struct_get, to_cue, kind_name, set_tail, tail_value
+from .value import is_hidden_name
 from .regex import Regex
 from .json import parse_json
 
@@ -189,6 +190,22 @@ def _regexp_pkg() -> Value:
     f.append("regexp.FindStringSubmatch")
     n.append("FindString")
     f.append("regexp.FindString")
+    n.append("Find")
+    f.append("regexp.Find")
+    n.append("FindSubmatch")
+    f.append("regexp.FindSubmatch")
+    n.append("FindAll")
+    f.append("regexp.FindAll")
+    n.append("FindAllSubmatch")
+    f.append("regexp.FindAllSubmatch")
+    n.append("FindAllNamedSubmatch")
+    f.append("regexp.FindAllNamedSubmatch")
+    n.append("ReplaceAll")
+    f.append("regexp.ReplaceAll")
+    n.append("ReplaceAllLiteral")
+    f.append("regexp.ReplaceAllLiteral")
+    n.append("Valid")
+    f.append("regexp.Valid")
     return _pkg(n.copy(), f.copy())
 
 
@@ -703,10 +720,16 @@ def _yaml_block(v: Value, indent: String) raises -> String:
                 out += indent + "- " + _yaml_scalar(iv.copy()) + "\n"
         return out.copy()
     if v.kind == K_STRUCT:
-        if len(v.names) == 0:
+        var visible = 0
+        for nm0 in v.names:
+            if not is_hidden_name(nm0.copy()):
+                visible += 1
+        if visible == 0:
             return indent + "{}\n"
         var out2 = String("")
         for nm in v.names:
+            if is_hidden_name(nm.copy()):
+                continue
             var fv = v.vals[nm].copy()
             if fv.kind == K_LIST or fv.kind == K_STRUCT:
                 out2 += indent + nm + ":\n" + _yaml_block(fv.copy(), indent + "  ")
@@ -1378,6 +1401,139 @@ def _eval_stdlib_inner(name: String, args: List[Value]) raises -> Value:
         if re.error.byte_length() > 0:
             return v_bottom("invalid regex: " + re.error.copy())
         return v_bool(re.search(s.copy()))
+    if name == "regexp.Valid":
+        var patv = _sarg(args.copy(), 0, name.copy())
+        if len(args) == 1:
+            var rev = Regex(patv.copy())
+            return v_bool(rev.error.byte_length() == 0)
+        return v_func("regexp.Valid")
+    if name == "regexp.FindAll" or name == "regexp.FindAllSubmatch" or name == "regexp.FindAllNamedSubmatch":
+        var pat5 = _sarg(args.copy(), 0, name.copy())
+        var s5 = _sarg(args.copy(), 1, name.copy())
+        var n5 = _iarg(args.copy(), 2, name.copy())
+        var re5 = Regex(pat5.copy())
+        if re5.error.byte_length() > 0:
+            return v_bottom("invalid regex: " + re5.error.copy())
+        var all5 = List[Value]()
+        var pos5 = 0
+        while pos5 <= s5.byte_length():
+            if n5 >= 0 and len(all5) >= n5:
+                break
+            var sub5 = String(s5[byte=pos5 : s5.byte_length()])
+            var caps5 = re5.search_caps(sub5.copy())
+            if len(caps5) == 0:
+                break
+            var a5 = pos5 + caps5[0]
+            var b5 = pos5 + caps5[1]
+            if name == "regexp.FindAll":
+                all5.append(v_string(String(s5[byte=a5:b5])))
+            elif name == "regexp.FindAllSubmatch":
+                var row5 = List[Value]()
+                for gi5 in range(len(caps5) // 2):
+                    var ga5 = caps5[2 * gi5]
+                    var gb5 = caps5[2 * gi5 + 1]
+                    if ga5 < 0 or gb5 < 0:
+                        row5.append(v_string(String()))
+                    else:
+                        row5.append(
+                            v_string(String(s5[byte = pos5 + ga5 : pos5 + gb5]))
+                        )
+                all5.append(v_list(row5.copy()))
+            else:
+                var st5 = v_struct()
+                for gi6 in range(1, len(re5.group_names)):
+                    var nm6 = re5.group_names[gi6].copy()
+                    if nm6.byte_length() == 0:
+                        continue
+                    var ga6 = caps5[2 * gi6]
+                    var gb6 = caps5[2 * gi6 + 1]
+                    if ga6 < 0 or gb6 < 0:
+                        struct_set(st5, nm6.copy(), v_string(String()))
+                    else:
+                        struct_set(
+                            st5,
+                            nm6.copy(),
+                            v_string(
+                                String(s5[byte = pos5 + ga6 : pos5 + gb6])
+                            ),
+                        )
+                all5.append(st5.copy())
+            if b5 > a5:
+                pos5 = b5
+            else:
+                pos5 = b5 + 1
+                while pos5 < s5.byte_length() and (
+                    Int(s5.as_bytes()[pos5]) & 0xC0
+                ) == 0x80:
+                    pos5 += 1
+        return v_list(all5.copy())
+    if name == "regexp.ReplaceAll" or name == "regexp.ReplaceAllLiteral":
+        var pat6 = _sarg(args.copy(), 0, name.copy())
+        var s6 = _sarg(args.copy(), 1, name.copy())
+        var repl6 = _sarg(args.copy(), 2, name.copy())
+        var re6 = Regex(pat6.copy())
+        if re6.error.byte_length() > 0:
+            return v_bottom("invalid regex: " + re6.error.copy())
+        var out6 = String("")
+        var pos6 = 0
+        while pos6 <= s6.byte_length():
+            var sub6 = String(s6[byte=pos6 : s6.byte_length()])
+            var caps6 = re6.search_caps(sub6.copy())
+            if len(caps6) == 0:
+                out6 += String(s6[byte=pos6 : s6.byte_length()])
+                break
+            var a6 = pos6 + caps6[0]
+            var b6 = pos6 + caps6[1]
+            out6 += String(s6[byte=pos6:a6])
+            if name == "regexp.ReplaceAllLiteral":
+                out6 += repl6.copy()
+            else:
+                var ri6 = 0
+                while ri6 < repl6.byte_length():
+                    var ch6 = String(repl6[byte=ri6 : ri6 + 1])
+                    if ch6 == "$" and ri6 + 1 < repl6.byte_length():
+                        var nx6 = String(repl6[byte = ri6 + 1 : ri6 + 2])
+                        if nx6 == "$":
+                            out6 += "$"
+                            ri6 += 2
+                            continue
+                        var gnum6 = -1
+                        var adv6 = 2
+                        if nx6 == "{":
+                            var close6 = ri6 + 2
+                            var num6 = String("")
+                            while close6 < repl6.byte_length() and String(
+                                repl6[byte=close6 : close6 + 1]
+                            ) != "}":
+                                num6 += String(repl6[byte=close6 : close6 + 1])
+                                close6 += 1
+                            if close6 < repl6.byte_length():
+                                gnum6 = Int(num6.copy()) if num6.byte_length() > 0 else -1
+                                adv6 = close6 - ri6 + 1
+                        elif nx6 >= "0" and nx6 <= "9":
+                            gnum6 = Int(nx6.copy())
+                        if gnum6 >= 0 and 2 * gnum6 + 1 < len(caps6):
+                            var ga7 = caps6[2 * gnum6]
+                            var gb7 = caps6[2 * gnum6 + 1]
+                            if ga7 >= 0 and gb7 >= 0:
+                                out6 += String(
+                                    s6[byte = pos6 + ga7 : pos6 + gb7]
+                                )
+                            ri6 += adv6
+                            continue
+                    out6 += ch6
+                    ri6 += 1
+            if b6 > a6:
+                pos6 = b6
+            else:
+                if b6 < s6.byte_length():
+                    out6 += String(s6[byte=b6 : b6 + 1])
+                pos6 = b6 + 1
+                while pos6 < s6.byte_length() and (
+                    Int(s6.as_bytes()[pos6]) & 0xC0
+                ) == 0x80:
+                    pos6 += 1
+        return v_string(out6.copy())
     if name == "regexp.FindNamedSubmatch":
         var pat2 = _sarg(args.copy(), 0, name.copy())
         var s2 = _sarg(args.copy(), 1, name.copy())
@@ -1399,7 +1555,7 @@ def _eval_stdlib_inner(name: String, args: List[Value]) raises -> Value:
             else:
                 struct_set(out2, nm2.copy(), v_string(String(s2[byte=a2:b2])))
         return out2.copy()
-    if name == "regexp.FindStringSubmatch":
+    if name == "regexp.FindStringSubmatch" or name == "regexp.FindSubmatch":
         var pat3 = _sarg(args.copy(), 0, name.copy())
         var s3 = _sarg(args.copy(), 1, name.copy())
         var re3 = Regex(pat3.copy())
@@ -1417,7 +1573,7 @@ def _eval_stdlib_inner(name: String, args: List[Value]) raises -> Value:
             else:
                 items3.append(v_string(String(s3[byte=a3:b3])))
         return v_list(items3.copy())
-    if name == "regexp.FindString":
+    if name == "regexp.FindString" or name == "regexp.Find":
         var pat4 = _sarg(args.copy(), 0, name.copy())
         var s4 = _sarg(args.copy(), 1, name.copy())
         var re4 = Regex(pat4.copy())

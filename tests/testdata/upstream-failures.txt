@@ -43,7 +43,6 @@ eval/closedness_old.txtar
 eval/counters.txtar
 eval/disjunctioncross.txtar
 eval/embed.txtar
-eval/issue2146.txtar
 eval/issue2337.txtar
 eval/issue3301.txtar
 eval/issue3330.txtar
@@ -51,7 +50,6 @@ eval/issue3709.txtar
 eval/issue3787.txtar
 eval/issue599.txtar
 eval/notify.txtar
-export/issue2119.txtar
 fulleval/008_nested_templates_in_one_field.txtar
 fulleval/020_complex_interaction_of_groundness.txtar
 fulleval/021_complex_groundness_2.txtar
