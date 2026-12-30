@@ -938,7 +938,18 @@ def _is_kind_name(name: String) -> Bool:
     return False
 
 
+def _env_bump_eval_depth(env: Env) raises -> Env:
+    var d = _env_int(env.copy(), "__eval_depth__", 0)
+    var layer = Dict[String, Value]()
+    layer["__eval_depth__"] = v_int(d + 1)
+    return _env_with(env.copy(), layer.copy())
+
+
 def eval_expr(e: Expr, env: Env) raises -> Value:
+    var depth0 = _env_int(env.copy(), "__eval_depth__", 0)
+    if depth0 >= 512:
+        return v_bottom("structural cycle detected")
+    var env_e = _env_bump_eval_depth(env.copy())
     if e.kind == E_INT:
         return v_int(e.ival)
     if e.kind == E_FLOAT:
@@ -948,7 +959,7 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
     if e.kind == E_BYTES:
         return v_bytes(e.sval)
     if e.kind == E_BOUND:
-        var operand = eval_expr(e.children[0].copy(), env.copy())
+        var operand = eval_expr(e.children[0].copy(), env_e.copy())
         if operand.kind == K_BOTTOM:
             return operand.copy()
         operand = _cmp_operand(operand.copy())
@@ -978,7 +989,7 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
     if e.kind == E_INTERP:
         var out_s = String("")
         for part in e.children:
-            var pv = _scalar_of(eval_expr(part.copy(), env.copy()))
+            var pv = _scalar_of(eval_expr(part.copy(), env_e.copy()))
             if (
                 pv.kind == K_STRUCT
                 and len(pv.embed_exprs) > 0
@@ -986,7 +997,7 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
             ):
                 var sc9 = _struct_scope(pv.copy(), Dict[String, Value]())
                 var pv9 = eval_expr(
-                    pv.embed_exprs[0].copy(), _env_with(env.copy(), sc9.copy())
+                    pv.embed_exprs[0].copy(), _env_with(env_e.copy(), sc9.copy())
                 )
                 if pv9.kind != K_STRUCT:
                     pv = pv9.copy()
@@ -1034,27 +1045,28 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
     if e.kind == E_BOTTOMLIT:
         return v_bottom("explicit error (_|_ literal) in source")
     if e.kind == E_IDENT:
-        var rf0 = _cycle_rf(env.copy())
-        var hit = lookup(e.sval, env)
+        var rf0 = _cycle_rf(env_e.copy())
+        var hit = lookup(e.sval, env_e)
         if (
             rf0.byte_length() > 0
             and e.sval != rf0
-            and _sibling_conjunct_count(e.sval.copy(), env.copy()) > 0
-            and _mutual_ref_paired(rf0.copy(), e.sval.copy(), env.copy())
+            and _sibling_conjunct_count(e.sval.copy(), env_e.copy()) > 0
+            and _mutual_ref_paired(rf0.copy(), e.sval.copy(), env_e.copy())
         ):
-            if e.sval == _cycle_rp(env.copy()):
+            if e.sval == _cycle_rp(env_e.copy()):
                 return v_bottom("cycle with field: " + e.sval.copy())
             var alt0 = _delayed_conjunct_scalar(
-                e.sval.copy(), rf0.copy(), env.copy()
+                e.sval.copy(), rf0.copy(), env_e.copy()
             )
             if alt0.kind != K_TOP:
                 return alt0.copy()
-            if hit.kind == K_TOP or _is_temporal_bottom(hit.copy()):
-                return _eval_sibling_conjuncts(e.sval.copy(), env.copy())
+            var reeval_depth = _env_int(env_e.copy(), "__eval_depth__", 0)
+            if (hit.kind == K_TOP or _is_temporal_bottom(hit.copy())) and reeval_depth < 64:
+                return _eval_sibling_conjuncts(e.sval.copy(), env_e.copy())
         if hit.kind == K_STRUCT and len(hit.src_exprs) > 0:
             var has_prev = False
             var prev_field = String("")
-            for sc0 in env:
+            for sc0 in env_e:
                 if "__cue_prev__" in sc0:
                     has_prev = True
                     if "__cue_prev_field__" in sc0:
@@ -1068,8 +1080,8 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
                     and String(e.sval[byte=0:1]) == "#"
                 )
             ):
-                return eval_expr(hit.src_exprs[0].copy(), env.copy())
-        return _resolve_ident_lookup(hit.copy(), e.sval.copy(), env.copy())
+                return eval_expr(hit.src_exprs[0].copy(), env_e.copy())
+        return _resolve_ident_lookup(hit.copy(), e.sval.copy(), env_e.copy())
     if e.kind == E_LIST:
         var items = List[Value]()
         var open_list = False
@@ -1078,42 +1090,42 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
             if el.kind == E_ELLIPSIS:
                 if el.children[0].kind != E_BOTTOMLIT:
                     open_list = True
-                    tail_val = eval_expr(el.children[0].copy(), env.copy())
+                    tail_val = eval_expr(el.children[0].copy(), env_e.copy())
                 break
             if el.kind == E_COMP:
                 var cv2 = _eval_comp_all(
-                    el.fields.copy(), el.children[0].copy(), env.copy()
+                    el.fields.copy(), el.children[0].copy(), env_e.copy()
                 )
                 if cv2.kind == K_BOTTOM:
                     return cv2.copy()
                 for ci2 in cv2.items:
                     items.append(ci2.copy())
                 continue
-            items.append(eval_expr(el.copy(), env.copy()))
+            items.append(eval_expr(el.copy(), env_e.copy()))
         var lst = v_list(items)
         if open_list:
             lst.open_tail = True
             set_tail(lst, tail_val.copy())
         return lst.copy()
     if e.kind == E_COMP:
-        return _eval_comp_all(e.fields.copy(), e.children[0].copy(), env.copy())
+        return _eval_comp_all(e.fields.copy(), e.children[0].copy(), env_e.copy())
     if e.kind == E_ALIAS:
-        return eval_expr(e.children[0].copy(), env.copy())
+        return eval_expr(e.children[0].copy(), env_e.copy())
     if e.kind == E_STRUCT:
-        var sv9 = _collapse_error_struct(eval_struct(e.fields.copy(), env.copy()))
+        var sv9 = _collapse_error_struct(eval_struct(e.fields.copy(), env_e.copy()))
         if sv9.kind == K_STRUCT and len(sv9.src_exprs) == 0:
             sv9.src_exprs.append(e.copy())
         return sv9.copy()
     if e.kind == E_DEFAULT:
-        var v = eval_expr(e.children[0].copy(), env.copy())
+        var v = eval_expr(e.children[0].copy(), env_e.copy())
         v.is_default = True
         return v.copy()
     if e.kind == E_UNARY:
-        return _eval_unary(e, env.copy())
+        return _eval_unary(e, env_e.copy())
     if e.kind == E_BINARY:
-        return _eval_binary(e, env.copy())
+        return _eval_binary(e, env_e.copy())
     if e.kind == E_SELECT:
-        var base = eval_expr(e.children[0].copy(), env.copy())
+        var base = eval_expr(e.children[0].copy(), env_e.copy())
         if base.kind == K_TOP:
             return v_bottom(
                 _expr_text(e.copy()) + " undefined as top is incomplete (type _)"
@@ -1131,8 +1143,8 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
             root_e = root_e.children[0].copy()
         return _select(base, e.sval, root_e.kind == E_STRUCT)
     if e.kind == E_INDEX:
-        var base = eval_expr(e.children[0].copy(), env.copy())
-        var idx = _scalar_of(eval_expr(e.children[1].copy(), env.copy()))
+        var base = eval_expr(e.children[0].copy(), env_e.copy())
+        var idx = _scalar_of(eval_expr(e.children[1].copy(), env_e.copy()))
         if idx.kind == K_TOP:
             return v_bottom(
                 "invalid index "
@@ -1162,7 +1174,7 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
             )
         return ires.copy()
     if e.kind == E_CALL:
-        return _eval_call(e, env.copy())
+        return _eval_call(e, env_e.copy())
     return v_bottom("unsupported expression kind " + String(e.kind))
 
 
