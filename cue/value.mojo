@@ -56,6 +56,7 @@ struct Value(Copyable, Movable):
     var embed_exprs: List[Expr]  # embedded scalar exprs, re-evaled per fixpoint
     var closed_names: List[String]  # fields allowed by closed embeds (origins)
     var src_exprs: List[Expr]  # struct-literal exprs producing this value
+    var gated_srcs: List[Expr]  # both-sides sources from struct unify; gated re-eval only
 
     def __init__(out self, kind: Int):
         self.kind = kind
@@ -90,6 +91,7 @@ struct Value(Copyable, Movable):
         self.embed_exprs = List[Expr]()
         self.closed_names = List[String]()
         self.src_exprs = List[Expr]()
+        self.gated_srcs = List[Expr]()
 
     # --- cue-py Value API mirror ---
     def unify(self, other: Value) raises -> Value:
@@ -1923,6 +1925,28 @@ def _unify_structs(a: Value, b: Value, partial: Bool = False) raises -> Value:
         out.vals = kept_v.copy()
         out.optional = kept_o.copy()
         out.present_fields = kept_p.copy()
+    # Src propagation: one-sided sources stay in src_exprs (existing
+    # ident-path behavior). When both conjuncts carry sources, keep
+    # them in gated_srcs for gated re-evaluation only: putting them in
+    # src_exprs breaks the ident re-eval path (issue436, closeall),
+    # which blindly re-evaluates src_exprs[0].
+    if len(a.src_exprs) > 0 and len(b.src_exprs) == 0:
+        out.src_exprs = a.src_exprs.copy()
+    elif len(b.src_exprs) > 0 and len(a.src_exprs) == 0:
+        out.src_exprs = b.src_exprs.copy()
+    elif len(a.src_exprs) > 0 and len(b.src_exprs) > 0:
+        for se_a in a.src_exprs:
+            if len(out.gated_srcs) < 4:
+                out.gated_srcs.append(se_a.copy())
+        for se_b in b.src_exprs:
+            if len(out.gated_srcs) < 4:
+                out.gated_srcs.append(se_b.copy())
+    for se_g in a.gated_srcs:
+        if len(out.gated_srcs) < 4:
+            out.gated_srcs.append(se_g.copy())
+    for se_g2 in b.gated_srcs:
+        if len(out.gated_srcs) < 4:
+            out.gated_srcs.append(se_g2.copy())
     return out.copy()
 
 

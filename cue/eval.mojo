@@ -598,6 +598,19 @@ def _reeval_src_with_prev(
     return l_ref.copy()
 
 
+def _temporal_bottom_count(v: Value) raises -> Int:
+    var n = 0
+    if v.kind == K_BOTTOM:
+        return 1 if _is_temporal_bottom(v.copy()) else 0
+    if v.kind == K_STRUCT:
+        for nm in v.names:
+            n += _temporal_bottom_count(v.vals[nm].copy())
+    elif v.kind == K_LIST or v.kind == K_DISJ:
+        for it in v.items:
+            n += _temporal_bottom_count(it.copy())
+    return n
+
+
 def _bottom_field_count(v: Value) raises -> Int:
     var n = 0
     if v.kind == K_BOTTOM:
@@ -1818,6 +1831,8 @@ def _gated_reval_pair(sv: Value, ov: Value, env: Env) raises -> Value:
     var best = plain.copy()
     var seen_src = List[String]()
     var cand_srcs = sv.src_exprs.copy()
+    for ge in sv.gated_srcs:
+        cand_srcs.append(ge.copy())
     for pe in sv.pat_exprs:
         cand_srcs.append(pe.copy())
     for src_e in cand_srcs:
@@ -2066,9 +2081,11 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
             var env_dj = _env_with(env.copy(), esc_dj.copy())
             var any_reval = False
             for arm9 in disj_side.items:
-                if arm9.kind == K_STRUCT and len(arm9.src_exprs) > 0:
+                if arm9.kind == K_STRUCT and (len(arm9.src_exprs) > 0 or len(arm9.gated_srcs) > 0):
                     var best_arm = arm9.copy()
                     var best_arm_srcs = arm9.src_exprs.copy()
+                    for ge9 in arm9.gated_srcs:
+                        best_arm_srcs.append(ge9.copy())
                     for pe9 in arm9.pat_exprs:
                         best_arm_srcs.append(pe9.copy())
                     var seen9 = List[String]()
@@ -2113,7 +2130,11 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
             var ov11 = pair_sides[1 - si11].copy()
             if (
                 sv11.kind == K_STRUCT
-                and (len(sv11.src_exprs) > 0 or len(sv11.pat_exprs) > 0)
+                and (
+                    len(sv11.src_exprs) > 0
+                    or len(sv11.gated_srcs) > 0
+                    or len(sv11.pat_exprs) > 0
+                )
                 and ov11.kind == K_STRUCT
             ):
                 var plain11 = unify(sv11.copy(), ov11.copy())
@@ -3998,6 +4019,7 @@ def _copy_struct_fields(mut dest: Value, src: Value):
     dest.pat_a1 = src.pat_a1.copy()
     dest.pat_a2 = src.pat_a2.copy()
     dest.src_exprs = src.src_exprs.copy()
+    dest.gated_srcs = src.gated_srcs.copy()
 
 
 def _set_field(mut st: Value, name: String, val: Value, env: Env) raises -> Bool:
@@ -4815,7 +4837,16 @@ def _refresh_ident_conjunct_fields(mut st: Value, fields: List[Field], env: Env)
             f.value.children[0].sval.copy(),
         )
         var u = unify(l_ref.copy(), r_ref.copy())
-        st.vals[f.name] = u.copy()
+        # Refresh is a re-specialization heuristic: never overwrite a
+        # value with one carrying more temporal bottoms (fulleval/021:
+        # main evaluation already produced s="ac" via gated re-eval;
+        # the refresh re-eval seeded from the outer hint loses it to a
+        # temporal bottom). Permanent bottoms (field not allowed from
+        # closedness) must still replace (definitions/selectclosed).
+        if _temporal_bottom_count(u.copy()) <= _temporal_bottom_count(
+            st.vals[f.name].copy()
+        ):
+            st.vals[f.name] = u.copy()
 
 
 
