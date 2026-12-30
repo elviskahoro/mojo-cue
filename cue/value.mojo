@@ -1566,6 +1566,38 @@ def _closed_allows(st: Value, name: String) -> Bool:
     return any_match
 
 
+
+def _contains_permanent_bottom(v0: Value) raises -> Bool:
+    var acc = List[String]()
+    _collect_permanent_errs(v0.copy(), acc)
+    return len(acc) > 0
+
+
+def _collect_permanent_errs(v0: Value, mut acc: List[String]) raises:
+    var stack = List[Value]()
+    stack.append(v0.copy())
+    var steps = 0
+    while len(stack) > 0:
+        var cur = stack[len(stack) - 1].copy()
+        _ = stack.pop()
+        steps += 1
+        if steps > 4000:
+            return
+        if cur.kind == K_BOTTOM:
+            if not cur.user_err and not _is_temporal_bottom(cur.copy()):
+                if cur.err not in acc:
+                    acc.append(cur.err.copy())
+            continue
+        if cur.kind == K_STRUCT:
+            for nm in cur.names:
+                if nm in cur.optional:
+                    continue
+                stack.append(cur.vals[nm].copy())
+        elif cur.kind == K_LIST or cur.kind == K_DISJ:
+            for it9 in cur.items:
+                stack.append(it9.copy())
+
+
 def _unify_structs(a: Value, b: Value, partial: Bool = False) raises -> Value:
     var out = v_struct()
     out.closed = a.closed or b.closed
@@ -2792,6 +2824,35 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
             def_idx = def_b
         else:
             def_idx = -1
+        if len(results) > 0 and any_hard and not any_clean:
+            # Every surviving arm carries a permanent bottom (conflict,
+            # field-not-allowed): the disjunction is empty (Go).
+            var all_perm = True
+            for ri9 in range(len(results)):
+                if not _contains_permanent_bottom(results[ri9].copy()):
+                    all_perm = False
+                    break
+            if all_perm:
+                var perm_errs = pair_errs.copy()
+                for ri9 in range(len(results)):
+                    var acc9 = List[String]()
+                    _collect_permanent_errs(results[ri9].copy(), acc9)
+                    for e9 in acc9:
+                        if e9 not in perm_errs:
+                            perm_errs.append(e9.copy())
+                var joined9 = String("")
+                for pi9 in range(len(perm_errs)):
+                    if pi9 > 0:
+                        joined9 += "; "
+                    joined9 += perm_errs[pi9].copy()
+                var emsg9 = String("")
+                if len(perm_errs) > 1:
+                    emsg9 = String(len(perm_errs)) + " errors in empty disjunction"
+                elif len(perm_errs) == 1:
+                    emsg9 = String("empty disjunction")
+                else:
+                    emsg9 = String("empty disjunction")
+                return v_bottom(emsg9 + ": " + joined9.copy())
         if len(results) == 0:
             var use_errs = pair_errs.copy()
             if len(user_pair_errs) > 0:

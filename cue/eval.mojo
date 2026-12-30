@@ -441,7 +441,33 @@ def _field_unify(
     v = _materialize_value_deferred_errors(v.copy(), env_f.copy())
     p = _scalar_field_conjunct(p.copy(), env_f.copy(), v.copy(), name.copy())
     v = _scalar_field_conjunct(v.copy(), env_f.copy(), p.copy(), name.copy())
+    # A field-not-allowed bottom from a closed conjunct evaluated
+    # standalone (e.g. #empty & {n: 3}) lost its struct shape; when the
+    # other side is a disjunction, redistribute a fabricated struct
+    # carrying the bottom field so arms eliminate per Go vertex
+    # distribution (eval/issue3330 eliminated case).
+    if p.kind == K_DISJ and v.kind == K_BOTTOM and ": field not allowed" in v.err:
+        var fab = _fabricate_bottom_field_struct(v.err.copy())
+        if fab.kind == K_STRUCT:
+            return unify(p.copy(), fab.copy())
+    if v.kind == K_DISJ and p.kind == K_BOTTOM and ": field not allowed" in p.err:
+        var fab2 = _fabricate_bottom_field_struct(p.err.copy())
+        if fab2.kind == K_STRUCT:
+            return unify(fab2.copy(), v.copy())
     return unify(p.copy(), v.copy())
+
+
+def _fabricate_bottom_field_struct(err: String) -> Value:
+    var marker = String(": field not allowed")
+    var at = err.find(marker)
+    if at is None:
+        return v_top()
+    var fname = String(err[byte=0:at.value()])
+    if fname.byte_length() == 0 or fname.byte_length() > 64:
+        return v_top()
+    var st = v_struct()
+    struct_set(st, fname.copy(), v_bottom(fname.copy() + ": field not allowed"))
+    return st.copy()
 
 
 def _compact_self_in_error(st: Value) raises -> String:
@@ -4609,8 +4635,22 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
                     and psc2[kk].kind == K_STRUCT
                     and scope[kk].kind == K_STRUCT
                 ):
-                    var u0 = unify(psc2[kk].copy(), scope[kk].copy())
-                    psc2[kk] = u0.copy() if u0.kind != K_BOTTOM else scope[kk].copy()
+                    if (
+                        not scope[kk].closed
+                        and not scope[kk].deep_closed
+                        and (psc2[kk].closed or psc2[kk].deep_closed)
+                    ):
+                        # Fresh open value wins over closed prev for
+                        # reference scope: prev closedness (from a
+                        # deep-closed definition copy) must not make
+                        # sibling operands reject fields (issue3330
+                        # simplified: {n:3} & g with g: {}).
+                        psc2[kk] = scope[kk].copy()
+                    else:
+                        var u0 = unify(psc2[kk].copy(), scope[kk].copy())
+                        psc2[kk] = (
+                            u0.copy() if u0.kind != K_BOTTOM else scope[kk].copy()
+                        )
                 elif kk in psc2:
                     if kk.byte_length() > 0 and String(kk[byte=0:1]) == "[":
                         psc2[kk] = scope[kk].copy()
