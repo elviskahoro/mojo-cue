@@ -3147,6 +3147,19 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
             struct_set(st, "_", v_bottom("embedded predicate is false"))
             return True
         if val.kind == K_DISJ and st.kind == K_STRUCT:
+            var self_embed = (
+                f.value.kind == E_IDENT
+                and struct_has(st, f.value.sval.copy())
+            )
+            if self_embed:
+                var ud = unify(st.copy(), val.copy())
+                if ud.kind == K_STRUCT:
+                    var before_d = to_cue(st)
+                    _copy_struct_fields(st, ud)
+                    return to_cue(st) != before_d
+                if ud.kind == K_BOTTOM:
+                    struct_set(st, "_", ud.copy())
+                    return True
             st.embed_vals.append(val.copy())
             return True
         if st.kind == K_STRUCT and val.kind == K_LIST:

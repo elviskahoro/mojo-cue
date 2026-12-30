@@ -1558,6 +1558,36 @@ def collapse_scalar_embed(v_in: Value) -> Value:
     return v.copy()
 
 
+def _struct_disj_context(st: Value) -> Bool:
+    if st.kind != K_STRUCT:
+        return False
+    if len(st.names) > 0 or len(st.pat_labels) > 0:
+        return True
+    if len(st.embed_vals) > 0 or len(st.embed_exprs) > 0:
+        return True
+    return False
+
+
+def _filter_disj_kind_for_struct(alts: List[Value], ctx: Value) raises -> List[Value]:
+    # Go: a struct with fields/embeds discriminates a disjunction when
+    # exactly one alternative is a struct (disjunctions/embed.txtar).
+    if not _struct_disj_context(ctx.copy()):
+        return alts.copy()
+    var n_struct = 0
+    for alt in alts:
+        if alt.kind == K_STRUCT:
+            n_struct += 1
+    if n_struct != 1:
+        return alts.copy()
+    var out = List[Value]()
+    for alt in alts:
+        if alt.kind == K_BOTTOM or alt.kind == K_STRUCT:
+            out.append(alt.copy())
+    if len(out) == 0:
+        return alts.copy()
+    return out.copy()
+
+
 def _nodes_over(v: Value, budget: Int) raises -> Bool:
     var stack = List[Value]()
     stack.append(v.copy())
@@ -1790,6 +1820,10 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
             bo = b.items.copy()
         else:
             bo.append(b.copy())
+        if a.kind == K_DISJ and b.kind != K_DISJ:
+            ao = _filter_disj_kind_for_struct(ao.copy(), b.copy())
+        if b.kind == K_DISJ and a.kind != K_DISJ:
+            bo = _filter_disj_kind_for_struct(bo.copy(), a.copy())
         var results = List[Value]()
         var pair_errs = List[String]()
         var user_pair_errs = List[String]()
