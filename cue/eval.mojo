@@ -4333,6 +4333,33 @@ def _refresh_ident_conjunct_fields(mut st: Value, fields: List[Field], env: Env)
         st.vals[f.name] = u.copy()
 
 
+
+def _prefer_prev_concrete(prev: Value, next_v: Value) raises -> Value:
+    # Fixpoint monotonicity guard: a fresh rebuild must not regress a
+    # concrete scalar field to a bare kind from a later re-evaluation
+    # (oscillation between conjunct orders). Keep prev where next is
+    # only a kind and prev is concrete; recurse into structs.
+    var p = prev.copy()
+    var n = next_v.copy()
+    if n.kind == K_KIND and (
+        p.kind == K_STRING
+        or p.kind == K_BYTES
+        or p.kind == K_INT
+        or p.kind == K_FLOAT
+        or p.kind == K_BOOL
+        or p.kind == K_NULL
+    ):
+        return p.copy()
+    if p.kind == K_STRUCT and n.kind == K_STRUCT:
+        for nm in p.names:
+            if nm in n.vals:
+                var merged = _prefer_prev_concrete(
+                    p.vals[nm].copy(), n.vals[nm].copy()
+                )
+                struct_set(n, nm, merged.copy())
+    return n.copy()
+
+
 def eval_struct(fields: List[Field], env: Env) raises -> Value:
     # Fresh struct per iteration: a bottom produced by an early iteration
     # (e.g. a forward reference not yet in scope) must not stick via
@@ -4495,6 +4522,7 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
             st = next_st.copy()
             lets = next_lets.copy()
             break
+        next_st = _prefer_prev_concrete(st.copy(), next_st.copy())
         prev_nodes = _node_count(next_st.copy(), 1000000)
         var same_st = _fingerprint(next_st.copy()) == _fingerprint(st.copy())
         var same_lets = len(next_lets) == len(lets)
