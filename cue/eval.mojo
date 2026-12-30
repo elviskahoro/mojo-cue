@@ -3898,24 +3898,40 @@ def _has_patterns(v: Value, depth: Int = 0) raises -> Bool:
     return False
 
 
-def _apply_alias_deep(mut v: Value, env: Env, depth: Int = 0) raises:
+def _apply_alias_deep(
+    mut v: Value, env: Env, depth: Int = 0, shallow: Bool = False
+) raises:
     if depth > 8:
         return
     if v.kind == K_STRUCT:
         if len(v.pat_labels) > 0 and not _node_count_over(v.copy(), 48):
-            _apply_patterns_eval(v, env.copy())
+            _apply_patterns_eval(v, env.copy(), shallow)
         for nm in v.names:
             var child = v.vals[nm].copy()
-            _apply_alias_deep(child, env.copy(), depth + 1)
+            _apply_alias_deep(child, env.copy(), depth + 1, shallow)
             v.vals[nm] = child.copy()
     elif v.kind == K_LIST or v.kind == K_DISJ:
         for i in range(len(v.items)):
             var child2 = v.items[i].copy()
-            _apply_alias_deep(child2, env.copy(), depth + 1)
+            _apply_alias_deep(child2, env.copy(), depth + 1, shallow)
             v.items[i] = child2.copy()
 
 
-def _apply_patterns_eval(mut st: Value, env: Env) raises:
+def _pv_has_pat2(v: Value) raises -> Bool:
+    if v.kind != K_STRUCT:
+        return False
+    if len(v.pat_labels) > 0:
+        return True
+    for nm in v.names:
+        var cv = v.vals[nm].copy()
+        if cv.kind == K_STRUCT and len(cv.pat_labels) > 0:
+            return True
+    return False
+
+
+def _apply_patterns_eval(
+    mut st: Value, env: Env, skip_nested: Bool = False
+) raises:
     for pi in range(len(st.pat_labels)):
         var a1 = st.pat_a1[pi].copy()
         var a2 = st.pat_a2[pi].copy()
@@ -3940,6 +3956,8 @@ def _apply_patterns_eval(mut st: Value, env: Env) raises:
                 _prev_seed_scope(st.vals[nm].copy(), nm.copy()).copy(),
             )
             var pv = eval_expr(pexpr.copy(), env2.copy())
+            if skip_nested and pv.kind == K_STRUCT and _pv_has_pat2(pv.copy()):
+                continue
             var u = unify(st.vals[nm].copy(), pv.copy())
             if u.kind == K_STRUCT and len(pv.src_exprs) > 0:
                 u.src_exprs = pv.src_exprs.copy()
@@ -5013,7 +5031,7 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
         # a: b: c: ...) must be visible in scope snapshots during the
         # fixpoint, not only at the final result (fulleval/020).
         if iter_no >= 1 and iter_no <= 3 and _has_patterns(next_st.copy()):
-            _apply_alias_deep(next_st, local.copy())
+            _apply_alias_deep(next_st, local.copy(), 0, True)
         prev_nodes = _node_count(next_st.copy(), 1000000)
         var same_st = _fingerprint(next_st.copy()) == _fingerprint(st.copy())
         var same_lets = len(next_lets) == len(lets)
