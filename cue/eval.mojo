@@ -27,6 +27,7 @@ from .value import K_FUNC
 from .value import _scalar_of
 from .value import _is_temporal_bottom
 from .value import _is_conflict_bottom
+from .value import v_bigint, int_text, _bi_op
 from .value import _join
 from .value import _unify_structs
 from .value import _name_in
@@ -997,6 +998,8 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
         return v_bottom("structural cycle detected")
     var env_e = _env_bump_eval_depth(env.copy())
     if e.kind == E_INT:
+        if e.sval.byte_length() > 0:
+            return v_bigint(e.sval.copy())
         return v_int(e.ival)
     if e.kind == E_FLOAT:
         return v_float(e.fval)
@@ -1320,6 +1323,11 @@ def _eval_unary(e: Expr, env: Env) raises -> Value:
         return _cycle_wrap(x.copy(), env.copy())
     if op == "-":
         if x.kind == K_INT:
+            if x.s.byte_length() > 0:
+                var neg_text = int_text(x.copy())
+                if neg_text.byte_length() > 0 and String(neg_text[byte=0:1]) == "-":
+                    return v_bigint(String(neg_text[byte=1:neg_text.byte_length()]))
+                return v_bigint(String("-") + neg_text.copy())
             return v_int(-x.i)
         if x.kind == K_FLOAT:
             return v_float(-x.f)
@@ -2017,6 +2025,16 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
                 + kind_name(r.kind)
                 + ")"
             )
+        if (
+            (op == "+" or op == "-" or op == "*")
+            and l.kind == K_INT
+            and r.kind == K_INT
+            and (l.s.byte_length() > 0 or r.s.byte_length() > 0)
+        ):
+            var res_text = _bi_op(int_text(l.copy()), int_text(r.copy()), op.copy())
+            if res_text.byte_length() == 0:
+                return v_bottom("failed arithmetic: exponent out of range")
+            return v_bigint(res_text.copy())
         var lf = _float_of(l)
         var rf = _float_of(r)
         if (

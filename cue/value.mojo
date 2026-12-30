@@ -217,6 +217,179 @@ def v_int(x: Int) -> Value:
     return v.copy()
 
 
+def v_bigint(text: String) -> Value:
+    # Arbitrary-precision int: K_INT with decimal text in s (i unused).
+    # Go requires >=256-bit ints; literals beyond Int64 keep exact text.
+    var v = Value(K_INT)
+    v.s = _bi_normalize(text.copy())
+    return v.copy()
+
+
+def int_text(v: Value) -> String:
+    if v.kind == K_INT and v.s.byte_length() > 0:
+        return v.s.copy()
+    return String(v.i)
+
+
+def _bi_normalize(text: String) -> String:
+    var s = text.copy()
+    var neg = False
+    if s.byte_length() > 0 and String(s[byte=0:1]) == "-":
+        neg = True
+        s = String(s[byte=1:s.byte_length()])
+    var i = 0
+    while i + 1 < s.byte_length() and String(s[byte=i:i + 1]) == "0":
+        i += 1
+    if i > 0:
+        s = String(s[byte=i:s.byte_length()])
+    if s == "0" or s.byte_length() == 0:
+        return String("0")
+    return ("-" + s) if neg else s.copy()
+
+
+def _bi_limbs(text: String) -> List[Int]:
+    # Little-endian base 1e9 limbs of magnitude.
+    var s = text.copy()
+    if s.byte_length() > 0 and String(s[byte=0:1]) == "-":
+        s = String(s[byte=1:s.byte_length()])
+    var limbs = List[Int]()
+    var hi = s.byte_length()
+    while hi > 0:
+        var lo = hi - 9
+        if lo < 0:
+            lo = 0
+        var part = String(s[byte=lo:hi])
+        var val = 0
+        for k in range(part.byte_length()):
+            var c = Int(part.as_bytes()[k])
+            if c >= 48 and c <= 57:
+                val = val * 10 + (c - 48)
+        limbs.append(val)
+        hi = lo
+    while len(limbs) > 1 and limbs[len(limbs) - 1] == 0:
+        limbs.pop()
+    return limbs.copy()
+
+
+def _bi_from_limbs(limbs: List[Int], neg: Bool) -> String:
+    var n = len(limbs)
+    while n > 1 and limbs[n - 1] == 0:
+        n -= 1
+    if n == 1 and limbs[0] == 0:
+        return String("0")
+    var out = String("-") if neg else String("")
+    out += String(limbs[n - 1])
+    for idx in range(n - 2, -1, -1):
+        var part = String(limbs[idx])
+        while part.byte_length() < 9:
+            part = String("0") + part.copy()
+        out += part.copy()
+    return out.copy()
+
+
+def _bi_cmp_mag(a: List[Int], b: List[Int]) -> Int:
+    if len(a) != len(b):
+        return -1 if len(a) < len(b) else 1
+    for idx in range(len(a) - 1, -1, -1):
+        if a[idx] != b[idx]:
+            return -1 if a[idx] < b[idx] else 1
+    return 0
+
+
+def _bi_add_mag(a: List[Int], b: List[Int]) -> List[Int]:
+    var out = List[Int]()
+    var carry = 0
+    var n = len(a) if len(a) > len(b) else len(b)
+    for idx in range(n):
+        var av = a[idx] if idx < len(a) else 0
+        var bv = b[idx] if idx < len(b) else 0
+        var tot = av + bv + carry
+        out.append(tot % 1000000000)
+        carry = tot // 1000000000
+    if carry > 0:
+        out.append(carry)
+    return out.copy()
+
+
+def _bi_sub_mag(a: List[Int], b: List[Int]) -> List[Int]:
+    # Requires a >= b magnitude.
+    var out = List[Int]()
+    var borrow = 0
+    for idx in range(len(a)):
+        var av = a[idx] - borrow
+        var bv = b[idx] if idx < len(b) else 0
+        if av < bv:
+            out.append(av + 1000000000 - bv)
+            borrow = 1
+        else:
+            out.append(av - bv)
+            borrow = 0
+    while len(out) > 1 and out[len(out) - 1] == 0:
+        out.pop()
+    return out.copy()
+
+
+def _bi_mul_mag(a: List[Int], b: List[Int]) -> List[Int]:
+    var out = List[Int]()
+    for _ in range(len(a) + len(b)):
+        out.append(0)
+    for i in range(len(a)):
+        var carry = 0
+        for j in range(len(b)):
+            var tot = out[i + j] + a[i] * b[j] + carry
+            out[i + j] = tot % 1000000000
+            carry = tot // 1000000000
+        var k = i + len(b)
+        while carry > 0:
+            var tot2 = out[k] + carry
+            out[k] = tot2 % 1000000000
+            carry = tot2 // 1000000000
+            k += 1
+    while len(out) > 1 and out[len(out) - 1] == 0:
+        out.pop()
+    return out.copy()
+
+
+def _bi_op(a_text: String, b_text: String, op: String) -> String:
+    # Returns normalized result text, or "" on exponent overflow.
+    var a_neg = a_text.byte_length() > 0 and String(a_text[byte=0:1]) == "-"
+    var b_neg = b_text.byte_length() > 0 and String(b_text[byte=0:1]) == "-"
+    var am = _bi_limbs(a_text.copy())
+    var bm = _bi_limbs(b_text.copy())
+    var res = String("")
+    if op == "*":
+        var m = _bi_mul_mag(am.copy(), bm.copy())
+        res = _bi_from_limbs(m.copy(), a_neg != b_neg)
+    elif op == "+":
+        if a_neg == b_neg:
+            res = _bi_from_limbs(_bi_add_mag(am.copy(), bm.copy()), a_neg)
+        elif _bi_cmp_mag(am.copy(), bm.copy()) >= 0:
+            res = _bi_from_limbs(_bi_sub_mag(am.copy(), bm.copy()), a_neg)
+        else:
+            res = _bi_from_limbs(_bi_sub_mag(bm.copy(), am.copy()), b_neg)
+    else:
+        # subtraction: a - b == a + (-b)
+        if a_neg != b_neg:
+            res = _bi_from_limbs(_bi_add_mag(am.copy(), bm.copy()), a_neg)
+        elif _bi_cmp_mag(am.copy(), bm.copy()) >= 0:
+            res = _bi_from_limbs(_bi_sub_mag(am.copy(), bm.copy()), a_neg)
+        else:
+            res = _bi_from_limbs(_bi_sub_mag(bm.copy(), am.copy()), not a_neg)
+    var digits = res.byte_length() - (1 if String(res[byte=0:1]) == "-" else 0)
+    if digits > 30000:
+        return String("")
+    return res.copy()
+
+
+def _bi_cmp(a_text: String, b_text: String) -> Int:
+    var a_neg = a_text.byte_length() > 0 and String(a_text[byte=0:1]) == "-"
+    var b_neg = b_text.byte_length() > 0 and String(b_text[byte=0:1]) == "-"
+    if a_neg != b_neg:
+        return -1 if a_neg else 1
+    var c = _bi_cmp_mag(_bi_limbs(a_text.copy()), _bi_limbs(b_text.copy()))
+    return -c if a_neg else c
+
+
 def v_float(x: Float64) -> Value:
     var v = Value(K_FLOAT)
     v.f = x
@@ -535,7 +708,7 @@ def _describe_compact(v_in: Value) raises -> String:
 
 def describe(v: Value) -> String:
     if v.kind == K_INT:
-        return String(v.i)
+        return int_text(v.copy())
     if v.kind == K_FLOAT:
         return _format_float(v.f)
     if v.kind == K_STRING:
@@ -1655,6 +1828,8 @@ def _loose_eq(a: Value, b: Value) raises -> Bool:
     var anum = a.kind == K_INT or a.kind == K_FLOAT
     var bnum = b.kind == K_INT or b.kind == K_FLOAT
     if anum and bnum:
+        if a.kind == K_INT and b.kind == K_INT and (a.s.byte_length() > 0 or b.s.byte_length() > 0):
+            return _bi_cmp(int_text(a.copy()), int_text(b.copy())) == 0
         var af = Float64(a.i) if a.kind == K_INT else a.f
         var bf = Float64(b.i) if b.kind == K_INT else b.f
         return af == bf
@@ -1898,6 +2073,8 @@ def _val_cmp(a0: Value, b0: Value) raises -> Int:
     var anum = a.kind == K_INT or a.kind == K_FLOAT
     var bnum = b.kind == K_INT or b.kind == K_FLOAT
     if anum and bnum:
+        if a.kind == K_INT and b.kind == K_INT and (a.s.byte_length() > 0 or b.s.byte_length() > 0):
+            return _bi_cmp(int_text(a.copy()), int_text(b.copy()))
         var fa: Float64 = Float64(a.i) if a.kind == K_INT else a.f
         var fb: Float64 = Float64(b.i) if b.kind == K_INT else b.f
         if fa < fb:
@@ -2739,6 +2916,12 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
     var a_num = a.kind == K_INT or a.kind == K_FLOAT
     var b_num = b.kind == K_INT or b.kind == K_FLOAT
     if a_num and b_num:
+        if a.kind == K_INT and b.kind == K_INT and (a.s.byte_length() > 0 or b.s.byte_length() > 0):
+            if _bi_cmp(int_text(a.copy()), int_text(b.copy())) == 0:
+                return a.copy()
+            return v_bottom(
+                "conflicting values " + describe(b) + " and " + describe(a)
+            )
         var af = Float64(a.i) if a.kind == K_INT else a.f
         var bf = Float64(b.i) if b.kind == K_INT else b.f
         if af == bf:
@@ -3001,7 +3184,7 @@ def to_json(v_in: Value) raises -> String:
     if v.kind == K_BOOL:
         return String("true") if v.b else String("false")
     if v.kind == K_INT:
-        return String(v.i)
+        return int_text(v.copy())
     if v.kind == K_FLOAT:
         return _format_float(v.f)
     if v.kind == K_STRING or v.kind == K_BYTES:
@@ -3077,7 +3260,7 @@ def to_cue(v_in: Value, depth: Int = 0) raises -> String:
     if v.kind == K_BOOL:
         return String("true") if v.b else String("false")
     if v.kind == K_INT:
-        return String(v.i)
+        return int_text(v.copy())
     if v.kind == K_FLOAT:
         return _format_float(v.f)
     if v.kind == K_STRING:

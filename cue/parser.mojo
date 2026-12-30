@@ -668,6 +668,19 @@ struct Parser(Copyable, Movable):
         if t.kind == T_INT:
             _ = self.advance()
             if _int_literal_overflows(t.text.copy()):
+                var raw = _strip_underscores(t.text.copy())
+                var sp2 = _split_suffix(raw.copy())
+                var digits_only = sp2[1] == 1.0
+                if digits_only:
+                    for ci2 in range(raw.byte_length()):
+                        var cc2 = Int(raw.as_bytes()[ci2])
+                        if cc2 < 48 or cc2 > 57:
+                            digits_only = False
+                            break
+                if digits_only and raw.byte_length() > 0:
+                    var be = expr_int(0)
+                    be.sval = raw.copy()
+                    return be.copy()
                 return expr_float(_parse_float(t.text.copy()))
             return expr_int(_parse_int(t.text))
         if t.kind == T_FLOAT:

@@ -41,7 +41,6 @@ eval/disjunctioncross.txtar
 eval/embed.txtar
 eval/issue3301.txtar
 eval/issue3330.txtar
-eval/issue3787.txtar
 eval/issue599.txtar
 eval/notify.txtar
 fulleval/008_nested_templates_in_one_field.txtar
