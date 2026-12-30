@@ -4408,6 +4408,17 @@ def _prefer_prev_concrete(prev: Value, next_v: Value) raises -> Value:
     # only a kind and prev is concrete; recurse into structs.
     var p = prev.copy()
     var n = next_v.copy()
+    if (
+        p.kind == K_STRING
+        and n.kind == K_STRING
+        and p.s != n.s
+        and (n.s.startswith(p.s) or p.s.startswith(n.s))
+    ):
+        # Cyclic string equations (x: y+"?", y: x+"!") grow by prefix
+        # extensions each simultaneous-update iteration; Go's partial
+        # evaluation keeps the first concrete value and conflicts the
+        # grown one. Prefer prev on prefix-related change.
+        return p.copy()
     if n.kind == K_KIND and (
         p.kind == K_STRING
         or p.kind == K_BYTES
