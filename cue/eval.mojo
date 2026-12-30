@@ -1674,9 +1674,13 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
             var esc_id = Dict[String, Value]()
             esc_id["__cue_conjunct__"] = r_ref.copy()
             esc_id["__cue_conjunct_patch__"] = v_bool(True)
-            var l_ref = eval_expr(
+            var hint_ref = unify(hit_ref.copy(), r_ref.copy())
+            var l_ref = _reeval_src_with_prev(
                 hit_ref.src_exprs[0].copy(),
+                hit_ref.copy(),
                 _env_with(env.copy(), esc_id.copy()),
+                hint_ref.copy(),
+                e.children[0].sval.copy(),
             )
             var chk = _def_rhs_field_check(
                 e.children[0].sval.copy(), hit_ref.copy(), r_ref.copy()
