@@ -2334,7 +2334,6 @@ def _is_temporal_bottom(v: Value) -> Bool:
         return True
     var p1 = "undefined identifier: "
     var p2 = "cycle with field: "
-    var p3 = "cannot reference optional field: "
     if (
         err_t.byte_length() > p1.byte_length()
         and String(err_t[byte = 0 : p1.byte_length()]) == p1
@@ -2343,11 +2342,6 @@ def _is_temporal_bottom(v: Value) -> Bool:
     if (
         err_t.byte_length() > p2.byte_length()
         and String(err_t[byte = 0 : p2.byte_length()]) == p2
-    ):
-        return True
-    if (
-        err_t.byte_length() > p3.byte_length()
-        and String(err_t[byte = 0 : p3.byte_length()]) == p3
     ):
         return True
     return False
