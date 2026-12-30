@@ -3882,6 +3882,22 @@ def _eval_comp_rec(
     return v_top()
 
 
+def _has_patterns(v: Value, depth: Int = 0) raises -> Bool:
+    if depth > 8:
+        return False
+    if v.kind == K_STRUCT:
+        if len(v.pat_labels) > 0:
+            return True
+        for nm in v.names:
+            if _has_patterns(v.vals[nm].copy(), depth + 1):
+                return True
+    elif v.kind == K_LIST or v.kind == K_DISJ:
+        for it in v.items:
+            if _has_patterns(it.copy(), depth + 1):
+                return True
+    return False
+
+
 def _apply_alias_deep(mut v: Value, env: Env, depth: Int = 0) raises:
     if depth > 8:
         return
@@ -4838,7 +4854,7 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
                     env2.append(env_in[j].copy())
             env_in = env2.copy()
             break
-    for _ in range(20):
+    for iter_no in range(20):
         var scope = _struct_scope(st, lets)
         if have_prev:
             var psc2 = _struct_scope(prev_st.copy(), lets)
@@ -4993,6 +5009,11 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
             lets = next_lets.copy()
             break
         next_st = _prefer_prev_concrete(st.copy(), next_st.copy())
+        # Patterns from sibling conjuncts (a: b: [string]~... merged with
+        # a: b: c: ...) must be visible in scope snapshots during the
+        # fixpoint, not only at the final result (fulleval/020).
+        if iter_no >= 1 and iter_no <= 3 and _has_patterns(next_st.copy()):
+            _apply_alias_deep(next_st, local.copy())
         prev_nodes = _node_count(next_st.copy(), 1000000)
         var same_st = _fingerprint(next_st.copy()) == _fingerprint(st.copy())
         var same_lets = len(next_lets) == len(lets)
