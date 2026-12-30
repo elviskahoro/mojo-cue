@@ -441,6 +441,71 @@ def kind_name(k: Int) -> String:
     return "bottom"
 
 
+def _range_bounds(name: String) -> List[String]:
+    # (lo, hi) literals from Go compile.builtinRange table; hi="" = none.
+    if name == "rune":
+        var r = List[String]()
+        r.append("0")
+        r.append("1114111")
+        return r.copy()
+    if name == "int8":
+        var r = List[String]()
+        r.append("-128")
+        r.append("127")
+        return r.copy()
+    if name == "int16":
+        var r = List[String]()
+        r.append("-32768")
+        r.append("32767")
+        return r.copy()
+    if name == "int32":
+        var r = List[String]()
+        r.append("-2147483648")
+        r.append("2147483647")
+        return r.copy()
+    if name == "int64":
+        var r = List[String]()
+        r.append("-9223372036854775808")
+        r.append("9223372036854775807")
+        return r.copy()
+    if name == "int128":
+        var r = List[String]()
+        r.append("-170141183460469231731687303715884105728")
+        r.append("170141183460469231731687303715884105727")
+        return r.copy()
+    if name == "uint":
+        var r = List[String]()
+        r.append("0")
+        r.append("")
+        return r.copy()
+    if name == "uint8":
+        var r = List[String]()
+        r.append("0")
+        r.append("255")
+        return r.copy()
+    if name == "uint16":
+        var r = List[String]()
+        r.append("0")
+        r.append("65535")
+        return r.copy()
+    if name == "uint32":
+        var r = List[String]()
+        r.append("0")
+        r.append("4294967295")
+        return r.copy()
+    if name == "uint64":
+        var r = List[String]()
+        r.append("0")
+        r.append("18446744073709551615")
+        return r.copy()
+    if name == "uint128":
+        var r = List[String]()
+        r.append("0")
+        r.append("340282366920938463463374607431768211455")
+        return r.copy()
+    return List[String]()
+
+
 def describe(v: Value) -> String:
     if v.kind == K_INT:
         return String(v.i)
@@ -455,7 +520,16 @@ def describe(v: Value) -> String:
     if v.kind == K_NULL:
         return "null"
     if v.kind == K_KIND or v.kind == K_TOP:
-        return v.s if v.kind == K_KIND else "_"
+        if v.kind == K_TOP:
+            return "_"
+        # Go predeclared ranges (compile.builtinrange): a sized int
+        # kind is the conjunction of its bounds and int.
+        var rng = _range_bounds(v.s)
+        if len(rng) == 2:
+            if rng[1].byte_length() == 0:
+                return ">=" + rng[0] + " & int"
+            return ">=" + rng[0] + " & <=" + rng[1] + " & int"
+        return v.s
     if v.kind == K_FUNC:
         return v.s.copy()
     if v.kind == K_BOUND:
@@ -525,7 +599,7 @@ def _kind_matches(want: String, v: Value) -> Bool:
     if want == "string":
         return v.kind == K_STRING
     if want == "rune":
-        return _int_kind_matches("int32", v)
+        return v.kind == K_INT and v.i >= 0 and v.i <= 1114111
     if want == "int":
         return v.kind == K_INT
     if want == "float":
@@ -643,6 +717,17 @@ def _unify_bound(a: Value, b: Value) raises -> Value:
     if other.kind == K_TOP:
         return bound.copy()
     if other.kind == K_KIND:
+        if other.s == "int":
+            # Keep the int conjunct: `>=0 & <=255 & int` is the range
+            # conjunction (Go builtinrange), distinct from bounds alone.
+            var merged2 = bound.copy()
+            if not (len(merged2.items) > 0 and merged2.items[0].kind == K_BOUND):
+                var wrap = Value(K_BOUND)
+                wrap.s = String("&")
+                wrap.items.append(merged2.copy())
+                merged2 = wrap.copy()
+            merged2.items.append(other.copy())
+            return merged2.copy()
         return bound.copy()
     if (
         other.kind == K_INT
@@ -731,6 +816,19 @@ def _unify_kind(a: Value, b: Value) raises -> Value:
         return other.copy()
     if other.kind == K_TOP:
         return v_kind(want)
+    if other.kind == K_INT and want == "rune":
+        if other.i > 1114111:
+            return v_bottom(
+                "invalid value "
+                + describe(other.copy())
+                + " (out of bound <=1114111)"
+            )
+        if other.i < 0:
+            return v_bottom(
+                "invalid value "
+                + describe(other.copy())
+                + " (out of bound >=0)"
+            )
     if other.kind == K_INT and (_is_sized_int_kind(want) or want == "rune"):
         # Go: sized-int kind vs out-of-range int is an out-of-bound error.
         var eff_want = "int32" if want == "rune" else want.copy()
@@ -2549,15 +2647,11 @@ def to_cue(v_in: Value) raises -> String:
     if v.kind == K_FUNC:
         return v.s.copy()
     if v.kind == K_KIND:
-        return v.s.copy()
+        return describe(v.copy())
     if v.kind == K_TOP:
         return String("_")
     if v.kind == K_BOUND:
-        var ps = _bound_pairs(v.copy())
-        var bparts = List[String]()
-        for p in ps:
-            bparts.append(describe(p.copy()))
-        return _join(bparts, " & ")
+        return describe(v.copy())
     if v.kind == K_LIST:
         var parts = List[String]()
         for it in v.items:

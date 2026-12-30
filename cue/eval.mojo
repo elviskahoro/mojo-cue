@@ -2089,6 +2089,10 @@ def _index(mut base: Value, idx: Value) raises -> Value:
         return base.copy()
     if idx.kind == K_BOTTOM:
         return idx.copy()
+    if idx.kind == K_KIND and (idx.s == "string" or idx.s == "int"):
+        return v_bottom(
+            "invalid non-ground value " + idx.s.copy() + " (must be concrete " + idx.s + ")"
+        )
     if base.kind == K_STRUCT and idx.kind == K_INT and len(base.embed_vals) == 1:
         var eb = base.embed_vals[0].copy()
         return _index(eb, idx.copy())

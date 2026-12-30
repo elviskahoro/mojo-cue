@@ -33,7 +33,6 @@ definitions/issue317.txtar
 definitions/issue342.txtar
 definitions/issue3834.txtar
 definitions/selectclosed.txtar
-disjunctions/019_ips.txtar
 disjunctions/discriminator.txtar
 disjunctions/edge.txtar
 disjunctions/incomplete.txtar
@@ -56,7 +55,6 @@ eval/issue3709.txtar
 eval/issue3787.txtar
 eval/issue3919.txtar
 eval/issue599.txtar
-eval/issue962.txtar
 eval/notify.txtar
 eval/resolve_basic.txtar
 eval/selectors.txtar
