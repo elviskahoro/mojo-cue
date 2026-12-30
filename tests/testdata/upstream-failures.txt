@@ -30,7 +30,6 @@ definitions/hidden.txtar
 definitions/issue271.txtar
 definitions/issue317.txtar
 definitions/issue342.txtar
-definitions/issue3834.txtar
 disjunctions/discriminator.txtar
 disjunctions/edge.txtar
 disjunctions/incomplete.txtar

@@ -1804,7 +1804,7 @@ def _filter_disj_kind_for_struct(alts: List[Value], ctx: Value) raises -> List[V
         return alts.copy()
     var out = List[Value]()
     for alt in alts:
-        if alt.kind == K_BOTTOM or alt.kind == K_STRUCT:
+        if alt.kind == K_BOTTOM or alt.kind == K_STRUCT or alt.kind == K_TOP:
             out.append(alt.copy())
     if len(out) == 0:
         return alts.copy()
