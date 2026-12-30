@@ -5193,7 +5193,7 @@ def import_env_pkg(ast: Expr, modules: Dict[String, String], depth: Int) raises 
                     scope[f.name] = v_bottom("import cycle detected: " + path.copy())
                 else:
                     scope[f.name] = _eval_package_source(
-                        modules[path].copy(), modules.copy(), depth + 1
+                        modules[path].copy(), modules.copy(), depth + 1, path.copy()
                     )
             else:
                 scope[f.name] = stdlib_package(path.copy())
@@ -5202,8 +5202,73 @@ def import_env_pkg(ast: Expr, modules: Dict[String, String], depth: Int) raises 
     return env.copy()
 
 
+def _qualify_hidden(v_in: Value, pkg: String, depth: Int = 0) raises -> Value:
+    var v = v_in.copy()
+    # Hidden fields are package-scoped in Go: _val in pkg differs from
+    # _val in the importing package. Tag imported hidden labels with
+    # "\x02<path>" so unification keeps them distinct (displayed back
+    # as _val$(<path>@v0)).
+    if depth > 12:
+        return v.copy()
+    if v.kind == K_STRUCT:
+        var new_names = List[String]()
+        for nm in v.names:
+            var nn = nm.copy()
+            if (
+                nm.byte_length() > 1
+                and String(nm[byte=0:1]) == "_"
+                and String(nm[byte=nm.byte_length() - 1:nm.byte_length()]) != "\x01"
+            ):
+                nn = nm.copy() + String("\x02") + pkg.copy()
+            new_names.append(nn.copy())
+        var new_vals = Dict[String, Value]()
+        for ni in range(len(v.names)):
+            new_vals[new_names[ni].copy()] = _qualify_hidden(
+                v.vals[v.names[ni]].copy(), pkg.copy(), depth + 1
+            )
+        v.names = new_names.copy()
+        v.vals = new_vals.copy()
+        var qlist = List[String]()
+        for nm in v.optional:
+            if (
+                nm.byte_length() > 1
+                and String(nm[byte=0:1]) == "_"
+                and String(nm[byte=nm.byte_length() - 1:nm.byte_length()]) != "\x01"
+            ):
+                qlist.append(nm.copy() + String("\x02") + pkg.copy())
+            else:
+                qlist.append(nm.copy())
+        v.optional = qlist.copy()
+        var rlist = List[String]()
+        for nm in v.required:
+            if (
+                nm.byte_length() > 1
+                and String(nm[byte=0:1]) == "_"
+                and String(nm[byte=nm.byte_length() - 1:nm.byte_length()]) != "\x01"
+            ):
+                rlist.append(nm.copy() + String("\x02") + pkg.copy())
+            else:
+                rlist.append(nm.copy())
+        v.required = rlist.copy()
+        var plist = List[String]()
+        for nm in v.present_fields:
+            if (
+                nm.byte_length() > 1
+                and String(nm[byte=0:1]) == "_"
+                and String(nm[byte=nm.byte_length() - 1:nm.byte_length()]) != "\x01"
+            ):
+                plist.append(nm.copy() + String("\x02") + pkg.copy())
+            else:
+                plist.append(nm.copy())
+        v.present_fields = plist.copy()
+    elif v.kind == K_LIST or v.kind == K_DISJ:
+        for ii in range(len(v.items)):
+            v.items[ii] = _qualify_hidden(v.items[ii].copy(), pkg.copy(), depth + 1)
+    return v.copy()
+
+
 def _eval_package_source(
-    src: String, modules: Dict[String, String], depth: Int
+    src: String, modules: Dict[String, String], depth: Int, pkg_path: String = ""
 ) raises -> Value:
     var ast = parse_source(src.copy())
     var env = import_env_pkg(ast.copy(), modules.copy(), depth)
@@ -5211,9 +5276,14 @@ def _eval_package_source(
     for i in range(len(ast.fields)):
         if ast.fields[i].kind != F_IMPORT:
             non_import.append(i)
+    var out_pkg: Value
     if len(non_import) == 1 and ast.fields[non_import[0]].kind == F_EMBED:
-        return eval_expr(ast.fields[non_import[0]].value.copy(), env.copy())
-    return eval_expr(ast.copy(), env.copy())
+        out_pkg = eval_expr(ast.fields[non_import[0]].value.copy(), env.copy())
+    else:
+        out_pkg = eval_expr(ast.copy(), env.copy())
+    if pkg_path.byte_length() > 0:
+        return _qualify_hidden(out_pkg.copy(), pkg_path.copy())
+    return out_pkg.copy()
 
 
 def eval_source(src: String) raises -> Value:

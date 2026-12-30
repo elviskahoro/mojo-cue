@@ -1095,6 +1095,13 @@ def _run_case(rel: String) raises -> String:
                     # at= parent component plus contains text may appear
                     # there even when the annotated value collapsed to bottom.
                     var parent = at.copy()
+                    var dpos = parent.find("$")
+                    if dpos is not None:
+                        parent = String(parent[byte=0:dpos.value()])
+                    if parent.byte_length() > 0 and String(parent[byte=0:1]) == "\"":
+                        parent = String(parent[byte=1:parent.byte_length()])
+                    if parent.byte_length() > 0 and String(parent[byte=parent.byte_length() - 1:parent.byte_length()]) == "\"":
+                        parent = String(parent[byte=0:parent.byte_length() - 1])
                     var dot = parent.find(".")
                     if dot is not None and dot.value() > 0:
                         parent = String(parent[byte = 0 : dot.value()])

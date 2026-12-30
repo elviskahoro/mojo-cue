@@ -589,6 +589,15 @@ def encode_regular_name(name: String) -> String:
 
 
 def decode_regular_name(name: String) -> String:
+    var qpos = -1
+    for qi in range(name.byte_length()):
+        if String(name[byte=qi:qi + 1]) == "\x02":
+            qpos = qi
+            break
+    if qpos > 0:
+        var base_q = String(name[byte=0:qpos])
+        var pkg_q = String(name[byte=qpos + 1:name.byte_length()])
+        return base_q.copy() + "$(" + pkg_q.copy() + "@v0)"
     if name.byte_length() > 0 and String(
         name[byte = name.byte_length() - 1 : name.byte_length()]
     ) == "\x01":

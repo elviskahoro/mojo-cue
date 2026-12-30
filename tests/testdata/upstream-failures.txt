@@ -19,7 +19,6 @@ cycle/issue4203.txtar
 cycle/issue4397.txtar
 cycle/issue4399.txtar
 cycle/issue502.txtar
-definitions/hidden.txtar
 definitions/issue317.txtar
 disjunctions/discriminator.txtar
 disjunctions/edge.txtar
