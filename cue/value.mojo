@@ -2474,14 +2474,17 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
     )
 
 
-def value_errors(v: Value, path: String) raises -> List[String]:
+def value_errors(v: Value, path: String, depth: Int = 0) raises -> List[String]:
     var out = List[String]()
+    if depth > 100:
+        out.append(path + ": structural cycle detected")
+        return out.copy()
     if v.kind == K_BOTTOM:
         out.append(path + ": " + v.err)
         return out.copy()
     if v.kind == K_DISJ:
         for opt in v.items:
-            if len(value_errors(opt.copy(), path)) == 0:
+            if len(value_errors(opt.copy(), path, depth + 1)) == 0:
                 return out.copy()
         out.append(path + ": no valid alternative in disjunction")
         return out.copy()
@@ -2493,13 +2496,13 @@ def value_errors(v: Value, path: String) raises -> List[String]:
             var child_path = path
             if name != "_":
                 child_path = name if path == "" else path + "." + name
-            var errs = value_errors(v.vals[name].copy(), child_path)
+            var errs = value_errors(v.vals[name].copy(), child_path, depth + 1)
             for e in errs:
                 out.append(e.copy())
         return out.copy()
     if v.kind == K_LIST:
         for i in range(len(v.items)):
-            var errs = value_errors(v.items[i].copy(), path + "[" + String(i) + "]")
+            var errs = value_errors(v.items[i].copy(), path + "[" + String(i) + "]", depth + 1)
             for e in errs:
                 out.append(e.copy())
         return out.copy()
@@ -2670,12 +2673,14 @@ def _cue_label(name: String) -> String:
     return name if ok else _quote_cue(name)
 
 
-def to_cue(v_in: Value) raises -> String:
+def to_cue(v_in: Value, depth: Int = 0) raises -> String:
+    if depth > 100:
+        return "_|_ (structural cycle detected)"
     var v = v_in.copy()
     if v.kind == K_DISJ:
         var parts = List[String]()
         for i in range(len(v.items)):
-            var p = to_cue(v.items[i].copy())
+            var p = to_cue(v.items[i].copy(), depth + 1)
             if i == v.default_idx or (
                 v.default_idx < 0 and v.items[i].is_default
             ):
@@ -2708,26 +2713,26 @@ def to_cue(v_in: Value) raises -> String:
     if v.kind == K_LIST:
         var parts = List[String]()
         for it in v.items:
-            parts.append(to_cue(it.copy()))
+            parts.append(to_cue(it.copy(), depth + 1))
         if v.open_tail:
-            parts.append("..." + to_cue(tail_value(v.copy())))
+            parts.append("..." + to_cue(tail_value(v.copy()), depth + 1))
         return "[" + _join(parts, ", ") + "]"
     var parts = List[String]()
     for ev in v.embed_vals:
-        parts.append("  " + to_cue(ev.copy()))
+        parts.append("  " + to_cue(ev.copy(), depth + 1))
     for name in v.names:
         var lbl = _cue_label(name)
         if _name_in(v.required, name):
             lbl += "!"
         elif _name_in(v.optional, name):
             lbl += "?"
-        parts.append("  " + lbl + ": " + to_cue(v.vals[name].copy()))
+        parts.append("  " + lbl + ": " + to_cue(v.vals[name].copy(), depth + 1))
     for pi in range(len(v.pat_labels)):
         parts.append(
             "  ["
-            + to_cue(v.pat_labels[pi].copy())
+            + to_cue(v.pat_labels[pi].copy(), depth + 1)
             + "]: "
-            + to_cue(v.pat_vals[pi].copy())
+            + to_cue(v.pat_vals[pi].copy(), depth + 1)
         )
     if len(parts) == 0:
         return String("{}")

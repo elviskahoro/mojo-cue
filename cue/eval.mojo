@@ -212,9 +212,41 @@ def _parse_conjunct_src(src: String) raises -> Expr:
     return parse_source(src.copy())
 
 
+def _defsrc_in_stack(env: Env, name: String) raises -> Bool:
+    var stack = lookup("__def_src_stack__", env.copy()).s.copy()
+    var rest = stack.copy()
+    while rest.byte_length() > 0:
+        var comma_at = -1
+        for ci in range(rest.byte_length()):
+            if String(rest[byte=ci : ci + 1]) == ",":
+                comma_at = ci
+                break
+        var part = ""
+        if comma_at < 0:
+            part = rest.copy()
+            rest = String("")
+        else:
+            part = String(rest[byte=0:comma_at]).copy()
+            rest = String(rest[byte = comma_at + 1 : rest.byte_length()]).copy()
+        if part == name:
+            return True
+    return False
+
+
+def _defsrc_push(env: Env, name: String) raises -> Env:
+    var stack = lookup("__def_src_stack__", env.copy()).s.copy()
+    var layer = Dict[String, Value]()
+    layer["__def_src_stack__"] = v_string(stack + "," + name.copy())
+    return _env_with(env.copy(), layer.copy())
+
+
 def _eval_sibling_conjuncts(name: String, env: Env) raises -> Value:
     var rf = _cycle_rf(env.copy())
-    var env2 = _env_cycle_frame(env.copy(), name.copy(), rf.copy())
+    if rf == name:
+        return v_bottom("structural cycle detected")
+    if _defsrc_in_stack(env.copy(), name.copy()):
+        return v_bottom("structural cycle detected")
+    var env2 = _defsrc_push(_env_cycle_frame(env.copy(), name.copy(), rf.copy()), name.copy())
     var acc = v_top()
     var n = _sibling_conjunct_count(name.copy(), env.copy())
     var i = 0
@@ -1077,8 +1109,43 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
                     and String(e.sval[byte=0:1]) == "#"
                 )
             ):
+                var stack_defsrc = lookup(
+                    "__def_src_stack__", env_e.copy()
+                ).s.copy()
+                var in_stack = False
+                var rest_stack = stack_defsrc.copy()
+                while rest_stack.byte_length() > 0:
+                    var comma_at = -1
+                    for ci_defsrc in range(rest_stack.byte_length()):
+                        if String(rest_stack[byte=ci_defsrc : ci_defsrc + 1]) == ",":
+                            comma_at = ci_defsrc
+                            break
+                    var part_defsrc = ""
+                    if comma_at < 0:
+                        part_defsrc = rest_stack.copy()
+                        rest_stack = String("")
+                    else:
+                        part_defsrc = String(
+                            rest_stack[byte=0:comma_at]
+                        ).copy()
+                        rest_stack = String(
+                            rest_stack[byte = comma_at + 1 : rest_stack.byte_length()]
+                        ).copy()
+                    if part_defsrc == e.sval:
+                        in_stack = True
+                        break
+                if in_stack:
+                    return _def_close_if(e.sval.copy(), hit.copy())
+                var dsc_defsrc = Dict[String, Value]()
+                dsc_defsrc["__def_src_stack__"] = v_string(
+                    stack_defsrc + "," + e.sval.copy()
+                )
                 return _def_close_if(
-                    e.sval.copy(), eval_expr(hit.src_exprs[0].copy(), env_e.copy())
+                    e.sval.copy(),
+                    eval_expr(
+                        hit.src_exprs[0].copy(),
+                        _env_with(env_e.copy(), dsc_defsrc.copy()),
+                    ),
                 )
         return _def_close_if(
             e.sval.copy(), _resolve_ident_lookup(hit.copy(), e.sval.copy(), env_e.copy())
@@ -2191,7 +2258,11 @@ def _close_top(v: Value) raises -> Value:
     return _close_deep(out.copy())
 
 
-def _close_deep(v: Value, force: Bool = False) raises -> Value:
+def _close_deep(v: Value, force: Bool = False, depth: Int = 0) raises -> Value:
+    if depth > 100:
+        return v_bottom("structural cycle detected")
+    if depth == 0 and _node_count_over(v.copy(), 2000):
+        return v_bottom("structural cycle detected")
     var out = v.copy()
     if out.kind == K_STRUCT and (force or not out.open_tail):
         if not out.closed:
@@ -2202,7 +2273,7 @@ def _close_deep(v: Value, force: Bool = False) raises -> Value:
         if force:
             out.open_tail = False
         for nm in out.names:
-            out.vals[nm] = _close_deep(out.vals[nm].copy(), force)
+            out.vals[nm] = _close_deep(out.vals[nm].copy(), force, depth + 1)
         var kept_names = List[String]()
         var kept_vals = Dict[String, Value]()
         var kept_opt = List[String]()
@@ -2225,14 +2296,16 @@ def _close_deep(v: Value, force: Bool = False) raises -> Value:
         out.present_fields = kept_present.copy()
     elif out.kind == K_LIST:
         for i in range(len(out.items)):
-            out.items[i] = _close_deep(out.items[i].copy(), force)
+            out.items[i] = _close_deep(out.items[i].copy(), force, depth + 1)
     elif out.kind == K_DISJ:
         for i in range(len(out.items)):
-            out.items[i] = _close_deep(out.items[i].copy(), force)
+            out.items[i] = _close_deep(out.items[i].copy(), force, depth + 1)
     return out.copy()
 
 
-def _open_deep(v: Value) raises -> Value:
+def _open_deep(v: Value, depth: Int = 0) raises -> Value:
+    if depth > 100:
+        return v_bottom("structural cycle detected")
     var out = v.copy()
     if out.kind == K_STRUCT:
         out.closed = False
@@ -2240,13 +2313,13 @@ def _open_deep(v: Value) raises -> Value:
         for pi in range(len(out.pat_closed)):
             out.pat_closed[pi] = False
         for nm in out.names:
-            out.vals[nm] = _open_deep(out.vals[nm].copy())
+            out.vals[nm] = _open_deep(out.vals[nm].copy(), depth + 1)
     elif out.kind == K_LIST:
         for i in range(len(out.items)):
-            out.items[i] = _open_deep(out.items[i].copy())
+            out.items[i] = _open_deep(out.items[i].copy(), depth + 1)
     elif out.kind == K_DISJ:
         for i in range(len(out.items)):
-            out.items[i] = _open_deep(out.items[i].copy())
+            out.items[i] = _open_deep(out.items[i].copy(), depth + 1)
     return out.copy()
 
 
