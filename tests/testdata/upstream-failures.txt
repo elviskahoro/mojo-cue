@@ -47,8 +47,6 @@ fulleval/008_nested_templates_in_one_field.txtar
 fulleval/020_complex_interaction_of_groundness.txtar
 fulleval/021_complex_groundness_2.txtar
 fulleval/022_references_from_template_to_concrete.txtar
-fulleval/026_dont_convert_incomplete_errors_to_non-incomplete.txtar
-fulleval/027_len_of_incomplete_types.txtar
 fulleval/030_retain_references_with_interleaved_embedding.txtar
 references/incomplete.txtar
 references/optional.txtar

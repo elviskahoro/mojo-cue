@@ -27,7 +27,7 @@ from .value import K_FUNC
 from .value import _scalar_of
 from .value import _is_temporal_bottom
 from .value import _is_conflict_bottom
-from .value import v_bigint, int_text, _bi_op
+from .value import v_bigint, int_text, _bi_op, _bound_pairs
 from .value import _join
 from .value import _unify_structs
 from .value import _name_in
@@ -1321,6 +1321,40 @@ def _eval_unary(e: Expr, env: Env) raises -> Value:
     var x = eval_expr(e.children[0].copy(), env.copy())
     if x.kind == K_BOTTOM:
         return _cycle_wrap(x.copy(), env.copy())
+    if op == "-" or op == "+" or op == "!":
+        if x.kind == K_BOUND or x.kind == K_KIND or x.kind == K_TOP:
+            var was = String("number")
+            if x.kind == K_KIND:
+                was = x.s.copy()
+            elif x.kind == K_TOP:
+                was = String("_")
+            else:
+                var bnd0 = _bound_pairs(x.copy())
+                if len(bnd0) > 0 and len(bnd0[0].items) > 0:
+                    var bo0 = bnd0[0].items[0].copy()
+                    if bo0.kind == K_STRING:
+                        was = String("string")
+                    elif bo0.kind == K_BYTES:
+                        was = String("bytes")
+                    elif bo0.kind == K_BOOL:
+                        was = String("bool")
+            if op == "!":
+                return v_bottom(
+                    "operand "
+                    + _expr_text(e.children[0].copy())
+                    + " of '!' not concrete (was "
+                    + was.copy()
+                    + ")"
+                )
+            return v_bottom(
+                "operand "
+                + _expr_text(e.children[0].copy())
+                + " of '"
+                + op.copy()
+                + "' not concrete (was "
+                + was.copy()
+                + ")"
+            )
     if op == "-":
         if x.kind == K_INT:
             if x.s.byte_length() > 0:
@@ -2004,6 +2038,14 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
         var ln = l.kind == K_INT or l.kind == K_FLOAT
         var rn = r.kind == K_INT or r.kind == K_FLOAT
         if not ln or not rn:
+            if l.kind == K_BOUND:
+                return v_bottom(
+                    "non-concrete value " + describe(l.copy()) + " in operand to " + op
+                )
+            if r.kind == K_BOUND:
+                return v_bottom(
+                    "non-concrete value " + describe(r.copy()) + " in operand to " + op
+                )
             if l.kind == K_TOP or l.kind == K_KIND:
                 return v_bottom(
                     "non-concrete value " + describe(l.copy()) + " in operand to " + op
@@ -3153,6 +3195,8 @@ def _eval_call(e: Expr, env: Env) raises -> Value:
         var v = _barg(e.copy(), 0, env.copy())
         if v.kind == K_BOTTOM:
             return v.copy()
+        if v.kind == K_DISJ:
+            return v_bottom("unresolved disjunction " + _disj_text(v.copy()))
         if v.kind == K_LIST:
             return v_int(len(v.items))
         if v.kind == K_STRING or v.kind == K_BYTES:
