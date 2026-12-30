@@ -2155,10 +2155,14 @@ def _is_temporal_bottom(v: Value) -> Bool:
     # reference never resolves, the fixpoint leaves a temporal bottom in
     # the referencing field itself (never unified away there).
     var err_t = v.err.copy()
-    while String(err_t[byte=0:7]) == "field '" and err_t.byte_length() > 7:
+    while (
+        err_t.byte_length() > 7 and String(err_t[byte=0:7]) == "field '"
+    ):
         var colon_at = -1
         for ci_t in range(err_t.byte_length() - 1):
-            if String(err_t[byte = ci_t : ci_t + 3]) == "': ":
+            if ci_t + 3 <= err_t.byte_length() and String(
+                err_t[byte = ci_t : ci_t + 3]
+            ) == "': ":
                 colon_at = ci_t + 3
                 break
         if colon_at < 0:
