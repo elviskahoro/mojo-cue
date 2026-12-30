@@ -653,6 +653,9 @@ def _bound_pairs(v: Value) -> List[Value]:
         return out.copy()
     if len(v.items) > 0 and v.items[0].kind == K_BOUND:
         for it in v.items:
+            if it.kind == K_KIND:
+                out.append(it.copy())
+                continue
             for p in _bound_pairs(it.copy()):
                 out.append(p.copy())
         return out.copy()
@@ -660,8 +663,197 @@ def _bound_pairs(v: Value) -> List[Value]:
     return out.copy()
 
 
+def _num_of(v: Value) -> Float64:
+    return Float64(v.i) if v.kind == K_INT else v.f
+
+
+def _stronger_lower(
+    cur: Value, cand: Value
+) -> Value:
+    # Strongest lower bound among >= / > pairs (max operand, strict wins ties).
+    if cur.kind == K_TOP:
+        return cand.copy()
+    var cv = _num_of(cur.items[0].copy())
+    var nv = _num_of(cand.items[0].copy())
+    if nv > cv:
+        return cand.copy()
+    if nv == cv and cand.s == ">" and cur.s != ">":
+        return cand.copy()
+    return cur.copy()
+
+
+def _stronger_upper(cur: Value, cand: Value) -> Value:
+    if cur.kind == K_TOP:
+        return cand.copy()
+    var cv = _num_of(cur.items[0].copy())
+    var nv = _num_of(cand.items[0].copy())
+    if nv < cv:
+        return cand.copy()
+    if nv == cv and cand.s == "<" and cur.s != "<":
+        return cand.copy()
+    return cur.copy()
+
+
+def _intersect_bound_pairs(pairs: List[Value]) raises -> Value:
+    # Go simplify.go: conjunction of bounds keeps the strongest lower
+    # and upper bound; an empty intersection is incompatible bounds.
+    var lo = v_top()
+    var hi = v_top()
+    var slo = v_top()
+    var shi = v_top()
+    var rest = List[Value]()
+    var has_int = False
+    for p in pairs:
+        if p.kind == K_KIND and p.s == "int":
+            has_int = True
+            continue
+        if len(p.items) == 0:
+            rest.append(p.copy())
+            continue
+        var operand = p.items[0].copy()
+        if (p.s == ">=" or p.s == ">") and (
+            operand.kind == K_INT or operand.kind == K_FLOAT
+        ):
+            lo = _stronger_lower(lo.copy(), p.copy())
+        elif (p.s == "<=" or p.s == "<") and (
+            operand.kind == K_INT or operand.kind == K_FLOAT
+        ):
+            hi = _stronger_upper(hi.copy(), p.copy())
+        elif (p.s == ">=" or p.s == ">") and operand.kind == K_STRING:
+            slo = _stronger_lower_str(slo.copy(), p.copy())
+        elif (p.s == "<=" or p.s == "<") and operand.kind == K_STRING:
+            shi = _stronger_upper_str(shi.copy(), p.copy())
+        else:
+            rest.append(p.copy())
+    if lo.kind == K_BOUND and hi.kind == K_BOUND:
+        var lv = _num_of(lo.items[0].copy())
+        var hv = _num_of(hi.items[0].copy())
+        var empty = hv < lv or (
+            hv == lv and not (lo.s == ">=" and hi.s == "<=")
+        )
+        if empty:
+            if has_int:
+                return v_bottom(
+                    "incompatible integer bounds "
+                    + describe(hi.copy())
+                    + " and "
+                    + describe(lo.copy())
+                )
+            return v_bottom(
+                "incompatible number bounds "
+                + describe(hi.copy())
+                + " and "
+                + describe(lo.copy())
+            )
+        if has_int:
+            var ilo = _int_bound_lo(lo.copy())
+            var ihi = _int_bound_hi(hi.copy())
+            if ilo > ihi:
+                return v_bottom(
+                    "incompatible integer bounds "
+                    + describe(hi.copy())
+                    + " and "
+                    + describe(lo.copy())
+                )
+    if slo.kind == K_BOUND and shi.kind == K_BOUND:
+        var slv = slo.items[0].s.copy()
+        var shv = shi.items[0].s.copy()
+        if shv < slv or (
+            shv == slv and not (slo.s == ">=" and shi.s == "<=")
+        ):
+            return v_bottom(
+                "incompatible string bounds "
+                + describe(shi.copy())
+                + " and "
+                + describe(slo.copy())
+            )
+    var out = Value(K_BOUND)
+    out.s = String("&")
+    if lo.kind == K_BOUND:
+        out.items.append(lo.copy())
+    if hi.kind == K_BOUND:
+        out.items.append(hi.copy())
+    if slo.kind == K_BOUND:
+        out.items.append(slo.copy())
+    if shi.kind == K_BOUND:
+        out.items.append(shi.copy())
+    for p2 in rest:
+        out.items.append(p2.copy())
+    if has_int:
+        out.items.append(v_kind("int"))
+    return out.copy()
+
+
+def _stronger_lower_str(cur: Value, cand: Value) -> Value:
+    if cur.kind == K_TOP:
+        return cand.copy()
+    var cv = cur.items[0].s.copy()
+    var nv = cand.items[0].s.copy()
+    if nv > cv:
+        return cand.copy()
+    if nv == cv and cand.s == ">" and cur.s != ">":
+        return cand.copy()
+    return cur.copy()
+
+
+def _stronger_upper_str(cur: Value, cand: Value) -> Value:
+    if cur.kind == K_TOP:
+        return cand.copy()
+    var cv = cur.items[0].s.copy()
+    var nv = cand.items[0].s.copy()
+    if nv < cv:
+        return cand.copy()
+    if nv == cv and cand.s == "<" and cur.s != "<":
+        return cand.copy()
+    return cur.copy()
+
+
+def _int_bound_lo(b: Value) -> Int:
+    var operand = b.items[0].copy()
+    if operand.kind == K_INT:
+        return operand.i if b.s == ">=" else operand.i + 1
+    if b.s == ">=":
+        return Int(_ceil_f(operand.f))
+    return Int(_floor_f(operand.f)) + 1
+
+
+def _int_bound_lo_inclusive(b: Value) -> Bool:
+    return Float64(_int_bound_lo(b.copy())) == _num_of(b.items[0].copy())
+
+
+def _int_bound_hi(b: Value) -> Int:
+    var operand = b.items[0].copy()
+    if operand.kind == K_INT:
+        return operand.i if b.s == "<=" else operand.i - 1
+    if b.s == "<=":
+        return Int(_floor_f(operand.f))
+    return Int(_ceil_f(operand.f)) - 1
+
+
+def _int_bound_hi_inclusive(b: Value) -> Bool:
+    return Float64(_int_bound_hi(b.copy())) == _num_of(b.items[0].copy())
+
+
+def _floor_f(x: Float64) -> Float64:
+    var i = Int(x)
+    var f = Float64(i)
+    if f > x:
+        return f - 1.0
+    return f
+
+
+def _ceil_f(x: Float64) -> Float64:
+    var i = Int(x)
+    var f = Float64(i)
+    if f < x:
+        return f + 1.0
+    return f
+
+
 def _bound_satisfied(bound: Value, v: Value) -> Bool:
     for b in _bound_pairs(bound.copy()):
+        if b.kind != K_BOUND or len(b.items) == 0:
+            continue
         var operand = b.items[0].copy()
         if b.s.byte_length() > 3 and String(b.s[byte=0:3]) == "len":
             var n: Int = -1
@@ -734,17 +926,19 @@ def _unify_bound(a: Value, b: Value) raises -> Value:
         bound = b.copy()
         other = a.copy()
     if other.kind == K_BOUND:
-        var merged = Value(K_BOUND)
-        merged.s = String("&")
-        for p in _bound_pairs(bound.copy()):
-            merged.items.append(p.copy())
+        var all_pairs = _bound_pairs(bound.copy())
         for p in _bound_pairs(other.copy()):
-            merged.items.append(p.copy())
-        return merged.copy()
+            all_pairs.append(p.copy())
+        return _intersect_bound_pairs(all_pairs.copy())
     if other.kind == K_TOP:
         return bound.copy()
     if other.kind == K_KIND:
         if other.s == "int":
+            var with_int = _bound_pairs(bound.copy())
+            with_int.append(other.copy())
+            var checked = _intersect_bound_pairs(with_int.copy())
+            if checked.kind == K_BOTTOM:
+                return checked.copy()
             # Keep the int conjunct: `>=0 & <=255 & int` is the range
             # conjunction (Go builtinrange), distinct from bounds alone.
             var merged2 = bound.copy()
@@ -755,6 +949,48 @@ def _unify_bound(a: Value, b: Value) raises -> Value:
                 merged2 = wrap.copy()
             merged2.items.append(other.copy())
             return merged2.copy()
+        # Kind/bound category mismatch: numeric bounds conflict with
+        # string/bool kinds and vice versa (Go: conflicting values).
+        var bound_cat = String("")
+        var first_pair = v_top()
+        for p in _bound_pairs(bound.copy()):
+            if p.kind == K_BOUND and len(p.items) > 0:
+                var po = p.items[0].copy()
+                if first_pair.kind == K_TOP:
+                    first_pair = p.copy()
+                if po.kind == K_INT or po.kind == K_FLOAT:
+                    bound_cat = String("number")
+                elif po.kind == K_STRING:
+                    bound_cat = String("string")
+                elif po.kind == K_BYTES:
+                    bound_cat = String("bytes")
+                if bound_cat.byte_length() > 0:
+                    break
+        var kind_cat = other.s.copy()
+        if kind_cat == "float" or kind_cat == "int":
+            kind_cat = String("number")
+        if (
+            bound_cat.byte_length() > 0
+            and kind_cat.byte_length() > 0
+            and bound_cat != kind_cat
+            and kind_cat != "top"
+        ):
+            return v_bottom(
+                "conflicting values "
+                + describe(other.copy())
+                + " and "
+                + describe(first_pair.copy())
+            )
+        if (
+            bound_cat == "number"
+            and (other.s == "string" or other.s == "bool" or other.s == "bytes")
+        ):
+            return v_bottom(
+                "conflicting values "
+                + describe(other.copy())
+                + " and "
+                + describe(first_pair.copy())
+            )
         return bound.copy()
     if (
         other.kind == K_INT
@@ -764,6 +1000,14 @@ def _unify_bound(a: Value, b: Value) raises -> Value:
         or other.kind == K_LIST
         or other.kind == K_STRUCT
     ):
+        if other.kind == K_FLOAT:
+            for p in _bound_pairs(bound.copy()):
+                if p.kind == K_KIND and p.s == "int":
+                    return v_bottom(
+                        "conflicting values "
+                        + describe(other.copy())
+                        + " and int (mismatched types float and int)"
+                    )
         if _bound_satisfied(bound.copy(), other.copy()):
             var kept = other.copy()
             if other.kind == K_LIST and other.open_tail:
