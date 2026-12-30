@@ -916,7 +916,18 @@ def _intersect_bound_pairs(pairs: List[Value]) raises -> Value:
         elif (p.s == "<=" or p.s == "<") and operand.kind == K_STRING:
             shi = _stronger_upper_str(shi.copy(), p.copy())
         else:
-            rest.append(p.copy())
+            var dup_rest = False
+            for rp in rest:
+                if (
+                    rp.s == p.s
+                    and len(rp.items) > 0
+                    and len(p.items) > 0
+                    and describe(rp.items[0].copy()) == describe(p.items[0].copy())
+                ):
+                    dup_rest = True
+                    break
+            if not dup_rest:
+                rest.append(p.copy())
     if lo.kind == K_BOUND and hi.kind == K_BOUND:
         var lv = _num_of(lo.items[0].copy())
         var hv = _num_of(hi.items[0].copy())

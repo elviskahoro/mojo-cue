@@ -754,6 +754,50 @@ def _flatten_n(v: Value, n: Int) -> List[Value]:
     return out.copy()
 
 
+def _elem_err(name: String, idx: Int, it: Value, want: String) -> Value:
+    if it.kind == K_KIND:
+        var ok_kind = want == "string" and it.s == "string"
+        if want == "number" and (it.s == "int" or it.s == "float" or it.s == "number"):
+            ok_kind = True
+        if ok_kind:
+            return v_bottom(
+                "error in call to "
+                + name
+                + ": non-concrete value "
+                + describe(it.copy())
+                + " for element "
+                + String(idx)
+                + " of "
+                + want.copy()
+                + " list argument 0"
+            )
+        return v_bottom(
+            "error in call to "
+            + name
+            + ": invalid list element "
+            + String(idx)
+            + " in argument 0 to call: cannot use value "
+            + describe(it.copy())
+            + " ("
+            + it.s.copy()
+            + ") as "
+            + want.copy()
+        )
+    return v_bottom(
+        "error in call to "
+        + name
+        + ": invalid list element "
+        + String(idx)
+        + " in argument 0 to call: cannot use value "
+        + describe(it.copy())
+        + " ("
+        + kind_name(it.kind)
+        + ") as "
+        + want.copy()
+    )
+
+
+
 def eval_stdlib_func(
     name: String, args: List[Value], exps: String = ""
 ) raises -> Value:
@@ -991,9 +1035,10 @@ def _eval_stdlib_inner(name: String, args: List[Value]) raises -> Value:
         var total = 0.0
         var all_int = True
         var best = lv.items[0].copy()
-        for it in lv.items:
+        for idx2 in range(len(lv.items)):
+            var it = lv.items[idx2].copy()
             if not _is_num(it):
-                return v_bottom(name + " expects numbers")
+                return _elem_err(name.copy(), idx2, it.copy(), String("number"))
             if it.kind != K_INT:
                 all_int = False
             total += Float64(it.i) if it.kind == K_INT else it.f
@@ -1021,6 +1066,23 @@ def _eval_stdlib_inner(name: String, args: List[Value]) raises -> Value:
                 + ", want 2)"
             )
         var lv = _arg(args.copy(), 0, name.copy())
+        var sepv = _arg(args.copy(), 1, name.copy())
+        if sepv.kind == K_KIND:
+            return v_bottom(
+                "cannot use "
+                + sepv.s.copy()
+                + " (type "
+                + sepv.s.copy()
+                + ") as string in argument 2 to strings.Join"
+            )
+        if sepv.kind != K_STRING and sepv.kind != K_BYTES and sepv.kind != K_BOTTOM:
+            return v_bottom(
+                "cannot use value "
+                + describe(sepv.copy())
+                + " (type "
+                + kind_name(sepv.kind)
+                + ") as string in argument 2 to strings.Join"
+            )
         var sep = _sarg(args.copy(), 1, name.copy())
         if lv.kind != K_LIST or _bad(_arg(args.copy(), 1, name.copy())):
             return v_bottom("strings.Join expects (list, string)")
@@ -1036,7 +1098,7 @@ def _eval_stdlib_inner(name: String, args: List[Value]) raises -> Value:
             elif it.kind == K_BYTES:
                 out += it.s
             else:
-                return v_bottom("strings.Join expects string elements")
+                return _elem_err(name.copy(), i, it.copy(), String("string"))
         return v_string(out.copy())
     if name == "strings.Split" or name == "strings.SplitAfter":
         var s = _sarg(args.copy(), 0, name.copy())
