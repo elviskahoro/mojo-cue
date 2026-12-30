@@ -2784,6 +2784,69 @@ def _divmod_int(name: String, a: Value, b: Value) -> Value:
     return v_int(a.i - qe * b.i)
 
 
+def _find_less_expr(st_expr: Expr) -> Expr:
+    var out = expr_null()
+    if st_expr.kind == E_STRUCT:
+        for f in st_expr.fields:
+            if f.kind == F_FIELD and f.name == "less":
+                return f.value.copy()
+    return out.copy()
+
+
+def _eval_list_sort(e: Expr, env: Env) raises -> Value:
+    # list.Sort(list, cmp): cmp is a struct {x, y, less} evaluated per
+    # pair with x/y bound to the elements (Go pkg/list semantics).
+    if len(e.args) != 2:
+        return v_bottom("error in call to list.Sort: expects 2 arguments")
+    var lv = eval_expr(e.args[0].copy(), env.copy())
+    if lv.kind == K_BOTTOM:
+        return _cycle_wrap(lv.copy(), env.copy())
+    if lv.kind == K_DISJ:
+        lv = _barg_from(lv.copy())
+    if lv.kind != K_LIST:
+        return v_bottom("error in call to list.Sort: first argument must be a list")
+    var cmp_expr = e.args[1].copy()
+    var less_e = _find_less_expr(cmp_expr.copy())
+    var cmp_val = v_top()
+    if less_e.kind == E_NULL:
+        cmp_val = eval_expr(cmp_expr.copy(), env.copy())
+        if cmp_val.kind == K_BOTTOM:
+            return _cycle_wrap(cmp_val.copy(), env.copy())
+        if cmp_val.kind == K_STRUCT and len(cmp_val.src_exprs) > 0:
+            less_e = _find_less_expr(cmp_val.src_exprs[0].copy())
+    if less_e.kind == E_NULL:
+        return v_bottom("error in call to list.Sort: comparator has no less field")
+    var items = lv.items.copy()
+    for i in range(len(items)):
+        for j in range(i + 1, len(items)):
+            var sc = Dict[String, Value]()
+            sc["x"] = items[j].copy()
+            sc["y"] = items[i].copy()
+            var env2 = _env_with(env.copy(), sc.copy())
+            if cmp_val.kind == K_STRUCT:
+                env2 = _env_with(
+                    env.copy(),
+                    _struct_scope(cmp_val.copy(), Dict[String, Value]()).copy(),
+                )
+                env2 = _env_with(env2.copy(), sc.copy())
+            var r = eval_expr(less_e.copy(), env2.copy())
+            if r.kind == K_BOTTOM:
+                return v_bottom("error in call to list.Sort: " + r.err.copy())
+            if r.kind == K_DISJ:
+                r = _barg_from(r.copy())
+            if r.kind == K_BOOL and r.b:
+                var tmp = items[i].copy()
+                items[i] = items[j].copy()
+                items[j] = tmp.copy()
+            elif r.kind != K_BOOL:
+                return v_bottom(
+                    "error in call to list.Sort: less must return bool"
+                )
+    var out = v_list(items.copy())
+    out.open_tail = lv.open_tail
+    return out.copy()
+
+
 def _eval_call(e: Expr, env: Env) raises -> Value:
     var name = e.sval
     if name.byte_length() > 0:
@@ -2818,6 +2881,8 @@ def _eval_call(e: Expr, env: Env) raises -> Value:
                 + kind_name(callee.kind)
                 + ")"
             )
+        if callee.s == "list.Sort":
+            return _eval_list_sort(e.copy(), env.copy())
         if callee.s == "error" and len(e.args) == 1:
             if _error_arg_needs_defer(e.args[0].copy(), env.copy()):
                 return _defer_error_call(e.copy())
@@ -4553,15 +4618,16 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
                         local.copy(),
                         _prev_seed_scope(st.vals[f.name].copy(), f.name.copy()).copy(),
                     )
-                if (
-                    f.kind == F_FIELD
-                    and f.label_expr.kind == E_NULL
-                    and f.name.byte_length() > 0
-                    and struct_has(next_st, f.name.copy())
-                ):
+                if f.kind == F_FIELD and f.label_expr.kind == E_NULL:
+                    # Seed ident lookup with all fields computed so far
+                    # this iteration (conjunct-merged values included),
+                    # so later fields see concrete earlier fields
+                    # (Gauss-Seidel vertex evaluation).
                     var sc_conj = Dict[String, Value]()
-                    sc_conj[f.name.copy()] = struct_get(next_st, f.name.copy()).copy()
-                    env4 = _env_with(env4.copy(), sc_conj.copy())
+                    for nm2 in next_st.names:
+                        sc_conj[nm2.copy()] = next_st.vals[nm2].copy()
+                    if len(sc_conj) > 0:
+                        env4 = _env_with(env4.copy(), sc_conj.copy())
                 _ = _apply_field(next_st, f.copy(), env4.copy())
                 _merge_conjunct_fields(next_st, env_in.copy())
                 if (
