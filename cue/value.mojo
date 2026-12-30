@@ -577,6 +577,25 @@ def struct_add_required(mut v: Value, name: String):
     v.optional = kept.copy()
 
 
+def encode_regular_name(name: String) -> String:
+    # Regular fields declared with quoted labels ("#Foo", "_hid") live
+    # in Go's regular namespace, distinct from definition/hidden fields
+    # with the same text. Encode with a trailing marker byte.
+    if name.byte_length() > 0:
+        var c0 = String(name[byte=0:1])
+        if c0 == "#" or c0 == "_":
+            return name.copy() + String("\x01")
+    return name.copy()
+
+
+def decode_regular_name(name: String) -> String:
+    if name.byte_length() > 0 and String(
+        name[byte = name.byte_length() - 1 : name.byte_length()]
+    ) == "\x01":
+        return String(name[byte=0:name.byte_length() - 1])
+    return name.copy()
+
+
 def is_hidden_name(name: String) -> Bool:
     if name.byte_length() == 0:
         return False
@@ -1470,7 +1489,7 @@ def apply_patterns(mut st: Value) raises -> Bool:
         # definition closes the pattern value via _close_deep, not by
         # forcing closed here.
         for name in st.names:
-            if pattern_matches(label.copy(), name):
+            if pattern_matches(label.copy(), decode_regular_name(name.copy())):
                 var u = unify(st.vals[name].copy(), cpval.copy())
                 if u.kind == K_BOTTOM:
                     st.vals[name] = v_bottom("field '" + name + "': " + u.err)
@@ -3222,7 +3241,8 @@ def _quote_cue(s: String) -> String:
     return _escape_json_string(s)
 
 
-def _cue_label(name: String) -> String:
+def _cue_label(name_in: String) -> String:
+    var name = decode_regular_name(name_in.copy())
     var ok = name.byte_length() > 0
     for i in range(name.byte_length()):
         var b = Int(name.as_bytes()[i])

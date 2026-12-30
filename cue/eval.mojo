@@ -28,6 +28,7 @@ from .value import _scalar_of
 from .value import _is_temporal_bottom
 from .value import _is_conflict_bottom
 from .value import v_bigint, int_text, _bi_op, _bound_pairs
+from .value import encode_regular_name, decode_regular_name
 from .value import _join
 from .value import _unify_structs
 from .value import _name_in
@@ -2427,6 +2428,12 @@ def _index(mut base: Value, idx: Value) raises -> Value:
     if base.kind == K_STRUCT and idx.kind == K_STRING:
         # Index access sees regular fields only; definitions and
         # hidden fields are undefined via index (select still works).
+        # Quoted regular labels ("#Foo") are encoded distinctly.
+        var enc_name = encode_regular_name(idx.s.copy())
+        if enc_name != idx.s and struct_has(base, enc_name.copy()):
+            if enc_name in base.optional and enc_name not in base.present_fields:
+                return v_bottom("cannot reference optional field: " + idx.s)
+            return struct_get(base, enc_name.copy())
         if is_hidden_name(idx.s.copy()):
             return v_bottom('undefined field: "' + idx.s + '"')
         if struct_has(base, idx.s):
@@ -3435,7 +3442,7 @@ def _comp_scopes(
                 continue
             var sc = Dict[String, Value]()
             if clause.name.byte_length() > 0:
-                sc[clause.name] = v_string(name.copy())
+                sc[clause.name] = v_string(decode_regular_name(name.copy()))
             sc[clause.var_name] = it.vals[name].copy()
             scopes.append(sc.copy())
         return (True, scopes.copy(), v_top())
@@ -3670,7 +3677,7 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
         if f.label_expr.kind != E_NULL:
             var lv = eval_expr(f.label_expr.copy(), env.copy())
             if lv.kind == K_STRING:
-                fname = lv.s.copy()
+                fname = encode_regular_name(lv.s.copy())
             elif lv.kind == K_BOTTOM:
                 struct_set(st, "_", lv.copy())
                 return True

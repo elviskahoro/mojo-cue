@@ -295,6 +295,11 @@ struct Parser(Copyable, Movable):
         var t = self.cur()
         if t.kind == T_IDENT or t.kind == T_STRING:
             _ = self.advance()
+            var fname_text = t.text.copy()
+            if t.kind == T_STRING and fname_text.byte_length() > 0:
+                var fc0 = String(fname_text[byte=0:1])
+                if fc0 == "#" or fc0 == "_":
+                    fname_text = fname_text.copy() + String("\x01")
             var optional = False
             var required = False
             if self.at(T_QUEST):
@@ -325,7 +330,7 @@ struct Parser(Copyable, Movable):
                         var pfields = List[Field]()
                         pfields.append(pat2[1].copy())
                         return field_named(
-                            t.text,
+                            fname_text,
                             optional,
                             required,
                             False,
@@ -336,10 +341,10 @@ struct Parser(Copyable, Movable):
                     var one = List[Field]()
                     one.append(rest.copy())
                     return field_named(
-                        t.text, optional, required, False, expr_struct(one.copy())
+                        fname_text, optional, required, False, expr_struct(one.copy())
                     )
                 var v = self.parse_expr()
-                return field_named(t.text, optional, required, False, v)
+                return field_named(fname_text, optional, required, False, v)
             self.pos = save
         var e = self.parse_expr()
         if self.at(T_ELLIPSIS) and self.pos > 0:
