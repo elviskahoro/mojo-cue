@@ -50,7 +50,6 @@ eval/issue3301.txtar
 eval/issue3330.txtar
 eval/issue3709.txtar
 eval/issue3787.txtar
-eval/issue3919.txtar
 eval/issue599.txtar
 eval/notify.txtar
 export/issue2119.txtar
@@ -62,11 +61,9 @@ fulleval/026_dont_convert_incomplete_errors_to_non-incomplete.txtar
 fulleval/027_len_of_incomplete_types.txtar
 fulleval/029_Issue_#94.txtar
 fulleval/030_retain_references_with_interleaved_embedding.txtar
-fulleval/035_optionals_with_label_filters.txtar
 references/incomplete.txtar
 references/optional.txtar
 resolve/012_bound_conversions.txtar
-resolve/025_definitions.txtar
 resolve/027_new-style_definitions.txtar
 resolve/040_references_from_template_to_concrete.txtar
 resolve/045_range_unification.txtar
