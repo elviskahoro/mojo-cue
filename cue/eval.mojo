@@ -2365,6 +2365,10 @@ def _index(mut base: Value, idx: Value) raises -> Value:
             return _index(chosen, idx.copy())
         return v_bottom("index on disjunction " + describe(base.copy()))
     if base.kind == K_STRUCT and idx.kind == K_STRING:
+        # Index access sees regular fields only; definitions and
+        # hidden fields are undefined via index (select still works).
+        if is_hidden_name(idx.s.copy()):
+            return v_bottom('undefined field: "' + idx.s + '"')
         if struct_has(base, idx.s):
             if idx.s in base.optional and idx.s not in base.present_fields:
                 return v_bottom("cannot reference optional field: " + idx.s)
