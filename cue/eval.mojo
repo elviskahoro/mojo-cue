@@ -3939,9 +3939,14 @@ def _apply_patterns_eval(
             continue
         var label = st.pat_labels[pi].copy()
         var pexpr = st.pat_exprs[pi].copy()
-        for nm in st.names:
-            if not pattern_matches(label.copy(), nm):
-                continue
+        # Snapshot matching fields: fields added by this pattern must
+        # not be re-matched by the same pattern (fulleval/008 nested
+        # templates would otherwise recurse into their own output).
+        var match_names = List[String]()
+        for nm0 in st.names:
+            if pattern_matches(label.copy(), nm0):
+                match_names.append(nm0.copy())
+        for nm in match_names:
             var sc = Dict[String, Value]()
             if a1.byte_length() > 0 and a1 != "_":
                 sc[a1] = v_string(nm.copy())
