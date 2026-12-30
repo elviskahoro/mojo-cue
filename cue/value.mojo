@@ -1495,6 +1495,8 @@ def apply_patterns(mut st: Value) raises -> Bool:
                     st.vals[name] = v_bottom("field '" + name + "': " + u.err)
                     ok = False
                 else:
+                    if u.kind == K_STRUCT and len(cpval.src_exprs) > 0:
+                        u.src_exprs = cpval.src_exprs.copy()
                     st.vals[name] = u.copy()
     return ok
 

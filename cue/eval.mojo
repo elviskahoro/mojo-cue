@@ -30,6 +30,7 @@ from .value import _is_conflict_bottom
 from .value import v_bigint, int_text, _bi_op, _bound_pairs
 from .value import encode_regular_name, decode_regular_name
 from .value import _join
+from .value import _contains_bottom
 from .value import _unify_structs
 from .value import _name_in
 from .value import _validator_detail
@@ -569,6 +570,19 @@ def _reeval_src_with_prev(
         elif hit_ref.closed:
             l_ref = _close_top(l_ref.copy())
     return l_ref.copy()
+
+
+def _bottom_field_count(v: Value) raises -> Int:
+    var n = 0
+    if v.kind == K_BOTTOM:
+        return 1
+    if v.kind == K_STRUCT:
+        for nm in v.names:
+            n += _bottom_field_count(v.vals[nm].copy())
+    elif v.kind == K_LIST or v.kind == K_DISJ:
+        for it in v.items:
+            n += _bottom_field_count(it.copy())
+    return n
 
 
 def _prefer_concrete(plain: Value, reval: Value) raises -> Value:
@@ -1943,6 +1957,54 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
                 if disj_is_lhs:
                     return unify(rebuilt.copy(), r0.copy())
                 return unify(l0.copy(), rebuilt.copy())
+        # Struct conjuncts whose plain unification leaves bottoms from
+        # stale sibling values (res: tpl & {d: y} with s: "a"+d): re-
+        # evaluate the struct source seeded with the unified partner.
+        var pair_sides = List[Value]()
+        pair_sides.append(l0.copy())
+        pair_sides.append(r0.copy())
+        for si11 in range(2):
+            var sv11 = pair_sides[si11].copy()
+            var ov11 = pair_sides[1 - si11].copy()
+            if (
+                sv11.kind == K_STRUCT
+                and (len(sv11.src_exprs) > 0 or len(sv11.pat_exprs) > 0)
+                and ov11.kind == K_STRUCT
+            ):
+                var plain11 = unify(sv11.copy(), ov11.copy())
+                if plain11.kind == K_STRUCT and _contains_bottom(plain11.copy()):
+                    var best11 = plain11.copy()
+                    var seen_src = List[String]()
+                    var cand_srcs = sv11.src_exprs.copy()
+                    for pe11 in sv11.pat_exprs:
+                        cand_srcs.append(pe11.copy())
+                    for src11 in cand_srcs:
+                        var st11 = _expr_text(src11.copy())
+                        var dup11 = False
+                        for ss11 in seen_src:
+                            if ss11 == st11:
+                                dup11 = True
+                                break
+                        if dup11:
+                            continue
+                        seen_src.append(st11.copy())
+                        var reval11 = _reeval_src_with_prev(
+                            src11.copy(),
+                            sv11.copy(),
+                            env.copy(),
+                            plain11.copy(),
+                            String(""),
+                        )
+                        if reval11.kind == K_STRUCT:
+                            var cand11 = _prefer_concrete(
+                                best11.copy(), unify(reval11.copy(), ov11.copy())
+                            )
+                            if _bottom_field_count(cand11.copy()) < _bottom_field_count(
+                                best11.copy()
+                            ):
+                                best11 = cand11.copy()
+                    if to_cue(best11.copy()) != to_cue(plain11.copy()):
+                        return best11.copy()
         return unify(l0.copy(), r0.copy())
     var l = eval_expr(e.children[0].copy(), env.copy())
     var r = eval_expr(e.children[1].copy(), env.copy())
@@ -3643,6 +3705,8 @@ def _apply_patterns_eval(mut st: Value, env: Env) raises:
             )
             var pv = eval_expr(pexpr.copy(), env2.copy())
             var u = unify(st.vals[nm].copy(), pv.copy())
+            if u.kind == K_STRUCT and len(pv.src_exprs) > 0:
+                u.src_exprs = pv.src_exprs.copy()
             st.vals[nm] = u.copy()
 
 
