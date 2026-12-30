@@ -2253,6 +2253,12 @@ def _is_temporal_bottom(v: Value) -> Bool:
         and String(err_t[byte = 0 : p4.byte_length()]) == p4
     ):
         return True
+    var pp = "pending field: "
+    if (
+        err_t.byte_length() > pp.byte_length()
+        and String(err_t[byte = 0 : pp.byte_length()]) == pp
+    ):
+        return True
     var p1 = "undefined identifier: "
     var p2 = "cycle with field: "
     var p3 = "cannot reference optional field: "
@@ -3105,13 +3111,40 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
     )
 
 
+def finalize_pending_err(err: String) -> String:
+    # Boundary conversion: pending-field temporals that survive to the
+    # final value are genuine undefined fields (Go error text).
+    var pend = String("pending field: ")
+    var stripped = String("")
+    var err_s = err.copy()
+    while err_s.byte_length() > 7 and String(err_s[byte=0:7]) == "field '":
+        var colon_at2 = -1
+        for ci2 in range(err_s.byte_length() - 1):
+            if ci2 + 3 <= err_s.byte_length() and String(
+                err_s[byte = ci2 : ci2 + 3]
+            ) == "': ":
+                colon_at2 = ci2 + 3
+                break
+        if colon_at2 < 0:
+            break
+        stripped += String(err_s[byte=0:colon_at2])
+        err_s = String(err_s[byte=colon_at2:err_s.byte_length()])
+    if (
+        err_s.byte_length() > pend.byte_length()
+        and String(err_s[byte=0:pend.byte_length()]) == pend
+    ):
+        var rest2 = String(err_s[byte=pend.byte_length():err_s.byte_length()])
+        return stripped.copy() + "undefined field: " + rest2.copy()
+    return err.copy()
+
+
 def value_errors(v: Value, path: String, depth: Int = 0) raises -> List[String]:
     var out = List[String]()
     if depth > 100:
         out.append(path + ": structural cycle detected")
         return out.copy()
     if v.kind == K_BOTTOM:
-        out.append(path + ": " + v.err)
+        out.append(path + ": " + finalize_pending_err(v.err.copy()))
         return out.copy()
     if v.kind == K_DISJ:
         for opt in v.items:
@@ -3367,7 +3400,7 @@ def to_cue(v_in: Value, depth: Int = 0) raises -> String:
             parts.append(p)
         return _join(parts, " | ")
     if v.kind == K_BOTTOM:
-        return "_|_ (" + v.err + ")"
+        return "_|_ (" + finalize_pending_err(v.err.copy()) + ")"
     if v.kind == K_NULL:
         return String("null")
     if v.kind == K_BOOL:

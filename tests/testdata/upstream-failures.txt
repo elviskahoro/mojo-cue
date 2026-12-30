@@ -8,7 +8,6 @@ cycle/023_reentrance.txtar
 cycle/049_self-reference_cycles_conflicts_with_strings.txtar
 cycle/051_resolved_self-reference_cycles_with_disjunction.txtar
 cycle/chain.txtar
-cycle/compbottom.txtar
 cycle/constraints.txtar
 cycle/disjunction.txtar
 cycle/inline_non_recursive.txtar

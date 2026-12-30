@@ -1270,6 +1270,20 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
             root_e.children
         ) > 0:
             root_e = root_e.children[0].copy()
+        if (
+            base.kind == K_STRUCT
+            and root_e.kind != E_STRUCT
+            and len(base.pat_labels) == 0
+            and not struct_has(base.copy(), e.sval.copy())
+            and e.sval not in base.optional
+            and e.sval not in base.required
+            and _select_base_in_struct_scope(root_e.copy(), env_e.copy())
+        ):
+            # Scope-snapshot struct from an earlier fixpoint iteration
+            # may not have the field yet (it appears in a later pass).
+            # Defer as temporal pending-field; _resolve_undefined
+            # rewrites leftovers to undefined-field at eval tail.
+            return v_bottom("pending field: " + e.sval.copy())
         return _select(base, e.sval, root_e.kind == E_STRUCT)
     if e.kind == E_INDEX:
         var base = eval_expr(e.children[0].copy(), env_e.copy())
@@ -2049,6 +2063,12 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
         var lb = l.kind == K_BOTTOM
         var rb = r.kind == K_BOTTOM
         if lb and rb:
+            # Temporal bottom (unresolved ref) compared to _|_ is
+            # incomplete, not true: propagate so guards defer.
+            if e.children[1].kind == E_BOTTOMLIT and _is_temporal_bottom(l.copy()):
+                return l.copy()
+            if e.children[0].kind == E_BOTTOMLIT and _is_temporal_bottom(r.copy()):
+                return r.copy()
             return v_bool(op == "==")
         var llit = e.children[0].kind == E_BOTTOMLIT
         var rlit = e.children[1].kind == E_BOTTOMLIT
@@ -2723,7 +2743,7 @@ def _eval_exists(e0: Expr, env: Env) raises -> Value:
                 break
             i2 -= 1
         if found_scope < 0:
-            return v_bottom(err_arg)
+            return v_bottom("undefined identifier: " + nm0.copy())
         var sc = env[found_scope].copy()
         if "self" in sc and sc["self"].kind == K_STRUCT:
             var selfv = sc["self"].copy()
@@ -2752,6 +2772,10 @@ def _eval_exists(e0: Expr, env: Env) raises -> Value:
         var ival = step_ints[si]
         if cur.kind == K_DISJ:
             cur = _barg_from(cur.copy())
+        if cur.kind == K_BOTTOM:
+            # Unresolved intermediate (fixpoint temporal or real error):
+            # propagate so guards defer/fail like the operand itself.
+            return cur.copy()
         if is_idx:
             if cur.kind == K_LIST:
                 if ival >= 0 and ival < len(cur.items):
@@ -2933,6 +2957,21 @@ def _eval_list_sort(e: Expr, env: Env) raises -> Value:
     var out = v_list(items.copy())
     out.open_tail = lv.open_tail
     return out.copy()
+
+
+
+def _select_base_in_struct_scope(root_e: Expr, env: Env) raises -> Bool:
+    # Pending-field deferral applies only to bases resolved in a
+    # struct scope (fixpoint snapshots); stable import-scope values
+    # (e.g. list.max on the stdlib package) error permanently.
+    if root_e.kind != E_IDENT:
+        return False
+    var i = len(env) - 1
+    while i >= 0:
+        if root_e.sval in env[i]:
+            return "self" in env[i]
+        i -= 1
+    return False
 
 
 def _eval_call(e: Expr, env: Env) raises -> Value:
