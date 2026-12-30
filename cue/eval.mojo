@@ -638,10 +638,8 @@ def _def_rhs_field_check(idn: String, hit: Value, rhs: Value) raises -> Value:
                 continue
             if rn in hit.closed_names:
                 allowed = True
-            for pi in range(len(hit.pat_labels)):
-                if pattern_matches(hit.pat_labels[pi].copy(), rn.copy()):
-                    allowed = True
-                    break
+            elif _closed_allows(hit.copy(), rn.copy()):
+                allowed = True
             if not allowed:
                 return v_bottom(rn.copy() + ": field not allowed")
         elif not _closed_allows(hit.copy(), rn.copy()):

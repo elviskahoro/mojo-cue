@@ -23,7 +23,6 @@ cycle/issue4397.txtar
 cycle/issue4399.txtar
 cycle/issue502.txtar
 definitions/hidden.txtar
-definitions/issue271.txtar
 definitions/issue317.txtar
 definitions/issue342.txtar
 disjunctions/discriminator.txtar

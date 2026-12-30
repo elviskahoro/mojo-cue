@@ -1657,6 +1657,32 @@ def _unify_structs(a: Value, b: Value, partial: Bool = False) raises -> Value:
             b.pat_groups[pi] + max_group + 1 if b.closed else b.pat_groups[pi]
         )
         out.pat_closed[idx2] = b.pat_closed[pi]
+    # A closed conjunct contributing no patterns forms its own closed
+    # group with no matching pattern: fields are allowed only via
+    # closed_names (Go CloseInfo groups; definitions/issue271).
+    var need_sentinel = False
+    if len(a.pat_labels) > 0 and len(b.pat_labels) == 0 and (b.closed or b.deep_closed):
+        need_sentinel = True
+    if len(b.pat_labels) > 0 and len(a.pat_labels) == 0 and (a.closed or a.deep_closed):
+        need_sentinel = True
+    if need_sentinel and len(out.pat_labels) > 0:
+        var has_sentinel = False
+        for pl0 in out.pat_labels:
+            if pl0.kind == K_INT:
+                has_sentinel = True
+                break
+        if not has_sentinel:
+            out.pat_labels.append(v_int(0))
+            out.pat_vals.append(v_top())
+            out.pat_exprs.append(out.pat_exprs[0].copy())
+            var sg = -1
+            for gg0 in out.pat_groups:
+                if gg0 > sg:
+                    sg = gg0
+            out.pat_groups.append(sg + 1)
+            out.pat_closed.append(True)
+            out.pat_a1.append(String(""))
+            out.pat_a2.append(String(""))
     # Dedup identical patterns (same label/value/aliases): self-unifies
     # during fixpoint re-evaluation otherwise duplicate pattern lists
     # every iteration, blowing up pattern application.
