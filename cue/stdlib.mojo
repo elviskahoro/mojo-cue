@@ -290,6 +290,8 @@ def _yaml_pkg() -> Value:
     f.append("encoding/yaml.Marshal")
     n.append("Unmarshal")
     f.append("encoding/yaml.Unmarshal")
+    n.append("MarshalStream")
+    f.append("encoding/yaml.MarshalStream")
     return _pkg(n.copy(), f.copy())
 
 
@@ -1689,6 +1691,15 @@ def _eval_stdlib_inner(name: String, args: List[Value]) raises -> Value:
     # ---- encoding/yaml (subset deferred: JSON-compatible YAML only) ----
     if name == "encoding/yaml.Marshal":
         var v = _arg(args.copy(), 0, name.copy())
+        if (
+            v.kind == K_KIND
+            or v.kind == K_TOP
+            or v.kind == K_BOUND
+            or (v.kind == K_DISJ and v.default_idx < 0)
+        ):
+            return v_bottom(
+                "error in call to encoding/yaml.Marshal: non-concrete argument 0:"
+            )
         try:
             _yaml_check_concrete(v.copy())
             return v_bytes(_yaml_block(v.copy(), ""))
@@ -1699,6 +1710,43 @@ def _eval_stdlib_inner(name: String, args: List[Value]) raises -> Value:
                     "error in call to encoding/yaml.Marshal: incomplete value string:"
                 )
             return v_bottom("error in call to encoding/yaml.Marshal: " + em2.copy())
+    if name == "encoding/yaml.MarshalStream":
+        var v = _arg(args.copy(), 0, name.copy())
+        if (
+            v.kind == K_KIND
+            or v.kind == K_TOP
+            or v.kind == K_BOUND
+            or (v.kind == K_DISJ and v.default_idx < 0)
+        ):
+            return v_bottom(
+                "error in call to encoding/yaml.MarshalStream: non-concrete argument 0:"
+            )
+        if v.kind != K_LIST:
+            return v_bottom(
+                "error in call to encoding/yaml.MarshalStream: argument must be a list"
+            )
+        var stream_out = String("")
+        for si3 in range(len(v.items)):
+            var it3 = v.items[si3].copy()
+            if (
+                it3.kind == K_KIND
+                or it3.kind == K_TOP
+                or it3.kind == K_BOUND
+                or (it3.kind == K_DISJ and it3.default_idx < 0)
+            ):
+                return v_bottom(
+                    "error in call to encoding/yaml.MarshalStream: non-concrete argument 0:"
+                )
+            try:
+                _yaml_check_concrete(it3.copy())
+            except e:
+                return v_bottom(
+                    "error in call to encoding/yaml.MarshalStream: " + String(e)
+                )
+            if si3 > 0:
+                stream_out += "---\n"
+            stream_out += _yaml_block(it3.copy(), "")
+        return v_string(stream_out.copy())
     if name == "text/template.Execute":
         if len(args) < 2:
             return v_bottom(

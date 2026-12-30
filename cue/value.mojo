@@ -1627,6 +1627,42 @@ def _err_weight(err: String) -> Int:
     return val + 1
 
 
+
+def _arm_key(v: Value) raises -> String:
+    # Structural identity for disjunct dedup, insensitive to bottom
+    # error text (field-wrapping variants of the same arm dedup).
+    if v.kind == K_BOTTOM:
+        return String("B")
+    if v.kind == K_STRUCT:
+        var out = String("S{")
+        for nm in v.names:
+            out += nm.copy()
+            if nm in v.optional:
+                out += "?"
+            if nm in v.required:
+                out += "!"
+            out += "="
+            out += _arm_key(v.vals[nm].copy())
+            out += ";"
+        out += "}"
+        return out.copy()
+    if v.kind == K_LIST:
+        var out = String("L[")
+        for it in v.items:
+            out += _arm_key(it.copy())
+            out += ","
+        out += "]"
+        return out.copy()
+    if v.kind == K_DISJ:
+        var out = String("D(")
+        for it in v.items:
+            out += _arm_key(it.copy())
+            out += ","
+        out += ")"
+        return out.copy()
+    return describe(v.copy())
+
+
 def _unify_structs(a: Value, b: Value, partial: Bool = False) raises -> Value:
     var out = v_struct()
     out.closed = a.closed or b.closed
@@ -2288,6 +2324,8 @@ def _is_temporal_bottom(v: Value) -> Bool:
         and String(err_t[byte=0:ip.byte_length()]) == ip
     ):
         err_t = String(err_t[byte=ip.byte_length():err_t.byte_length()])
+    if "non-concrete argument" in err_t:
+        return True
     var pp = "pending field: "
     if (
         err_t.byte_length() > pp.byte_length()
@@ -2802,8 +2840,15 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
                             both_def_idx.append(len(results))
                     if a_def_alt or b_def_alt:
                         u.is_default = True
+                    if u.kind == K_STRUCT:
+                        for se_a in ao[i].src_exprs:
+                            if len(u.src_exprs) < 4:
+                                u.src_exprs.append(se_a.copy())
+                        for se_b in bo[j].src_exprs:
+                            if len(u.src_exprs) < 4:
+                                u.src_exprs.append(se_b.copy())
                     results.append(u.copy())
-                    hard_flags.append(_contains_hard_bottom(u.copy()))
+                    hard_flags.append(_contains_permanent_bottom(u.copy()))
         var any_hard = False
         var any_clean = False
         for hf in hard_flags:
@@ -2931,9 +2976,9 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
         var old_to_new = List[Int]()
         for ri in range(len(results)):
             var found_at = -1
-            var rc = to_cue(results[ri].copy())
+            var rc = _arm_key(results[ri].copy())
             for di in range(len(deduped)):
-                if to_cue(deduped[di].copy()) == rc:
+                if _arm_key(deduped[di].copy()) == rc:
                     found_at = di
                     break
             if found_at < 0:

@@ -24,7 +24,6 @@ definitions/hidden.txtar
 definitions/issue317.txtar
 disjunctions/discriminator.txtar
 disjunctions/edge.txtar
-disjunctions/incomplete.txtar
 disjunctions/issue2209.txtar
 disjunctions/issue3857.txtar
 disjunctions/nested.txtar

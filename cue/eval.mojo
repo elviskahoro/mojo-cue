@@ -30,7 +30,7 @@ from .value import _is_conflict_bottom
 from .value import v_bigint, int_text, _bi_op, _bound_pairs
 from .value import encode_regular_name, decode_regular_name
 from .value import _join
-from .value import _contains_bottom
+from .value import _contains_bottom, _contains_permanent_bottom, _arm_key
 from .value import _unify_structs
 from .value import _name_in
 from .value import _validator_detail
@@ -625,6 +625,8 @@ def _prefer_concrete(plain: Value, reval: Value) raises -> Value:
             if nm in out.vals:
                 var merged = _prefer_concrete(p.vals[nm].copy(), out.vals[nm].copy())
                 struct_set(out, nm, merged.copy())
+            else:
+                struct_set(out, nm.copy(), p.vals[nm].copy())
         return out.copy()
     return r.copy()
 
@@ -1789,6 +1791,70 @@ def _disj_text(v: Value) raises -> String:
     return joined.copy() + " (type " + ty.copy() + ")"
 
 
+def _kind_field_count(v: Value) raises -> Int:
+    var n = 0
+    if v.kind == K_KIND or v.kind == K_TOP or v.kind == K_BOUND:
+        return 1
+    if v.kind == K_STRUCT:
+        for nm in v.names:
+            n += _kind_field_count(v.vals[nm].copy())
+    elif v.kind == K_LIST or v.kind == K_DISJ:
+        for it in v.items:
+            n += _kind_field_count(it.copy())
+    return n
+
+
+def _gated_reval_pair(sv: Value, ov: Value, env: Env) raises -> Value:
+    # Plain-unify two struct conjuncts; if bottoms remain, re-evaluate
+    # sv's sources seeded with the unified partner merged with any
+    # outer __cue_prev__ seed. Returns improved result or plain.
+    var plain = unify(sv.copy(), ov.copy())
+    if plain.kind != K_STRUCT or not _contains_bottom(plain.copy()):
+        return plain.copy()
+    var best = plain.copy()
+    var seen_src = List[String]()
+    var cand_srcs = sv.src_exprs.copy()
+    for pe in sv.pat_exprs:
+        cand_srcs.append(pe.copy())
+    for src_e in cand_srcs:
+        var stx = _expr_text(src_e.copy())
+        var dupx = False
+        for ssx in seen_src:
+            if ssx == stx:
+                dupx = True
+                break
+        if dupx:
+            continue
+        seen_src.append(stx.copy())
+        var hint = plain.copy()
+        var ei = len(env) - 1
+        while ei >= 0:
+            if "__cue_prev__" in env[ei]:
+                var opv = env[ei]["__cue_prev__"].copy()
+                if opv.kind == K_STRUCT:
+                    var mh = unify(plain.copy(), opv.copy())
+                    if mh.kind == K_STRUCT:
+                        hint = mh.copy()
+                elif opv.kind == K_DISJ:
+                    for altp in opv.items:
+                        if altp.kind == K_STRUCT:
+                            var mh2 = unify(plain.copy(), altp.copy())
+                            if mh2.kind == K_STRUCT and _kind_field_count(
+                                mh2.copy()
+                            ) < _kind_field_count(hint.copy()):
+                                hint = mh2.copy()
+                break
+            ei -= 1
+        var reval = _reeval_src_with_prev(
+            src_e.copy(), sv.copy(), env.copy(), hint.copy(), String("")
+        )
+        if reval.kind == K_STRUCT:
+            var cand = _prefer_concrete(best.copy(), unify(reval.copy(), ov.copy()))
+            if _bottom_field_count(cand.copy()) < _bottom_field_count(best.copy()):
+                best = cand.copy()
+    return best.copy()
+
+
 def _eval_binary(e: Expr, env: Env) raises -> Value:
     var op = e.sval
     if op == "&" or op == "|":
@@ -1994,9 +2060,33 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
             var any_reval = False
             for arm9 in disj_side.items:
                 if arm9.kind == K_STRUCT and len(arm9.src_exprs) > 0:
-                    var re_arm = eval_expr(arm9.src_exprs[0].copy(), env_dj.copy())
-                    if re_arm.kind == K_STRUCT:
-                        arms2.append(re_arm.copy())
+                    var best_arm = arm9.copy()
+                    var best_arm_srcs = arm9.src_exprs.copy()
+                    for pe9 in arm9.pat_exprs:
+                        best_arm_srcs.append(pe9.copy())
+                    var seen9 = List[String]()
+                    for src9 in best_arm_srcs:
+                        var tx9 = _expr_text(src9.copy())
+                        var dup9 = False
+                        for ss9 in seen9:
+                            if ss9 == tx9:
+                                dup9 = True
+                                break
+                        if dup9:
+                            continue
+                        seen9.append(tx9.copy())
+                        var re_arm = eval_expr(src9.copy(), env_dj.copy())
+                        if re_arm.kind == K_STRUCT:
+                            var cand9 = _prefer_concrete(
+                                arm9.copy(),
+                                unify(re_arm.copy(), other_side.copy()),
+                            )
+                            if _bottom_field_count(
+                                cand9.copy()
+                            ) < _bottom_field_count(best_arm.copy()):
+                                best_arm = cand9.copy()
+                    if to_cue(best_arm.copy()) != to_cue(arm9.copy()):
+                        arms2.append(best_arm.copy())
                         any_reval = True
                         continue
                 arms2.append(arm9.copy())
@@ -2020,39 +2110,70 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
                 and ov11.kind == K_STRUCT
             ):
                 var plain11 = unify(sv11.copy(), ov11.copy())
-                if plain11.kind == K_STRUCT and _contains_bottom(plain11.copy()):
-                    var best11 = plain11.copy()
-                    var seen_src = List[String]()
-                    var cand_srcs = sv11.src_exprs.copy()
-                    for pe11 in sv11.pat_exprs:
-                        cand_srcs.append(pe11.copy())
-                    for src11 in cand_srcs:
-                        var st11 = _expr_text(src11.copy())
-                        var dup11 = False
-                        for ss11 in seen_src:
-                            if ss11 == st11:
-                                dup11 = True
-                                break
-                        if dup11:
+                var best11 = _gated_reval_pair(sv11.copy(), ov11.copy(), env.copy())
+                if to_cue(best11.copy()) != to_cue(plain11.copy()):
+                    return best11.copy()
+        # Disjunction x disjunction: per-pair gated re-evaluation so
+        # arms depending on outer conjuncts (crossproduct ok1: q.z
+        # with k from the outer conjunct) resolve during distribution.
+        if l0.kind == K_DISJ and r0.kind == K_DISJ and l0.default_idx < 0 and r0.default_idx < 0:
+            var has_def = False
+            for alt_d in l0.items:
+                if alt_d.is_default:
+                    has_def = True
+            for alt_d in r0.items:
+                if alt_d.is_default:
+                    has_def = True
+            if not has_def:
+                var man_results = List[Value]()
+                var man_perm = List[Bool]()
+                var improved_any = False
+                for pa in l0.items:
+                    for pb in r0.items:
+                        var plain_ab = unify(pa.copy(), pb.copy())
+                        var best_ab = plain_ab.copy()
+                        if pa.kind == K_STRUCT and pb.kind == K_STRUCT:
+                            var ga = _gated_reval_pair(pa.copy(), pb.copy(), env.copy())
+                            if _bottom_field_count(ga.copy()) < _bottom_field_count(best_ab.copy()):
+                                best_ab = ga.copy()
+                                improved_any = True
+                            var gb = _gated_reval_pair(pb.copy(), pa.copy(), env.copy())
+                            var gba = _prefer_concrete(best_ab.copy(), gb.copy())
+                            if _bottom_field_count(gba.copy()) < _bottom_field_count(best_ab.copy()):
+                                best_ab = gba.copy()
+                                improved_any = True
+                        if best_ab.kind == K_BOTTOM:
+                            man_perm.append(not _is_temporal_bottom(best_ab.copy()))
+                        elif best_ab.kind == K_STRUCT:
+                            man_results.append(best_ab.copy())
+                            man_perm.append(_contains_permanent_bottom(best_ab.copy()))
+                        else:
+                            man_results.append(best_ab.copy())
+                            man_perm.append(False)
+                if improved_any and len(man_results) > 0:
+                    var any_clean_m = False
+                    for pp2 in man_perm:
+                        if not pp2:
+                            any_clean_m = True
+                            break
+                    var kept_m = List[Value]()
+                    var kept_keys = List[String]()
+                    for mi in range(len(man_results)):
+                        if any_clean_m and man_perm[mi]:
                             continue
-                        seen_src.append(st11.copy())
-                        var reval11 = _reeval_src_with_prev(
-                            src11.copy(),
-                            sv11.copy(),
-                            env.copy(),
-                            plain11.copy(),
-                            String(""),
-                        )
-                        if reval11.kind == K_STRUCT:
-                            var cand11 = _prefer_concrete(
-                                best11.copy(), unify(reval11.copy(), ov11.copy())
-                            )
-                            if _bottom_field_count(cand11.copy()) < _bottom_field_count(
-                                best11.copy()
-                            ):
-                                best11 = cand11.copy()
-                    if to_cue(best11.copy()) != to_cue(plain11.copy()):
-                        return best11.copy()
+                        var mk = _arm_key(man_results[mi].copy())
+                        var dup_m = False
+                        for kk2 in kept_keys:
+                            if kk2 == mk:
+                                dup_m = True
+                                break
+                        if not dup_m:
+                            kept_keys.append(mk.copy())
+                            kept_m.append(man_results[mi].copy())
+                    if len(kept_m) > 0:
+                        if len(kept_m) == 1:
+                            return kept_m[0].copy()
+                        return v_disj(kept_m.copy(), -1)
         return unify(l0.copy(), r0.copy())
     var l = eval_expr(e.children[0].copy(), env.copy())
     var r = eval_expr(e.children[1].copy(), env.copy())
@@ -4618,6 +4739,12 @@ def _prefer_prev_concrete(prev: Value, next_v: Value) raises -> Value:
     var p = prev.copy()
     var n = next_v.copy()
     if (
+        n.kind == K_BOTTOM
+        and p.kind != K_BOTTOM
+        and _is_temporal_bottom(n.copy())
+    ):
+        return p.copy()
+    if (
         p.kind == K_STRING
         and n.kind == K_STRING
         and p.s != n.s
@@ -4644,6 +4771,11 @@ def _prefer_prev_concrete(prev: Value, next_v: Value) raises -> Value:
                     p.vals[nm].copy(), n.vals[nm].copy()
                 )
                 struct_set(n, nm, merged.copy())
+    if p.kind == K_DISJ and n.kind == K_DISJ and len(p.items) == len(n.items):
+        for ai in range(len(n.items)):
+            n.items[ai] = _prefer_prev_concrete(
+                p.items[ai].copy(), n.items[ai].copy()
+            )
     return n.copy()
 
 
@@ -4685,6 +4817,7 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
                     if (
                         not scope[kk].closed
                         and not scope[kk].deep_closed
+                        and len(scope[kk].names) == 0
                         and (psc2[kk].closed or psc2[kk].deep_closed)
                     ):
                         # Fresh open value wins over closed prev for
