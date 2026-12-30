@@ -309,6 +309,8 @@ def _kind_name_code(name: String) -> Int:
         return K_NULL
     if name == "bool":
         return K_BOOL
+    if name == "rune":
+        return K_INT
     if name == "int" or (name.byte_length() > 3 and String(name[byte=0:3]) == "int"):
         return K_INT
     if name == "uint" or (name.byte_length() > 4 and String(name[byte=0:4]) == "uint"):
@@ -522,6 +524,8 @@ def _is_sized_int_kind(name: String) -> Bool:
 def _kind_matches(want: String, v: Value) -> Bool:
     if want == "string":
         return v.kind == K_STRING
+    if want == "rune":
+        return _int_kind_matches("int32", v)
     if want == "int":
         return v.kind == K_INT
     if want == "float":
@@ -727,6 +731,38 @@ def _unify_kind(a: Value, b: Value) raises -> Value:
         return other.copy()
     if other.kind == K_TOP:
         return v_kind(want)
+    if other.kind == K_INT and (_is_sized_int_kind(want) or want == "rune"):
+        # Go: sized-int kind vs out-of-range int is an out-of-bound error.
+        var eff_want = "int32" if want == "rune" else want.copy()
+        var is_uint2 = String(eff_want[byte=0:4]) == "uint"
+        var bits2 = _kind_bits(eff_want, 4 if is_uint2 else 3)
+        var lo = 0
+        var hi = 0
+        var pow2 = 1
+        for _ in range(bits2):
+            pow2 = pow2 * 2
+        if is_uint2:
+            lo = 0
+            hi = pow2 - 1
+        else:
+            lo = -(pow2 // 2)
+            hi = pow2 // 2 - 1
+        if other.i > hi:
+            return v_bottom(
+                "invalid value "
+                + describe(other.copy())
+                + " (out of bound <="
+                + String(hi)
+                + ")"
+            )
+        if other.i < lo:
+            return v_bottom(
+                "invalid value "
+                + describe(other.copy())
+                + " (out of bound >="
+                + String(lo)
+                + ")"
+            )
     if a.kind == K_KIND:
         return v_bottom(
             "conflicting values "
@@ -887,16 +923,10 @@ def apply_patterns(mut st: Value) raises -> Bool:
             if has_alias and _contains_bottom(pval.copy()):
                 continue
         var cpval = pval.copy()
-        if cpval.kind == K_STRUCT:
-            cpval.closed = True
-        elif cpval.kind == K_DISJ:
-            var calts = List[Value]()
-            for calt in cpval.items:
-                var cc = calt.copy()
-                if cc.kind == K_STRUCT:
-                    cc.closed = True
-                calts.append(cc.copy())
-            cpval.items = calts.copy()
+        # Pattern values keep their own closedness: Go checks fields
+        # against pattern constraints in the parent validator, and a
+        # definition closes the pattern value via _close_deep, not by
+        # forcing closed here.
         for name in st.names:
             if pattern_matches(label.copy(), name):
                 var u = unify(st.vals[name].copy(), cpval.copy())
@@ -1541,6 +1571,10 @@ def _is_temporal_bottom(v: Value) -> Bool:
 def _is_conflict_bottom(v: Value) -> Bool:
     if v.kind != K_BOTTOM:
         return False
+    # Mismatched-type conflicts are permanent: a concrete conjunct
+    # re-applied later in the fixpoint must not replace them.
+    if "(mismatched types" in v.err:
+        return False
     var cp = String("conflicting values ")
     return (
         v.err.byte_length() >= cp.byte_length()
@@ -1665,8 +1699,46 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
         and len(a.embed_vals) == 0
         and len(a.embed_exprs) == 0
         and (b.kind == K_FUNC or b.kind == K_BOUND or b.kind == K_KIND)
+        and b.kind == K_BOUND
+        and b.s.byte_length() > 3
+        and String(b.s[byte=0:3]) == "len"
+    ):
+        # struct.MaxFields/MinFields validator: check field count,
+        # result is the struct (Go validator(erased) conjunct).
+        if _bound_satisfied(b.copy(), a.copy()):
+            return a.copy()
+        return v_bottom(
+            "invalid value "
+            + describe(a.copy())
+            + ": out of bound "
+            + describe(b.copy())
+        )
+    if (
+        a.kind == K_STRUCT
+        and len(a.names) == 0
+        and len(a.embed_vals) == 0
+        and len(a.embed_exprs) == 0
+        and (b.kind == K_FUNC or b.kind == K_BOUND or b.kind == K_KIND)
     ):
         return b.copy()
+    if (
+        b.kind == K_STRUCT
+        and len(b.names) == 0
+        and len(b.embed_vals) == 0
+        and len(b.embed_exprs) == 0
+        and (a.kind == K_FUNC or a.kind == K_BOUND or a.kind == K_KIND)
+        and a.kind == K_BOUND
+        and a.s.byte_length() > 3
+        and String(a.s[byte=0:3]) == "len"
+    ):
+        if _bound_satisfied(a.copy(), b.copy()):
+            return b.copy()
+        return v_bottom(
+            "invalid value "
+            + describe(b.copy())
+            + ": out of bound "
+            + describe(a.copy())
+        )
     if (
         b.kind == K_STRUCT
         and len(b.names) == 0

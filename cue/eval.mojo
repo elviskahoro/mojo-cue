@@ -921,6 +921,7 @@ def _is_kind_name(name: String) -> Bool:
     sized.append("uint64")
     sized.append("float32")
     sized.append("float64")
+    sized.append("rune")
     for k in sized:
         if name == k:
             return True
@@ -3065,10 +3066,23 @@ def _comp_scopes(
     )
 
 
+def _guard_default_bool(v: Value) -> Value:
+    # A guard over a defaulted disjunction reads the default disjunct
+    # (Go: default is picked when concreteness is required).
+    if v.kind != K_DISJ:
+        return v.copy()
+    if v.default_idx >= 0 and v.default_idx < len(v.items):
+        return v.items[v.default_idx].copy()
+    for it in v.items:
+        if it.is_default:
+            return it.copy()
+    return v.copy()
+
+
 def _guard_ok(clause: Field, env: Env) raises -> Bool:
     if clause.guard_expr.kind == E_NULL:
         return True
-    var g = eval_expr(clause.guard_expr.copy(), env.copy())
+    var g = _guard_default_bool(eval_expr(clause.guard_expr.copy(), env.copy()))
     return g.kind == K_BOOL and g.b
 
 
@@ -3092,7 +3106,7 @@ def _eval_comp_rec(
         return v_top()
     var clause = clauses[idx].copy()
     if clause.kind == F_IF:
-        var cv = eval_expr(clause.cond.copy(), env.copy())
+        var cv = _guard_default_bool(eval_expr(clause.cond.copy(), env.copy()))
         if cv.kind == K_BOTTOM:
             if _is_temporal_bottom(cv.copy()):
                 return v_top()
@@ -3429,7 +3443,7 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
         struct_set(st, "_", v_bottom("embed non-struct " + describe(val)))
         return True
     if f.kind == F_IF:
-        var c = eval_expr(f.cond.copy(), env.copy())
+        var c = _guard_default_bool(eval_expr(f.cond.copy(), env.copy()))
         if c.kind == K_BOTTOM:
             if _is_temporal_bottom(c.copy()):
                 return False
