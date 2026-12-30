@@ -182,7 +182,8 @@ def _field_error_env(
     var inst = st.copy()
     struct_set(inst, fname.copy(), v_bottom(""))
     var sc = _struct_scope(inst.copy(), Dict[String, Value]())
-    sc[fname.copy()] = prev.copy()
+    if prev.kind != K_BOTTOM:
+        sc[fname.copy()] = prev.copy()
     sc["__cue_conjunct__"] = val.copy()
     return _env_with(env.copy(), sc.copy())
 
@@ -520,13 +521,19 @@ def _eval_validator_conjunct(hit: Value, scalar: Value, env: Env) raises -> Valu
     esc["__cue_error_scalar__"] = scalar.copy()
     esc["__cue_conjunct__"] = scalar.copy()
     var env_s = _env_with(env.copy(), esc.copy())
+    var out = v_top()
     if len(hit.src_exprs) > 0:
-        return _scalar_wrap_inner(
-            eval_expr(hit.src_exprs[0].copy(), env_s.copy()).copy()
-        )
-    if len(hit.embed_exprs) > 0:
-        return _scalar_of_env(hit.copy(), env_s.copy())
-    return _scalar_wrap_inner(hit.copy())
+        out = eval_expr(hit.src_exprs[0].copy(), env_s.copy()).copy()
+    elif len(hit.embed_exprs) > 0:
+        out = _scalar_of_env(hit.copy(), env_s.copy()).copy()
+    else:
+        out = hit.copy()
+    if out.kind == K_STRUCT:
+        var flat = _scalar_of_env(out.copy(), env_s.copy())
+        if flat.kind != K_STRUCT:
+            return flat.copy()
+        out = collapse_scalar_embed(out.copy())
+    return _scalar_wrap_inner(out.copy())
 
 
 def _render_interp_lenient(e: Expr, env: Env) raises -> String:
@@ -3080,11 +3087,15 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
         # references inside see sibling-conjunct fields (fulleval/006).
         # Scope-only seeding: the result is still built fresh below.
         var env3 = env.copy()
-        if fname in st.vals and st.vals[fname].kind == K_STRUCT:
-            env3 = _env_with(
-                env.copy(),
-                _prev_seed_scope(st.vals[fname].copy(), fname.copy()).copy(),
-            )
+        if fname in st.vals:
+            var sc_prev = Dict[String, Value]()
+            sc_prev[fname.copy()] = st.vals[fname].copy()
+            env3 = _env_with(env.copy(), sc_prev.copy())
+            if st.vals[fname].kind == K_STRUCT:
+                env3 = _env_with(
+                    env3.copy(),
+                    _prev_seed_scope(st.vals[fname].copy(), fname.copy()).copy(),
+                )
         var val = eval_expr(f.value.copy(), env3.copy())
         if (
             fname.byte_length() > 0
@@ -3092,7 +3103,7 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
             and (val.kind == K_STRUCT or val.kind == K_LIST or val.kind == K_DISJ)
         ):
             val = _close_deep(val.copy())
-        var changed = _set_field(st, fname.copy(), val.copy(), env.copy())
+        var changed = _set_field(st, fname.copy(), val.copy(), env3.copy())
         if not f.optional and fname not in st.present_fields:
             st.present_fields.append(fname.copy())
         if fname.byte_length() > 0 and String(fname[byte=0:1]) == "#":

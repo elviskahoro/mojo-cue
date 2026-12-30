@@ -1355,6 +1355,36 @@ def _validator_detail(fname: String, other: Value) raises -> String:
         if q != Float64(Int(q)):
             return String(other.i) + " is not a multiple of " + parts2[1]
         return String("")
+    if fname.byte_length() > 18 and String(fname[byte=0:18]) == "strings.HasPrefix:":
+        var pref = String(fname[byte = 18 : fname.byte_length()])
+        if other.kind != K_STRING:
+            return "not a string"
+        if (
+            other.s.byte_length() >= pref.byte_length()
+            and String(other.s[byte = 0 : pref.byte_length()]) == pref
+        ):
+            return String("")
+        return "string does not have prefix " + pref.copy()
+    if fname.byte_length() > 18 and String(fname[byte=0:18]) == "strings.HasSuffix:":
+        var suff = String(fname[byte = 18 : fname.byte_length()])
+        if other.kind != K_STRING:
+            return "not a string"
+        if (
+            other.s.byte_length() >= suff.byte_length()
+            and String(
+                other.s[byte = other.s.byte_length() - suff.byte_length() : other.s.byte_length()]
+            )
+            == suff
+        ):
+            return String("")
+        return "string does not have suffix " + suff.copy()
+    if fname.byte_length() > 18 and String(fname[byte=0:18]) == "strings.Contains:":
+        var needle = String(fname[byte = 18 : fname.byte_length()])
+        if other.kind != K_STRING:
+            return "not a string"
+        if needle in other.s:
+            return String("")
+        return "string does not contain " + needle.copy()
     if fname.byte_length() > 16 and String(fname[byte=0:16]) == "strings.MinRunes":
         var parts3 = _split_char(fname.copy(), ":")
         if len(parts3) != 2 or other.kind != K_STRING:
@@ -1993,6 +2023,42 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
         return _unify_kind(a, b)
     if a.kind == K_STRUCT and b.kind == K_STRUCT:
         return _unify_structs(a, b)
+    if (
+        (a.kind == K_STRING or a.kind == K_BYTES)
+        and b.kind == K_STRUCT
+        and len(b.names) == 0
+        and len(b.pat_labels) == 0
+    ):
+        if len(b.embed_vals) == 1:
+            var evb = b.embed_vals[0].copy()
+            if evb.kind != K_STRUCT and evb.kind != K_LIST and evb.kind != K_DISJ:
+                var eu = unify(a.copy(), evb.copy())
+                if eu.kind != K_BOTTOM:
+                    return eu.copy()
+        if (
+            len(b.src_exprs) == 0
+            and len(b.embed_vals) == 0
+            and len(b.embed_exprs) == 0
+        ):
+            return a.copy()
+    if (
+        (b.kind == K_STRING or b.kind == K_BYTES)
+        and a.kind == K_STRUCT
+        and len(a.names) == 0
+        and len(a.pat_labels) == 0
+    ):
+        if len(a.embed_vals) == 1:
+            var eva = a.embed_vals[0].copy()
+            if eva.kind != K_STRUCT and eva.kind != K_LIST and eva.kind != K_DISJ:
+                var eu2 = unify(b.copy(), eva.copy())
+                if eu2.kind != K_BOTTOM:
+                    return eu2.copy()
+        if (
+            len(a.src_exprs) == 0
+            and len(a.embed_vals) == 0
+            and len(a.embed_exprs) == 0
+        ):
+            return b.copy()
     if a.kind == K_LIST and b.kind == K_LIST:
         var min_len = len(a.items) if len(a.items) < len(b.items) else len(b.items)
         var max_len = len(a.items) if len(a.items) > len(b.items) else len(b.items)

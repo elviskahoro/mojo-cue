@@ -1036,6 +1036,16 @@ def _eval_stdlib_inner(name: String, args: List[Value]) raises -> Value:
         or name == "strings.HasPrefix"
         or name == "strings.HasSuffix"
     ):
+        # Partial application: strings.HasPrefix("pre") is a string constraint.
+        if len(args) == 1:
+            var sub1 = _sarg(args.copy(), 0, name.copy())
+            if _bad(_arg(args.copy(), 0, name.copy())):
+                return v_bottom(name + " expects strings")
+            if name == "strings.Contains":
+                return v_func("strings.Contains:" + sub1.copy())
+            if name == "strings.HasPrefix":
+                return v_func("strings.HasPrefix:" + sub1.copy())
+            return v_func("strings.HasSuffix:" + sub1.copy())
         var s = _sarg(args.copy(), 0, name.copy())
         var sub = _sarg(args.copy(), 1, name.copy())
         if _bad(_arg(args.copy(), 0, name.copy())):
