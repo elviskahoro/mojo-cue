@@ -4808,6 +4808,10 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
             _copy_struct_fields(st, u)
             if was_closed:
                 st.closed = True
+                # Embedding a definition closes the embedder
+                # recursively (Go v0.17: embed conjuncts close the
+                # enclosing vertex and its descendants).
+                st.deep_closed = True
             # An embedded closed struct (or closed embed conjunct)
             # closes the embedder and contributes its closed names
             # and pattern constraints (v0.17 embed semantics).
@@ -4821,6 +4825,8 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
                     closed_embeds.append(ev9.copy())
             for cev in closed_embeds:
                 st.closed = True
+                if cev.deep_closed:
+                    st.deep_closed = True
                 for cn9 in cev.closed_names:
                     if cn9 not in st.closed_names:
                         st.closed_names.append(cn9.copy())

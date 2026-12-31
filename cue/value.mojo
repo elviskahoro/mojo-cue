@@ -1784,44 +1784,69 @@ def _unify_structs(a: Value, b: Value, partial: Bool = False) raises -> Value:
             out.present_fields.append(n.copy())
     for name in a.names:
         if _name_in(b.names, name):
-            var u = unify(a.vals[name].copy(), b.vals[name].copy())
+            var av9 = a.vals[name].copy()
+            var bv9 = b.vals[name].copy()
+            # Recursive closedness propagates to descendant vertices:
+            # a deep-closed parent closes its children for evidence
+            # purposes (Go: embedded definitions close the embedder
+            # recursively; _closed_allows consults the child's own
+            # names/patterns/open tail).
+            if a.deep_closed and av9.kind == K_STRUCT:
+                av9.deep_closed = True
+            if b.deep_closed and bv9.kind == K_STRUCT:
+                bv9.deep_closed = True
+            var u = unify(av9.copy(), bv9.copy())
             if u.kind == K_BOTTOM:
                 struct_set(out, name, v_bottom("field '" + name + "': " + u.err))
                 continue
             struct_set(out, name, u)
         else:
             if (
-                b.closed
+                (b.closed or b.deep_closed)
                 and not a.closed
                 and not _closed_allows(b.copy(), name)
                 and not (
                     len(a.pat_labels) == 0
                     and "__patval__" in a.validators
                     and name in a.names
+                    and not (b.deep_closed and not b.closed)
                 )
             ):
-                if partial:
-                    struct_set(out, name, v_bottom(name + ": field not allowed"))
+                if partial or (b.deep_closed and not b.closed):
+                    # Deep-closed evidence denial is per-field (Go:
+                    # arc value is the error), not wholesale.
+                    struct_set(
+                        out, name, v_bottom(name + ": field not allowed")
+                    )
                     continue
                 return v_bottom(name + ": field not allowed")
-            struct_set(out, name, a.vals[name].copy())
+            var av8 = a.vals[name].copy()
+            if a.deep_closed and av8.kind == K_STRUCT:
+                av8.deep_closed = True
+            struct_set(out, name, av8.copy())
     for name in b.names:
         if not _name_in(a.names, name):
             if (
-                a.closed
+                (a.closed or a.deep_closed)
                 and not b.closed
                 and not _closed_allows(a.copy(), name)
                 and not (
                     len(b.pat_labels) == 0
                     and "__patval__" in b.validators
                     and name in b.names
+                    and not (a.deep_closed and not a.closed)
                 )
             ):
-                if partial:
-                    struct_set(out, name, v_bottom(name + ": field not allowed"))
+                if partial or (a.deep_closed and not a.closed):
+                    struct_set(
+                        out, name, v_bottom(name + ": field not allowed")
+                    )
                     continue
                 return v_bottom(name + ": field not allowed")
-            struct_set(out, name, b.vals[name].copy())
+            var bv8 = b.vals[name].copy()
+            if b.deep_closed and bv8.kind == K_STRUCT:
+                bv8.deep_closed = True
+            struct_set(out, name, bv8.copy())
     var max_group = -1
     for pi in range(len(a.pat_labels)):
         struct_add_pattern(
