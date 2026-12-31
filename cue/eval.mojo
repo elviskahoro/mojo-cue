@@ -6198,6 +6198,7 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
         result = _break_repeated_paths(
             result.copy(), List[String](), List[String]()
         )
+    result = _promote_embed_disjunct_fields(result.copy())
     return _collapse_error_struct(result.copy()).copy()
 
 
@@ -6273,6 +6274,37 @@ def _materialize_guard_errors(
         if struct_has(st, "_") and struct_get(st, "_").kind == K_BOTTOM:
             continue
         struct_set(st, "_", c.copy())
+
+
+def _promote_embed_disjunct_fields(v0: Value) raises -> Value:
+    # Embedding a disjunction containing struct disjuncts promotes
+    # those disjuncts' fields into the enclosing struct (the scalar
+    # disjuncts stay embedded). Full per-disjunct distribution of
+    # the enclosing struct (Go's vertex semantics) cross-multiplies
+    # on ancestor snapshots; promotion matches the promoted-field
+    # expectations (disjunctions/embed default/unambiguous/
+    # forceStruct) without unfolding cycles.
+    if v0.kind == K_DISJ:
+        var outs0 = List[Value]()
+        for it0 in v0.items:
+            outs0.append(_promote_embed_disjunct_fields(it0.copy()))
+        var r0 = v0.copy()
+        r0.items = outs0.copy()
+        return r0.copy()
+    if v0.kind != K_STRUCT:
+        return v0.copy()
+    var out = v0.copy()
+    for ei in range(len(out.embed_vals)):
+        var ev = out.embed_vals[ei].copy()
+        if ev.kind != K_DISJ:
+            continue
+        for d in ev.items:
+            if d.kind != K_STRUCT:
+                continue
+            for nm2 in d.names:
+                if not struct_has(out.copy(), nm2.copy()):
+                    struct_set(out, nm2.copy(), d.vals[nm2].copy())
+    return out.copy()
 
 
 def _collapse_def_errors(mut st: Value) raises:
