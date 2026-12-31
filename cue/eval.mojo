@@ -5996,12 +5996,45 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
                 result.closed_names.append(yn.copy())
         _apply_mutual_cycle_errors(result, fields, env_in.copy(), lets.copy())
         _check_stale_conditionals(result, fields, env_in.copy(), lets.copy())
+        _materialize_guard_errors(result, fields, env_in.copy(), lets.copy())
+        result = _resolve_undefined(result.copy(), known.copy())
         _collapse_def_errors(result)
     if _struct_depth_go(result.copy(), 0, 6) > 6:
         result = _break_repeated_paths(
             result.copy(), List[String](), List[String]()
         )
     return _collapse_error_struct(result.copy()).copy()
+
+
+def _materialize_guard_errors(
+    mut st: Value, fields: List[Field], env: Env, lets: Dict[String, Value]
+) raises:
+    # Guards still bottoming at the fixpoint tail were deferred as
+    # temporal during iterations and never recorded. Attach the
+    # error as a child (`_`) member, as Go attaches the comprehension
+    # task error to the vertex (issue1956: `if kind == "KindA"` on an
+    # unresolved disjunction leaves #Thing bottom, not clean).
+    # Guards eval over the conjunct partner's scope too, so instances
+    # unified with concrete fields (x: #Thing & {kind: "KindA"}) do
+    # not gain the standalone error.
+    if st.kind != K_STRUCT:
+        return
+    var env2 = _env_with(env.copy(), _struct_scope(st.copy(), lets.copy()))
+    var partner = _conjunct_partner(env.copy())
+    if partner.kind == K_STRUCT:
+        var empty_lets = Dict[String, Value]()
+        env2 = _env_with(
+            env2.copy(), _struct_scope(partner.copy(), empty_lets.copy())
+        )
+    for f in fields:
+        if f.kind != F_IF:
+            continue
+        var c = _guard_default_bool(eval_expr(f.cond.copy(), env2.copy()))
+        if c.kind != K_BOTTOM:
+            continue
+        if struct_has(st, "_") and struct_get(st, "_").kind == K_BOTTOM:
+            continue
+        struct_set(st, "_", c.copy())
 
 
 def _collapse_def_errors(mut st: Value) raises:
