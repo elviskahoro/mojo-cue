@@ -2733,7 +2733,9 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
             if len(fval2.items) < 2:
                 return other.copy()
             var cond = fval2.items[0].copy()
-            var cu = unify(other.copy(), cond.copy())
+            var cu = unify(
+                _finalize_self_defaults(other.copy()), cond.copy()
+            )
             var cmatch = cu.kind != K_BOTTOM
             if cmatch and cond.kind == K_STRUCT and cu.kind == K_STRUCT:
                 for rn2 in cond.required:
@@ -2753,6 +2755,10 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
                             if not _bound_satisfied(cschema.copy(), cu.vals[cn].copy()):
                                 cmatch = False
                                 break
+                # Go matchIf: condition holds iff Validate(Unify(self,
+                # ifSchema), Final) == nil (compile/validator.go).
+                if cmatch and _contains_bottom(cu.copy()):
+                    cmatch = False
             var target = fval2.items[1].copy()
             if not cmatch and len(fval2.items) > 2:
                 target = fval2.items[2].copy()
@@ -2770,8 +2776,9 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
         ):
             var fval = a.copy() if a.kind == K_FUNC else b.copy()
             var matched = 0
+            var self_fin = _finalize_self_defaults(other.copy())
             for sch in fval.items:
-                var u2 = unify(other.copy(), sch.copy())
+                var u2 = unify(self_fin.copy(), sch.copy())
                 if u2.kind == K_BOTTOM:
                     continue
                 var req_ok = True
@@ -2784,6 +2791,12 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
                         if rv.kind == K_KIND or rv.kind == K_TOP or rv.kind == K_BOUND:
                             req_ok = False
                             break
+                # Go: match iff Validate(Unify(pattern, candidate),
+                # Final) == nil (list.MatchN): a bottom anywhere in
+                # the unified value (e.g. {bar!: string} & {bar: 2})
+                # means the pattern does not match.
+                if req_ok and _contains_bottom(u2.copy()):
+                    req_ok = False
                 if req_ok:
                     matched += 1
             var op = String(
@@ -3542,6 +3555,37 @@ def is_concrete(v: Value) raises -> Bool:
                 return True
         return False
     return False
+
+
+def _finalize_self_defaults(v_in: Value) raises -> Value:
+    # Go validators run against the finalized self vertex: a
+    # disjunction conjunct with a default resolves to the default
+    # before matching (matchIf finalizeSelf; matchN a6: {a:<=2} does
+    # not match {a: *3|int}). No-default disjunctions stay whole and
+    # distribute during the pattern unify (a9/a11 pass in Go).
+    var v = v_in.copy()
+    if v.kind == K_DISJ:
+        if v.default_idx >= 0 and v.default_idx < len(v.items):
+            return _finalize_self_defaults(
+                v.items[v.default_idx].copy()
+            )
+        return v.copy()
+    if v.kind == K_STRUCT:
+        var nms = v.names.copy()
+        for nm in nms:
+            struct_set(
+                v, nm.copy(), _finalize_self_defaults(v.vals[nm].copy())
+            )
+        for ei in range(len(v.embed_vals)):
+            v.embed_vals[ei] = _finalize_self_defaults(
+                v.embed_vals[ei].copy()
+            )
+        return v.copy()
+    if v.kind == K_LIST:
+        for ii in range(len(v.items)):
+            v.items[ii] = _finalize_self_defaults(v.items[ii].copy())
+        return v.copy()
+    return v.copy()
 
 
 def _pick_disj(v: Value) raises -> Value:

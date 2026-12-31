@@ -1,11 +1,9 @@
 builtins/closed.txtar
 builtins/exists.txtar
-builtins/matchn.txtar
 comprehensions/issue1732.txtar
 cycle/023_reentrance.txtar
 cycle/chain.txtar
 cycle/constraints.txtar
-cycle/inline_non_recursive.txtar
 cycle/issue502.txtar
 disjunctions/edge.txtar
 disjunctions/issue2209.txtar

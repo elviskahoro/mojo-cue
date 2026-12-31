@@ -471,7 +471,15 @@ def _field_unify(
         var fab2 = _fabricate_bottom_field_struct(p.err.copy())
         if fab2.kind == K_STRUCT:
             return unify(fab2.copy(), v.copy())
-    return unify(p.copy(), v.copy())
+    var fu = unify(p.copy(), v.copy())
+    # Stale guard arc: the previous iteration recorded a tagged
+    # guard bottom under "_" while its guard read a sibling that
+    # was not yet unified; the fresh evaluation of the same
+    # conjuncts no longer produces it. Unifying prev with fresh
+    # would keep the arc forever (issue4535 close(x) & {k: 1}).
+    if p.kind == K_STRUCT and v.kind == K_STRUCT:
+        fu = _drop_stale_guard_arc(fu.copy(), v.copy())
+    return fu.copy()
 
 
 def _fabricate_bottom_field_struct(err: String) -> Value:
@@ -602,16 +610,39 @@ def _reeval_src_with_prev(
             env_ref.copy(), _struct_scope(hint.copy(), Dict[String, Value]())
         )
     var l_ref = eval_expr(inner.copy(), env_ref.copy())
+    if inner.kind == E_IDENT and l_ref.kind == K_STRUCT and len(l_ref.src_exprs) > 0:
+        # close(x) & {...}: the ident snapshot carries x's guards
+        # evaluated against x standalone; re-evaluate x's own source
+        # seeded with the unified partner (Go: close keeps the
+        # referenced vertex's conjuncts live).
+        var depth = _env_int(env_ref.copy(), "__cue_reval_depth__", 0)
+        if depth <= 8:
+            var dsc = Dict[String, Value]()
+            dsc["__cue_reval_depth__"] = v_int(depth + 1)
+            var re2 = eval_expr(
+                l_ref.src_exprs[0].copy(),
+                _env_with(env_ref.copy(), dsc.copy()),
+            )
+            if re2.kind == K_STRUCT:
+                l_ref = re2.copy()
     for wi in range(len(wrappers) - 1, -1, -1):
         if wrappers[wi] == "__closeAll":
             l_ref = _close_deep(l_ref.copy(), True)
         elif wrappers[wi] == "close":
             l_ref = _close_top(l_ref.copy())
-    if len(wrappers) == 0:
-        if hit_ref.deep_closed:
-            l_ref = _close_deep(l_ref.copy(), True)
-        elif hit_ref.closed:
-            l_ref = _close_top(l_ref.copy())
+    # The snapshot's closedness signature must survive re-evaluation
+    # even when a close() wrapper ran: close() alone closes one
+    # level, but a deep-closed definition (issue4589 #C: close(open)
+    # in a definition) denies nested fields through every reference.
+    if hit_ref.deep_closed and l_ref.kind == K_STRUCT:
+        l_ref = _close_deep(l_ref.copy(), True)
+    elif (
+        len(wrappers) == 0
+        and hit_ref.closed
+        and l_ref.kind == K_STRUCT
+        and not l_ref.closed
+    ):
+        l_ref = _close_top(l_ref.copy())
     return l_ref.copy()
 
 
@@ -649,6 +680,17 @@ def _prefer_concrete(plain: Value, reval: Value) raises -> Value:
     var r = reval.copy()
     if r.kind == K_BOTTOM and p.kind != K_BOTTOM:
         return p.copy()
+    if (
+        p.kind == K_BOTTOM
+        and r.kind != K_BOTTOM
+        and not _is_temporal_bottom(p.copy())
+        and "field not allowed" in p.err
+    ):
+        # Permanent closedness bottom from plain unification wins
+        # over a re-evaluation that lost the closedness signature
+        # (issue4589 #C: close(open) re-evaluated as the open
+        # literal admits z; the snapshot correctly denies it).
+        return p.copy()
     if r.kind == K_KIND and p.kind == K_DISJ:
         return p.copy()
     if p.kind == K_STRUCT and r.kind == K_STRUCT:
@@ -657,6 +699,18 @@ def _prefer_concrete(plain: Value, reval: Value) raises -> Value:
             if nm in out.vals:
                 var merged = _prefer_concrete(p.vals[nm].copy(), out.vals[nm].copy())
                 struct_set(out, nm, merged.copy())
+            elif (
+                nm == "_"
+                and p.vals[nm].kind == K_BOTTOM
+                and "field not allowed" not in p.vals[nm].err
+            ):
+                # Re-evaluation deliberately dropped this error arc
+                # (existsN/countN/guard bottom from the standalone
+                # snapshot); resurrecting it makes the fresh result
+                # fail with the snapshot's stale count (exists
+                # specExamples baz). Closedness bottoms are permanent
+                # and always survive.
+                continue
             else:
                 struct_set(out, nm.copy(), p.vals[nm].copy())
         return out.copy()
@@ -741,11 +795,25 @@ def _merge_conjunct_fields(
     for ni in range(len(st.names)):
         var nm = st.names[ni].copy()
         var pv = v_top()
+        var has_pv = False
         if struct_has(p, nm.copy()):
             pv = struct_get(p, nm.copy())
+            has_pv = True
         var u = unify(st.vals[nm].copy(), pv.copy())
         if u.kind != K_BOTTOM:
             struct_set(st, nm.copy(), u.copy())
+            # An optional placeholder unified with a concrete
+            # partner value is present (existsN/exists presence):
+            # partner {a: 1} makes a? present in the merged vertex.
+            if (
+                has_pv
+                and pv.kind != K_KIND
+                and pv.kind != K_TOP
+                and pv.kind != K_BOUND
+                and nm in st.optional
+                and nm not in st.present_fields
+            ):
+                st.present_fields.append(nm.copy())
     if not patch_here:
         return
     for pj in range(len(p.names)):
@@ -2068,7 +2136,12 @@ def _gated_reval_pair(sv: Value, ov: Value, env: Env) raises -> Value:
             src_e.copy(), sv.copy(), env.copy(), hint.copy(), String("")
         )
         if reval.kind == K_STRUCT:
-            var cand = _prefer_concrete(best.copy(), unify(reval.copy(), ov.copy()))
+            var cand = _drop_stale_guard_arc(
+                _prefer_concrete(
+                    best.copy(), unify(reval.copy(), ov.copy())
+                ),
+                unify(reval.copy(), ov.copy()),
+            )
             if _bottom_field_count(cand.copy()) < _bottom_field_count(best.copy()):
                 best = cand.copy()
     return best.copy()
@@ -2113,6 +2186,13 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
             esc_id["__cue_conjunct_patch__"] = v_bool(True)
             var env_id = _env_with(env.copy(), esc_id.copy())
             var l_ref = eval_expr(hit_ref.src_exprs[0].copy(), env_id.copy())
+            # Re-evaluation loses the snapshot's closedness signature
+            # (src may be the open literal behind close(open)):
+            # restore it so nested denial survives (issue4589 #C).
+            if hit_ref.deep_closed and l_ref.kind == K_STRUCT:
+                l_ref = _close_deep(l_ref.copy(), True)
+            elif hit_ref.closed and l_ref.kind == K_STRUCT and not l_ref.closed:
+                l_ref = _close_top(l_ref.copy())
             var r_scalar = _scalar_of(r_ref.copy())
             if (
                 r_scalar.kind != K_STRUCT
@@ -4576,6 +4656,15 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
                     return True
             st.embed_vals.append(val.copy())
             return True
+        if val.kind == K_FUNC and st.kind == K_STRUCT:
+            # Validator embed conjunct (builtins/matchn bare:
+            # `a: {matchN(1, [>10])}`): Go adds the embedded vertex's
+            # conjuncts to the embedder; a validator-only value stays
+            # a validator conjunct (collapse_scalar_embed then yields
+            # the FUNC itself for field-only structs, and
+            # _unify_structs unifies it via embed_vals).
+            st.embed_vals.append(val.copy())
+            return True
         if st.kind == K_STRUCT and val.kind == K_LIST:
             # List embed conjunct (e.g. `l & ["c", "d"]` resolving to a
             # list): scalar conjunct, not a struct to merge. Scalars
@@ -5902,6 +5991,14 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
                     ):
                         name_clean[f2.name.copy()] = False
                         continue
+                if f2.name in st.vals and _temporal_bottom_count(
+                    st.vals[f2.name.copy()]
+                ) > 0:
+                    # A temporal bottom (e.g. a guard that read an
+                    # ununified sibling) may vanish on re-evaluation
+                    # once conjuncts land; never dirty-skip it.
+                    name_clean[f2.name.copy()] = False
+                    continue
                 if dep_fps_at_eval[fi2] == "\x03never":
                     name_clean[f2.name.copy()] = False
                     continue
@@ -5943,6 +6040,15 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
                     and emb_joined_r == dep_fps_at_eval[fi]
                 )
                 if skip_embed:
+                    if len(fields) == 1 and st.kind == K_FUNC:
+                        # Single validator embed: the struct collapsed
+                        # to the FUNC itself (see K_FUNC branch below);
+                        # carry the func, not the empty struct shell.
+                        next_st.kind = K_FUNC
+                        next_st.s = st.s.copy()
+                        next_st.i = st.i
+                        next_st.f = st.f
+                        next_st.items = st.items.copy()
                     # Carry the `_` error member a bottomed embed
                     # recorded last iteration (it lives in vals, not
                     # embed_vals): dropping it would silently erase
@@ -6206,6 +6312,38 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
         )
     result = _promote_embed_disjunct_fields(result.copy())
     return _collapse_error_struct(result.copy()).copy()
+
+
+def _drop_stale_guard_arc(u_in: Value, clean: Value) raises -> Value:
+    # Drop a tagged guard bottom under "_" from u when the clean
+    # re-evaluation of the same conjuncts does not produce it: the
+    # arc was recorded while the guard read a sibling that was not
+    # yet unified (issue4535). _prefer_concrete/unify otherwise
+    # carry it into every later result.
+    var u = u_in.copy()
+    if u.kind != K_STRUCT or clean.kind != K_STRUCT:
+        return u.copy()
+    if not struct_has(u.copy(), "_") or struct_has(clean.copy(), "_"):
+        return u.copy()
+    var garc = struct_get(u.copy(), "_")
+    if garc.kind != K_BOTTOM:
+        return u.copy()
+    var tagged = False
+    for vt in garc.validators:
+        if vt == "__guard_err__":
+            tagged = True
+            break
+    if not tagged:
+        return u.copy()
+    var nnames2 = List[String]()
+    var nvals2 = Dict[String, Value]()
+    for nm2 in u.names:
+        if nm2 != "_":
+            nnames2.append(nm2.copy())
+            nvals2[nm2] = u.vals[nm2].copy()
+    u.names = nnames2.copy()
+    u.vals = nvals2.copy()
+    return u.copy()
 
 
 def _tag_guard_bottom(b: Value) -> Value:
