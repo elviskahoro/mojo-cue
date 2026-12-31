@@ -2446,6 +2446,40 @@ def _is_temporal_bottom(v: Value) -> Bool:
         return True
     if "unresolved disjunction" in err_t:
         return True
+    # Empty-disjunction bottoms whose component errors are all
+    # temporal are themselves temporal (built from not-yet-resolved
+    # operands during fixpoint iteration, e.g. cycle/051 z1 at
+    # iteration 0); permanent components keep it permanent.
+    var ed_opt = err_t.find("in empty disjunction: ")
+    var ed_skip = 22
+    if ed_opt is None:
+        ed_opt = err_t.find("empty disjunction: ")
+        ed_skip = 19
+    if ed_opt is not None:
+        var ed_at = ed_opt.value()
+        var tail = String(
+            err_t[byte = ed_at + ed_skip : err_t.byte_length()]
+        )
+        var all_temporal = True
+        var saw_any = False
+        var part_t = String("")
+        var ti = 0
+        while ti <= tail.byte_length():
+            if ti == tail.byte_length() or String(
+                tail[byte=ti : ti + 1]
+            ) == ";":
+                if part_t.byte_length() > 0:
+                    saw_any = True
+                    if not _is_temporal_bottom(
+                        v_bottom(String(part_t.strip()))
+                    ):
+                        all_temporal = False
+                part_t = String("")
+            else:
+                part_t += String(tail[byte=ti : ti + 1])
+            ti += 1
+        if saw_any and all_temporal:
+            return True
     var pp = "pending field: "
     if (
         err_t.byte_length() > pp.byte_length()
@@ -2578,12 +2612,21 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
     var b = b_in.copy()
     if a.kind == K_BOTTOM:
         if _is_temporal_bottom(a.copy()) and b.kind != K_TOP:
+            # An unresolved disjunction conjunct stays an incomplete
+            # error at its own vertex even when another conjunct
+            # determines the value (cycle/051 xc3: 6 & xc1-2 with
+            # xc1 = 8 | 9); dependents still see the partial value
+            # via fixpoint history. Other temporal bottoms absorb.
+            if "unresolved disjunction" in a.err:
+                return a.copy()
             return b.copy()
         if _is_conflict_bottom(a.copy()) and is_concrete(b.copy()):
             return b.copy()
         return a.copy()
     if b.kind == K_BOTTOM:
         if _is_temporal_bottom(b.copy()) and a.kind != K_TOP:
+            if "unresolved disjunction" in b.err:
+                return b.copy()
             return a.copy()
         if _is_conflict_bottom(b.copy()) and is_concrete(a.copy()):
             return a.copy()

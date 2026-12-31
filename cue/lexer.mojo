@@ -663,7 +663,10 @@ def _is_ident_start(c: Int) -> Bool:
 
 
 def _is_ident_char(c: Int) -> Bool:
-    return _is_ident_start(c) or _is_digit(c) or c == 45
+    # Go scanner (cue/scanner): identifier chars are letter/digit/_/$;
+    # '-' is always the SUB token, so `xe1-2` is subtraction, not an
+    # identifier (cycle/051).
+    return _is_ident_start(c) or _is_digit(c)
 
 
 def _hex_val(c: Int) -> Int:

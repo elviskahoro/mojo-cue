@@ -1351,28 +1351,41 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
     return v_bottom("unsupported expression kind " + String(e.kind))
 
 
+def _strip_unres_local(v: Value) -> Value:
+    var out = v.copy()
+    var kept_t = List[String]()
+    for tg_t in out.validators:
+        if tg_t != "__unres_local__":
+            kept_t.append(tg_t.copy())
+    out.validators = kept_t.copy()
+    return out.copy()
+
+
 def _cycle_wrap(v: Value, env: Env, resolver: String = String("")) -> Value:
     if v.kind != K_BOTTOM:
         return v.copy()
+    # Imported through a reference/operand: no longer local to the
+    # vertex that produced it (cycle/051 xc2 vs xc3).
+    var vv = _strip_unres_local(v.copy())
     var cprefix = "cycle with field: "
     if (
-        v.err.byte_length() >= cprefix.byte_length()
-        and String(v.err[byte = 0 : cprefix.byte_length()]) == cprefix
+        vv.err.byte_length() >= cprefix.byte_length()
+        and String(vv.err[byte = 0 : cprefix.byte_length()]) == cprefix
         and resolver.byte_length() > 0
     ):
         return v_bottom("cycle with field: " + resolver.copy())
     var prefix = "undefined identifier: "
     if (
-        v.err.byte_length() <= prefix.byte_length()
-        or String(v.err[byte = 0 : prefix.byte_length()]) != prefix
+        vv.err.byte_length() <= prefix.byte_length()
+        or String(vv.err[byte = 0 : prefix.byte_length()]) != prefix
     ):
-        return v.copy()
-    var nm = String(v.err[byte = prefix.byte_length() : v.err.byte_length()])
+        return vv.copy()
+    var nm = String(vv.err[byte = prefix.byte_length() : vv.err.byte_length()])
     for scope in env:
         if nm in scope:
             var field_nm = resolver.copy() if resolver.byte_length() > 0 else nm.copy()
             return v_bottom("cycle with field: " + field_nm)
-    return v.copy()
+    return vv.copy()
 
 
 def _def_close_if(name: String, v: Value) raises -> Value:
@@ -2336,9 +2349,13 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
     l = collapse_scalar_embed(_scalar_of_env(l.copy(), env.copy()))
     r = collapse_scalar_embed(_scalar_of_env(r.copy(), env.copy()))
     if l.kind == K_DISJ and l.default_idx < 0:
-        return v_bottom("unresolved disjunction " + _disj_text(l.copy()))
+        var ub1 = v_bottom("unresolved disjunction " + _disj_text(l.copy()))
+        ub1.validators.append("__unres_local__")
+        return ub1.copy()
     if r.kind == K_DISJ and r.default_idx < 0:
-        return v_bottom("unresolved disjunction " + _disj_text(r.copy()))
+        var ub2 = v_bottom("unresolved disjunction " + _disj_text(r.copy()))
+        ub2.validators.append("__unres_local__")
+        return ub2.copy()
     if op == "+" or op == "-" or op == "*" or op == "/" or op == "%":
         l = _cmp_operand(l.copy())
         r = _cmp_operand(r.copy())
@@ -5101,6 +5118,7 @@ def _prefer_prev_concrete(prev: Value, next_v: Value) raises -> Value:
         n.kind == K_BOTTOM
         and p.kind != K_BOTTOM
         and _is_temporal_bottom(n.copy())
+        and "__unres_local__" not in n.validators
     ):
         return p.copy()
     # Cyclic string equations oscillate bottom<->concrete with growing
@@ -5147,6 +5165,41 @@ def _prefer_prev_concrete(prev: Value, next_v: Value) raises -> Value:
         # evaluation keeps the first concrete value and conflicts the
         # grown one. Prefer prev on prefix-related change.
         return p.copy()
+    if (
+        (p.kind == K_INT or p.kind == K_FLOAT)
+        and n.kind == K_BOTTOM
+    ):
+        # Imported conflict (cycle/051 xe2: xe3+2 where xe3 conflicts):
+        # Go's partial evaluation computes dependents from the
+        # referenced vertex's value before the conflicting conjunct
+        # lands, so the dependent keeps its concrete value; only a
+        # conflict quoting the field's own prev value is local.
+        var nc3 = _conflict_core(n.err.copy())
+        if nc3.startswith("conflicting values "):
+            var rest3 = String(
+                nc3[byte = 19 : nc3.byte_length()]
+            )
+            var ptxt = describe(p.copy())
+            var quoted = False
+            var tok3 = String("")
+            var parts3 = List[String]()
+            var ri3 = 0
+            while ri3 <= rest3.byte_length():
+                if ri3 == rest3.byte_length() or String(
+                    rest3[byte=ri3 : ri3 + 1]
+                ) == " ":
+                    if tok3.byte_length() > 0:
+                        parts3.append(tok3.copy())
+                        tok3 = String("")
+                else:
+                    tok3 += String(rest3[byte=ri3 : ri3 + 1])
+                ri3 += 1
+            for t3 in parts3:
+                if t3 == ptxt:
+                    quoted = True
+                    break
+            if not quoted:
+                return p.copy()
     if n.kind == K_KIND and (
         p.kind == K_STRING
         or p.kind == K_BYTES
@@ -5201,6 +5254,34 @@ def _struct_depth_go(v: Value, cur: Int, cap: Int) raises -> Int:
                 return mx2
         return mx2
     return cur
+
+
+def _cut_fp_cycles(v: Value, depth: Int) raises -> Value:
+    # Loop-internal form of the repeated-prefix cut in _resolve_inner:
+    # a child struct whose depth-5 fingerprint prefix equals its
+    # parent's is a re-expansion of the parent snapshot (structural
+    # cycle). Bottoming it inside the fixpoint makes the snapshot
+    # stabilize instead of growing one level per iteration (Go:
+    # a reference to a vertex currently being evaluated is a
+    # structural cycle at that arc, not a new expansion).
+    if depth > 12:
+        return v.copy()
+    if v.kind == K_STRUCT:
+        var out = v.copy()
+        var my_pre = _fp_prefix(out.copy(), 5)
+        for nm in out.names:
+            var child = out.vals[nm].copy()
+            if child.kind == K_STRUCT and _fp_prefix(child.copy(), 5) == my_pre:
+                out.vals[nm] = v_bottom("structural cycle detected")
+            else:
+                out.vals[nm] = _cut_fp_cycles(child.copy(), depth + 1)
+        return out.copy()
+    if v.kind == K_LIST or v.kind == K_DISJ:
+        var out2 = v.copy()
+        for ii in range(len(v.items)):
+            out2.items[ii] = _cut_fp_cycles(v.items[ii].copy(), depth + 1)
+        return out2.copy()
+    return v.copy()
 
 
 def _break_repeated_paths(
@@ -5268,6 +5349,7 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
                     env2.append(env_in[j].copy())
             env_in = env2.copy()
             break
+    var seen_fps = List[String]()
     var patch_here = _conjunct_patch(env_in.copy())
     if patch_here:
         var env_stripped = Env()
@@ -5442,13 +5524,16 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
             lets = next_lets.copy()
             break
         next_st = _prefer_prev_concrete(st.copy(), next_st.copy())
+        if _struct_depth_go(next_st.copy(), 0, 6) > 5:
+            next_st = _cut_fp_cycles(next_st.copy(), 0)
         # Patterns from sibling conjuncts (a: b: [string]~... merged with
         # a: b: c: ...) must be visible in scope snapshots during the
         # fixpoint, not only at the final result (fulleval/020).
         if iter_no >= 1 and iter_no <= 3 and _has_patterns(next_st.copy()):
             _apply_alias_deep(next_st, local.copy(), 0, True)
         prev_nodes = _node_count(next_st.copy(), 1000000)
-        var same_st = _fingerprint(next_st.copy()) == _fingerprint(st.copy())
+        var next_fp = _fingerprint(next_st.copy())
+        var same_st = next_fp == _fingerprint(st.copy())
         var same_lets = len(next_lets) == len(lets)
         if same_lets:
             for name in next_lets:
@@ -5458,6 +5543,19 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
         st = next_st.copy()
         lets = next_lets.copy()
         if same_st and same_lets:
+            break
+        # Oscillation: structural-cycle snapshots can cycle between
+        # cut and expanded forms with period > 1, never repeating
+        # consecutively. A fingerprint repeating any earlier
+        # iteration's means the loop will only replay that cycle;
+        # stop and let the final normalization passes settle it.
+        var oscillated = False
+        for sfp in seen_fps:
+            if sfp == next_fp:
+                oscillated = True
+                break
+        seen_fps.append(next_fp.copy())
+        if oscillated:
             break
     var result = st.copy()
     var known = List[String]()
