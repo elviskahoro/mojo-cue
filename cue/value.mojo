@@ -2804,7 +2804,7 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
                 okm = matched >= fval.i
             if okm:
                 return other.copy()
-            return v_bottom(
+            var failmsg = (
                 "invalid value "
                 + describe(other.copy())
                 + " (does not satisfy matchN): matches "
@@ -2813,6 +2813,14 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
                 + String(fval.i)
                 + " required patterns"
             )
+            if other.kind == K_STRUCT:
+                # Validator failure on a struct is a child error: the
+                # struct keeps its fields (select.indirect #Job:
+                # matchN(1, [#NormalJob]) & {opt: _} retains opt).
+                var out_s = other.copy()
+                struct_set(out_s, "_", v_bottom(failmsg.copy()))
+                return out_s.copy()
+            return v_bottom(failmsg.copy())
         var detail = _validator_detail(fname.copy(), other.copy())
         if detail == "__nv__":
             return v_bottom(

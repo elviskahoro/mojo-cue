@@ -3832,10 +3832,16 @@ def _eval_call(e: Expr, env: Env) raises -> Value:
                 for sub4 in nv4.items:
                     var st4 = sub4.items[0].copy()
                     var tv4 = st4.i if st4.kind == K_INT else Int(st4.f)
-                    if sub4.s == ">" or sub4.s == ">=":
+                    # Encode inclusive bounds as strict comparisons
+                    # against adjusted limits (checker uses > and <=).
+                    if sub4.s == ">":
                         lo4 = tv4
-                    elif sub4.s == "<" or sub4.s == "<=":
+                    elif sub4.s == ">=":
+                        lo4 = tv4 - 1
+                    elif sub4.s == "<=":
                         hi4 = tv4
+                    elif sub4.s == "<":
+                        hi4 = tv4 - 1
                 mf = v_func("matchN:&")
                 mf.i = lo4
                 mf.f = Float64(hi4)
@@ -4692,7 +4698,7 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
                 and String(c.err[byte = 0:22]) == "undefined identifier: "
             ):
                 return False
-            struct_set(st, "_", _cycle_wrap(c.copy(), env.copy()))
+            struct_set(st, "_", _tag_guard_bottom(_cycle_wrap(c.copy(), env.copy())))
             return True
         if c.kind == K_BOOL:
             if c.b:
@@ -4705,12 +4711,12 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
             # than embedding incomplete-bool permanently; the tail
             # materializes a still-top guard (`if _`).
             return False
-        struct_set(st, "_", v_bottom("incomplete bool: " + describe(c.copy())))
+        struct_set(st, "_", _tag_guard_bottom(v_bottom("incomplete bool: " + describe(c.copy()))))
         return True
     if f.kind == F_FOR:
         var r = _comp_scopes(f.copy(), env.copy())
         if not r[0]:
-            struct_set(st, "_", r[2].copy())
+            struct_set(st, "_", _tag_guard_bottom(r[2].copy()))
             return True
         var changed = False
         var body = f.value.fields.copy()
@@ -6202,6 +6208,12 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
     return _collapse_error_struct(result.copy()).copy()
 
 
+def _tag_guard_bottom(b: Value) -> Value:
+    var out = b.copy()
+    out.validators.append("__guard_err__")
+    return out.copy()
+
+
 def _err_is_undefined_ident(err0: String) -> Bool:
     var err_t = err0.copy()
     while (
@@ -6249,7 +6261,7 @@ def _materialize_guard_errors(
             if itv.kind == K_BOTTOM and not _err_is_undefined_ident(itv.err.copy()):
                 if struct_has(st, "_") and struct_get(st, "_").kind == K_BOTTOM:
                     continue
-                struct_set(st, "_", itv.copy())
+                struct_set(st, "_", _tag_guard_bottom(itv.copy()))
             continue
         if f.kind != F_IF:
             continue
@@ -6264,7 +6276,11 @@ def _materialize_guard_errors(
             if struct_has(st, "_") and struct_get(st, "_").kind == K_BOTTOM:
                 continue
             struct_set(
-                st, "_", v_bottom("incomplete bool: " + describe(c.copy()))
+                st,
+                "_",
+                _tag_guard_bottom(
+                    v_bottom("incomplete bool: " + describe(c.copy()))
+                ),
             )
             continue
         if c.kind != K_BOTTOM:
@@ -6273,7 +6289,7 @@ def _materialize_guard_errors(
             continue
         if struct_has(st, "_") and struct_get(st, "_").kind == K_BOTTOM:
             continue
-        struct_set(st, "_", c.copy())
+        struct_set(st, "_", _tag_guard_bottom(c.copy()))
 
 
 def _promote_embed_disjunct_fields(v0: Value) raises -> Value:
@@ -6327,7 +6343,11 @@ def _collapse_def_errors(mut st: Value) raises:
             continue
         if struct_has(dv, "_"):
             var eb = struct_get(dv, "_")
-            if eb.kind == K_BOTTOM and "incomplete bool" not in eb.err:
+            if (
+                eb.kind == K_BOTTOM
+                and "__guard_err__" in eb.validators
+                and "incomplete bool" not in eb.err
+            ):
                 struct_set(st, nm.copy(), eb.copy())
                 continue
         for fi in range(len(dv.names)):
@@ -6339,7 +6359,11 @@ def _collapse_def_errors(mut st: Value) raises:
             var fv = dv.vals[field_nm].copy()
             if fv.kind == K_STRUCT and struct_has(fv, "_"):
                 var fe = struct_get(fv, "_")
-                if fe.kind == K_BOTTOM and "incomplete bool" not in fe.err:
+                if (
+                    fe.kind == K_BOTTOM
+                    and "__guard_err__" in fe.validators
+                    and "incomplete bool" not in fe.err
+                ):
                     struct_set(dv, field_nm.copy(), fe.copy())
         struct_set(st, nm.copy(), dv.copy())
 
