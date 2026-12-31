@@ -589,6 +589,37 @@ def _prev_seed_scope(prev_val: Value, field_name: String) raises -> Dict[String,
     return psc.copy()
 
 
+def _close_arg_keeps_seeds(e0: Expr) -> Bool:
+    # Go re-specialization eligibility (issue4535): literal or
+    # reference arguments (optionally under __closeAll, the
+    # explicitopen rewrite form) stay live; nested close calls
+    # and computed expressions were finalized as own vertices.
+    if e0.kind == E_IDENT or e0.kind == E_STRUCT:
+        return True
+    if e0.kind == E_CALL and e0.sval == "__closeAll" and len(e0.args) >= 1:
+        var a0 = e0.args[0].copy()
+        if a0.kind == E_IDENT or a0.kind == E_STRUCT:
+            return True
+        if a0.kind == E_CALL and a0.sval == "close" and len(a0.args) >= 1:
+            return a0.args[0].kind == E_IDENT or a0.args[0].kind == E_STRUCT
+    return False
+
+
+def _reeval_eligible_form(e0: Expr) -> Bool:
+    if e0.kind == E_IDENT or e0.kind == E_STRUCT:
+        return True
+    if e0.kind == E_CALL and len(e0.args) >= 1:
+        if e0.sval == "close":
+            return _close_arg_keeps_seeds(e0.args[0].copy())
+        if e0.sval == "__closeAll":
+            var a0 = e0.args[0].copy()
+            if a0.kind == E_IDENT or a0.kind == E_STRUCT:
+                return True
+            if a0.kind == E_CALL and a0.sval == "close" and len(a0.args) >= 1:
+                return a0.args[0].kind == E_IDENT or a0.args[0].kind == E_STRUCT
+    return False
+
+
 def _reeval_src_with_prev(
     src_e: Expr, hit_ref: Value, env: Env, hint: Value, ident: String
 ) raises -> Value:
@@ -699,6 +730,8 @@ def _prefer_concrete(plain: Value, reval: Value) raises -> Value:
             if nm in out.vals:
                 var merged = _prefer_concrete(p.vals[nm].copy(), out.vals[nm].copy())
                 struct_set(out, nm, merged.copy())
+                if nm in p.present_fields and nm not in out.present_fields:
+                    out.present_fields.append(nm.copy())
             elif (
                 nm == "_"
                 and p.vals[nm].kind == K_BOTTOM
@@ -1321,11 +1354,12 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
                 dsc_defsrc["__def_src_stack__"] = v_string(
                     stack_defsrc + "," + e.sval.copy()
                 )
+                var env_ds = _env_with(env_e, dsc_defsrc.copy())
                 return _def_close_if(
                     e.sval.copy(),
                     eval_expr(
                         hit.src_exprs[0].copy(),
-                        _env_with(env_e, dsc_defsrc.copy()),
+                        env_ds.copy(),
                     ),
                 )
         return _def_close_if(
@@ -1366,8 +1400,16 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
         var sv9 = _collapse_error_struct(
             eval_struct(e.fields.copy(), _env_with(env_e, srcid_sc.copy()))
         )
-        if sv9.kind == K_STRUCT and len(sv9.src_exprs) == 0:
-            sv9.src_exprs.append(e.copy())
+        if sv9.kind == K_STRUCT:
+            # The literal is this vertex's own source: embed unifies
+            # may have seeded src_exprs[0] with an embedded literal,
+            # whose re-evaluation loses this block's own conjuncts
+            # (ellipsis open tail, eval/embed).
+            var own_src = List[Expr]()
+            own_src.append(e.copy())
+            for se9 in sv9.src_exprs:
+                own_src.append(se9.copy())
+            sv9.src_exprs = own_src.copy()
         return sv9.copy()
     if e.kind == E_DEFAULT:
         var v = eval_expr(e.children[0].copy(), env_e.copy())
@@ -2385,9 +2427,12 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
                         seen9.append(tx9.copy())
                         var re_arm = eval_expr(src9.copy(), env_dj.copy())
                         if re_arm.kind == K_STRUCT:
+                            var u9 = unify(re_arm.copy(), other_side.copy())
+                            if u9.kind == K_BOTTOM:
+                                break
                             var cand9 = _prefer_concrete(
                                 arm9.copy(),
-                                unify(re_arm.copy(), other_side.copy()),
+                                u9.copy(),
                             )
                             if _bottom_field_count(
                                 cand9.copy()
@@ -2412,8 +2457,15 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
         for si11 in range(2):
             var sv11 = pair_sides[si11].copy()
             var ov11 = pair_sides[1 - si11].copy()
+            # Go: re-specialization requires the source form to be
+            # a literal or reference (optionally under one close);
+            # nested close / computed expressions keep their
+            # snapshot guard arcs (issue4535 nested/expression).
+            var side_e11 = e.children[si11].copy()
+            var eligible11 = _reeval_eligible_form(side_e11.copy())
             if (
-                sv11.kind == K_STRUCT
+                eligible11
+                and sv11.kind == K_STRUCT
                 and (
                     len(sv11.src_exprs) > 0
                     or len(sv11.gated_srcs) > 0
@@ -3700,7 +3752,21 @@ def _eval_call(e: Expr, env: Env) raises -> Value:
     if name == "close":
         if len(e.args) != 1:
             return v_bottom("close expects 1 argument")
-        var cv_raw = eval_expr(e.args[0].copy(), env.copy())
+        # Go: a nested close or computed argument was finalized as
+        # its own vertex; outer prev seeds must not re-open its
+        # guards (issue4535 nested/expression). Literal/reference
+        # arguments keep seeds and re-specialize.
+        var close_env = env.copy()
+        if not _close_arg_keeps_seeds(e.args[0].copy()):
+            var stripped = Env()
+            for layer_c in close_env:
+                var nl = Dict[String, Value]()
+                for kk2 in layer_c.keys():
+                    if kk2 != "__cue_prev__" and kk2 != "__cue_prev_field__":
+                        nl[kk2] = layer_c[kk2].copy()
+                stripped.append(nl.copy())
+            close_env = stripped.copy()
+        var cv_raw = eval_expr(e.args[0].copy(), close_env.copy())
         if cv_raw.kind == K_BOTTOM:
             return cv_raw.copy()
         if cv_raw.kind == K_DISJ:
@@ -5669,10 +5735,39 @@ def _prefer_prev_concrete(prev: Value, next_v: Value) raises -> Value:
     if p.kind == K_STRUCT and n.kind == K_STRUCT:
         for nm in p.names:
             if nm in n.vals:
+                var pv5 = p.vals[nm].copy()
+                var nv5 = n.vals[nm].copy()
+                # Guard-arc oscillation (issue4535 embedded): prev
+                # materialized guard fields cleanly, next carries a
+                # stale snapshot guard arc and lost those fields.
+                # Prefer prev wholesale; permanent arcs (countN)
+                # are not temporal-counted and unaffected.
+                var prefer_prev5 = False
+                if (
+                    pv5.kind == K_STRUCT
+                    and nv5.kind == K_STRUCT
+                    and _temporal_bottom_count(pv5.copy()) == 0
+                    and _temporal_bottom_count(nv5.copy()) > 0
+                ):
+                    for pn5 in pv5.names:
+                        if pn5 != "_" and pn5 not in nv5.vals:
+                            prefer_prev5 = True
+                            break
+                if prefer_prev5:
+                    struct_set(n, nm, pv5.copy())
+                    if nm in p.present_fields and nm not in n.present_fields:
+                        n.present_fields.append(nm.copy())
+                    continue
                 var merged = _prefer_prev_concrete(
                     p.vals[nm].copy(), n.vals[nm].copy()
                 )
                 struct_set(n, nm, merged.copy())
+                # Presence is monotone (Go arcs only gain members):
+                # a field present in prev stays present in next even
+                # when this iteration's guard stopped applying its
+                # body (exists post-check reads presence at tail).
+                if nm in p.present_fields and nm not in n.present_fields:
+                    n.present_fields.append(nm.copy())
     if p.kind == K_DISJ and n.kind == K_DISJ and len(p.items) == len(n.items):
         for ai in range(len(n.items)):
             n.items[ai] = _prefer_prev_concrete(
@@ -6478,6 +6573,17 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
                     base_c.embed_vals = nb_c.copy()
                     result = unify(base_c.copy(), ev_c.copy())
                     break
+    # Stability post-check (Go envCheck in adt/unify.go): a
+    # reflection guard (exists/countN) that committed "absent"
+    # early, then had its body applied, is a cycle when the
+    # tested member exists at finalization.
+    if result.kind == K_STRUCT:
+        # Fresh scope: refresh passes above may have mutated
+        # presence after final_env's self snapshot was taken.
+        var pc_env = _env_with(
+            env_in.copy(), _struct_scope(result.copy(), lets.copy())
+        )
+        _postcheck_exists_guards(result, fields.copy(), pc_env.copy())
     result = _distribute_spread_embed_disjuncts(
         result.copy(), has_struct_embed
     )
@@ -6552,6 +6658,80 @@ def _body_fields_present(st: Value, body: List[Field]) -> Bool:
             if bf.name not in st.vals:
                 return False
     return saw
+
+
+def _collect_exists_args(
+    e: Expr, mut out: List[Expr], mut out_conc: List[Bool]
+):
+    if e.kind == E_CALL and e.sval == "exists" and len(e.args) >= 1:
+        out.append(e.args[0].copy())
+        out_conc.append(False)
+        return
+    if e.kind == E_CALL and e.sval == "isConcrete" and len(e.args) >= 1:
+        out.append(e.args[0].copy())
+        out_conc.append(True)
+        # fall through: nested reflection calls inside the arg
+        # still register their own post-checks in Go.
+    for a2 in e.args:
+        _collect_exists_args(a2.copy(), out, out_conc)
+    for c2 in e.children:
+        _collect_exists_args(c2.copy(), out, out_conc)
+    for el2 in e.elems:
+        _collect_exists_args(el2.copy(), out, out_conc)
+
+
+def _postcheck_exists_guards(
+    mut st: Value, fields: List[Field], env: Env
+) raises:
+    if st.kind != K_STRUCT:
+        return
+    for f in fields:
+        if f.kind != F_IF:
+            continue
+        var args_pc = List[Expr]()
+        var conc_pc = List[Bool]()
+        _collect_exists_args(f.cond.copy(), args_pc, conc_pc)
+        if len(args_pc) == 0:
+            continue
+        var gnow = _guard_default_bool(eval_expr(f.cond.copy(), env.copy()))
+        if gnow.kind != K_BOOL or gnow.b:
+            continue
+        if not _body_fields_present(st.copy(), f.value.fields.copy()):
+            continue
+        for ai_pc in range(len(args_pc)):
+            var arg_pc = args_pc[ai_pc].copy()
+            var changed_pc = False
+            if conc_pc[ai_pc]:
+                var iv_pc = eval_expr(arg_pc.copy(), env.copy())
+                if iv_pc.kind == K_BOTTOM:
+                    changed_pc = False
+                else:
+                    var sub_pc = List[Value]()
+                    _collect_errs(iv_pc.copy(), sub_pc)
+                    var has_err_pc = False
+                    for sv_pc in sub_pc:
+                        if sv_pc.kind == K_BOTTOM:
+                            has_err_pc = True
+                            break
+                    changed_pc = (not has_err_pc) and is_concrete(iv_pc.copy())
+            else:
+                var nowv = _eval_exists(arg_pc.copy(), env.copy())
+                changed_pc = nowv.kind == K_BOOL and nowv.b
+            if changed_pc:
+                var msg = (
+                    "circular dependency in evaluation of conditionals: "
+                    + _expr_text(arg_pc.copy())
+                    + " changed after evaluation"
+                )
+                if struct_has(st.copy(), "_"):
+                    var oldb = struct_get(st.copy(), "_")
+                    if oldb.kind == K_BOTTOM:
+                        struct_set(
+                            st, "_", v_bottom(msg + ": " + oldb.err.copy())
+                        )
+                        return
+                struct_set(st, "_", v_bottom(msg.copy()))
+                return
 
 
 def _materialize_guard_errors(
