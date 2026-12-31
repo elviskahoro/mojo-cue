@@ -5949,13 +5949,17 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
         # consecutively. A fingerprint repeating any earlier
         # iteration's means the loop will only replay that cycle;
         # stop and let the final normalization passes settle it.
+        # The full state must repeat, though: lets lag one iteration
+        # behind st (Jacobi-style), so st can repeat while lets are
+        # still advancing toward the values that resolve later fields
+        # (let R = self; charts: {global: R.global}).
         var oscillated = False
         for sfp in seen_fps:
             if sfp == next_fp:
                 oscillated = True
                 break
         seen_fps.append(next_fp.copy())
-        if oscillated:
+        if oscillated and same_lets:
             break
     var result = st.copy()
     var known = List[String]()
@@ -6001,6 +6005,12 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
 
 
 def _collapse_def_errors(mut st: Value) raises:
+    # A definition (or its field) whose only error is an embedded
+    # comprehension-guard bottom collapses to that bottom (issue1956:
+    # guard `kind == "KindA"` on an unresolved disjunction). The
+    # typeError-class "incomplete bool" bottom instead stays a child
+    # error: the struct keeps its declared fields (issue1732:
+    # `if enabled` with enabled: bool).
     if st.kind != K_STRUCT:
         return
     for ni in range(len(st.names)):
@@ -6014,7 +6024,7 @@ def _collapse_def_errors(mut st: Value) raises:
             continue
         if struct_has(dv, "_"):
             var eb = struct_get(dv, "_")
-            if eb.kind == K_BOTTOM:
+            if eb.kind == K_BOTTOM and "incomplete bool" not in eb.err:
                 struct_set(st, nm.copy(), eb.copy())
                 continue
         for fi in range(len(dv.names)):
@@ -6026,7 +6036,7 @@ def _collapse_def_errors(mut st: Value) raises:
             var fv = dv.vals[field_nm].copy()
             if fv.kind == K_STRUCT and struct_has(fv, "_"):
                 var fe = struct_get(fv, "_")
-                if fe.kind == K_BOTTOM:
+                if fe.kind == K_BOTTOM and "incomplete bool" not in fe.err:
                     struct_set(dv, field_nm.copy(), fe.copy())
         struct_set(st, nm.copy(), dv.copy())
 
