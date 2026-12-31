@@ -1032,6 +1032,7 @@ def _is_callable_builtin(name: String) -> Bool:
     builtins.append("isValid")
     builtins.append("error")
     builtins.append("exists")
+    builtins.append("existsN")
     builtins.append("countN")
     builtins.append("matchN")
     builtins.append("matchIf")
@@ -3088,9 +3089,12 @@ def _is_present_field(st: Value, name: String) -> Bool:
     return name in st.present_fields
 
 
-def _eval_exists(e0: Expr, env: Env) raises -> Value:
+def _eval_exists(
+    e0: Expr, env: Env, name: String = "exists"
+) raises -> Value:
     var err_arg = (
-        "exists: argument must be a field reference, selector, or index expression"
+        name.copy()
+        + ": argument must be a field reference, selector, or index expression"
     )
     var step_names = List[String]()
     var step_is_idx = List[Bool]()
@@ -3167,8 +3171,10 @@ def _eval_exists(e0: Expr, env: Env) raises -> Value:
                     continue
                 if cur.open_tail:
                     return v_bool(False)
-                return v_bottom("exists: index " + String(ival) + " out of range")
-            return v_bottom("exists: cannot index non-struct/list value")
+                return v_bottom(
+                    name.copy() + ": index " + String(ival) + " out of range"
+                )
+            return v_bottom(name.copy() + ": cannot index non-struct/list value")
         # field step
         if cur.kind == K_TOP:
             return v_bool(False)
@@ -3176,7 +3182,8 @@ def _eval_exists(e0: Expr, env: Env) raises -> Value:
             return v_bool(False)
         if cur.kind != K_STRUCT:
             return v_bottom(
-                "exists: value of type "
+                name.copy()
+                + ": value of type "
                 + kind_name(cur.kind)
                 + " can never have members"
             )
@@ -3210,7 +3217,10 @@ def _eval_exists(e0: Expr, env: Env) raises -> Value:
             continue
         if cur.closed:
             return v_bottom(
-                "exists: field " + sname.copy() + " not allowed by closed struct"
+                name.copy()
+                + ": field "
+                + sname.copy()
+                + " not allowed by closed struct"
             )
         if final:
             return v_bool(False)
@@ -3357,6 +3367,61 @@ def _select_base_in_struct_scope(root_e: Expr, env: Env) raises -> Bool:
             return "self" in env[i]
         i -= 1
     return False
+
+
+def _count_check(boundv: Value, cnt: Int, fname: String) -> Value:
+    # Shared countN/existsN bound check: v_bool(True) when cnt
+    # satisfies the bound, else the Go-worded bottom.
+    if boundv.kind == K_BOTTOM:
+        return boundv.copy()
+    var okc = False
+    var exp = describe(boundv.copy())
+    if boundv.kind == K_INT:
+        okc = cnt == boundv.i
+        exp = String(boundv.i)
+    elif boundv.kind == K_BOUND and len(boundv.items) > 0:
+        if boundv.s == "&":
+            okc = True
+            for sub_b in boundv.items:
+                var st_b = sub_b.items[0].copy()
+                var tv_b = st_b.i if st_b.kind == K_INT else Int(st_b.f)
+                if sub_b.s == ">=":
+                    okc = okc and cnt >= tv_b
+                elif sub_b.s == "<=":
+                    okc = okc and cnt <= tv_b
+                elif sub_b.s == ">":
+                    okc = okc and cnt > tv_b
+                elif sub_b.s == "<":
+                    okc = okc and cnt < tv_b
+                elif sub_b.s == "==":
+                    okc = okc and cnt == tv_b
+        else:
+            var tgt = boundv.items[0].copy()
+            var tv = tgt.i if tgt.kind == K_INT else Int(tgt.f)
+            if boundv.s == ">=":
+                okc = cnt >= tv
+            elif boundv.s == "<=":
+                okc = cnt <= tv
+            elif boundv.s == ">":
+                okc = cnt > tv
+            elif boundv.s == "<":
+                okc = cnt < tv
+            elif boundv.s == "==":
+                okc = cnt == tv
+    else:
+        return v_bottom(
+            "cannot use "
+            + describe(boundv.copy())
+            + " (type "
+            + kind_name(boundv.kind)
+            + ") as int in argument 1 to "
+            + fname.copy()
+        )
+    if okc:
+        return v_bool(True)
+    return v_bottom(
+        fname.copy() + ": " + String(cnt) + " matched, expected " + exp.copy()
+    )
 
 
 def _eval_call(e: Expr, env: Env) raises -> Value:
@@ -3666,33 +3731,37 @@ def _eval_call(e: Expr, env: Env) raises -> Value:
         if listv.kind != K_LIST:
             return v_bottom("countN expects a list of predicates")
         var cnt = 0
-        for itv in listv.items:
+        for ei in range(len(listv.items)):
+            var itv = _barg_from(listv.items[ei].copy())
             if itv.kind == K_BOTTOM:
                 return itv.copy()
-            if itv.kind == K_BOOL and itv.b:
-                cnt += 1
-        var okc = False
-        if boundv.kind == K_INT:
-            okc = cnt == boundv.i
-        elif boundv.kind == K_BOUND and len(boundv.items) > 0:
-            var tgt = boundv.items[0].copy()
-            var tv = tgt.i if tgt.kind == K_INT else Int(tgt.f)
-            if boundv.s == ">=":
-                okc = cnt >= tv
-            elif boundv.s == "<=":
-                okc = cnt <= tv
-            elif boundv.s == ">":
-                okc = cnt > tv
-            elif boundv.s == "<":
-                okc = cnt < tv
-            elif boundv.s == "==":
-                okc = cnt == tv
-        if okc:
-            return v_bool(True)
-        var exp = describe(boundv.copy())
-        if boundv.kind == K_INT:
-            exp = String(boundv.i)
-        return v_bottom("countN: " + String(cnt) + " matched, expected " + exp.copy())
+            if itv.kind == K_BOOL:
+                if itv.b:
+                    cnt += 1
+                continue
+            if itv.kind == K_KIND and itv.s == "bool":
+                return v_bottom(
+                    "countN: element "
+                    + String(ei)
+                    + " is not a concrete boolean"
+                )
+            return v_bottom(
+                "countN: element must be a boolean, found "
+                + kind_name(itv.kind)
+            )
+        return _count_check(boundv.copy(), cnt, "countN")
+    if name == "existsN":
+        if len(e.args) < 1:
+            return v_bottom("existsN expects at least 1 argument")
+        var boundv3 = eval_expr(e.args[0].copy(), env.copy())
+        var cnt3 = 0
+        for ri3 in range(1, len(e.args)):
+            var rv3 = _eval_exists(e.args[ri3].copy(), env.copy(), "existsN")
+            if rv3.kind == K_BOTTOM:
+                return rv3.copy()
+            if rv3.kind == K_BOOL and rv3.b:
+                cnt3 += 1
+        return _count_check(boundv3.copy(), cnt3, "existsN")
     if name == "matchIf":
         if len(e.args) < 2:
             return v_bottom("matchIf expects at least 2 arguments")
@@ -5564,9 +5633,12 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
     var yielded_names = List[String]()
     _yieldable_names(fields.copy(), yielded_names)
     var struct_has_embed = False
+    var struct_has_if = False
     for f0 in fields:
         if f0.kind == F_EMBED:
             struct_has_embed = True
+        if f0.kind == F_IF:
+            struct_has_if = True
     var sibling_names = List[String]()
     for f0 in fields:
         if f0.kind == F_FIELD and f0.name not in sibling_names:
@@ -5752,6 +5824,16 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
                     and emb_joined_r == dep_fps_at_eval[fi]
                 )
                 if skip_embed:
+                    # Carry the `_` error member a bottomed embed
+                    # recorded last iteration (it lives in vals, not
+                    # embed_vals): dropping it would silently erase
+                    # countN/existsN/guard errors for pure embeds.
+                    if (
+                        not struct_has_if
+                        and "_" in st.vals
+                        and "_" not in next_st.vals
+                    ):
+                        struct_set(next_st, "_", st.vals["_"].copy())
                     for evv in st.embed_vals:
                         next_st.embed_vals.append(evv.copy())
                     for eee in st.embed_exprs:

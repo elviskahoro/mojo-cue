@@ -81,6 +81,7 @@ def _is_builtin_name(name: String) -> Bool:
     builtins.append("isValid")
     builtins.append("error")
     builtins.append("exists")
+    builtins.append("existsN")
     builtins.append("countN")
     builtins.append("matchN")
     builtins.append("matchIf")
