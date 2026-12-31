@@ -4671,7 +4671,18 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
     if f.kind == F_IF:
         var c = _guard_default_bool(eval_expr(f.cond.copy(), env.copy()))
         if c.kind == K_BOTTOM:
+            # An undefined identifier in the guard is not yet known
+            # during iterations (the reader may be declared later):
+            # defer like a temporal bottom instead of embedding a
+            # permanent cycle error (feedsOwnGuard: if p {top} with
+            # p reading this struct's env). The tail materializes it
+            # if it is still undefined at the fixpoint.
             if _is_temporal_bottom(c.copy()):
+                return False
+            if (
+                c.err.byte_length() > 22
+                and String(c.err[byte = 0:22]) == "undefined identifier: "
+            ):
                 return False
             struct_set(st, "_", _cycle_wrap(c.copy(), env.copy()))
             return True
@@ -4680,6 +4691,11 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
                 return _apply_body_fields(st, f.value.fields.copy(), env.copy())
             if f.guard_expr.kind == E_STRUCT and len(f.guard_expr.fields) > 0:
                 return _apply_body_fields(st, f.guard_expr.fields.copy(), env.copy())
+            return False
+        if c.kind == K_TOP:
+            # Reader not computed yet (snapshot top): defer rather
+            # than embedding incomplete-bool permanently; the tail
+            # materializes a still-top guard (`if _`).
             return False
         struct_set(st, "_", v_bottom("incomplete bool: " + describe(c.copy())))
         return True
@@ -6177,6 +6193,27 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
     return _collapse_error_struct(result.copy()).copy()
 
 
+def _err_is_undefined_ident(err0: String) -> Bool:
+    var err_t = err0.copy()
+    while (
+        err_t.byte_length() > 7 and String(err_t[byte=0:7]) == "field '"
+    ):
+        var colon_at = -1
+        for ci_t in range(err_t.byte_length() - 1):
+            if ci_t + 3 <= err_t.byte_length() and String(
+                err_t[byte = ci_t : ci_t + 3]
+            ) == "': ":
+                colon_at = ci_t + 3
+                break
+        if colon_at < 0:
+            break
+        err_t = String(err_t[byte = colon_at : err_t.byte_length()]).copy()
+    return (
+        err_t.byte_length() > 22
+        and String(err_t[byte = 0:22]) == "undefined identifier: "
+    )
+
+
 def _materialize_guard_errors(
     mut st: Value, fields: List[Field], env: Env, lets: Dict[String, Value]
 ) raises:
@@ -6198,10 +6235,32 @@ def _materialize_guard_errors(
             env2.copy(), _struct_scope(partner.copy(), empty_lets.copy())
         )
     for f in fields:
+        if f.kind == F_FOR:
+            var itv = eval_expr(f.cond.copy(), env2.copy())
+            if itv.kind == K_BOTTOM and not _err_is_undefined_ident(itv.err.copy()):
+                if struct_has(st, "_") and struct_get(st, "_").kind == K_BOTTOM:
+                    continue
+                struct_set(st, "_", itv.copy())
+            continue
         if f.kind != F_IF:
             continue
         var c = _guard_default_bool(eval_expr(f.cond.copy(), env2.copy()))
+        if c.kind == K_TOP:
+            # Materialize only a literal `_` guard; a computed top is
+            # a not-yet-evaluated reader, and this tail also runs for
+            # intermediate ancestor iterations whose snapshots feed
+            # back into sibling evaluations.
+            if not (f.cond.kind == E_IDENT and f.cond.sval == "_"):
+                continue
+            if struct_has(st, "_") and struct_get(st, "_").kind == K_BOTTOM:
+                continue
+            struct_set(
+                st, "_", v_bottom("incomplete bool: " + describe(c.copy()))
+            )
+            continue
         if c.kind != K_BOTTOM:
+            continue
+        if _err_is_undefined_ident(c.err.copy()):
             continue
         if struct_has(st, "_") and struct_get(st, "_").kind == K_BOTTOM:
             continue
