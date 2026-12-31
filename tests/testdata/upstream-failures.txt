@@ -17,4 +17,3 @@ eval/embed.txtar
 eval/issue599.txtar
 eval/notify.txtar
 references/incomplete.txtar
-disjunctions/embed.txtar

@@ -4646,19 +4646,40 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
             struct_set(st, "_", v_bottom("embedded predicate is false"))
             return True
         if val.kind == K_DISJ and st.kind == K_STRUCT:
-            var self_embed = f.value.kind == E_IDENT and struct_has(
-                st, f.value.sval.copy()
-            )
-            if self_embed:
-                var ud = unify(st.copy(), val.copy())
-                if ud.kind == K_STRUCT:
-                    var before_d = to_cue(st)
-                    _copy_struct_fields(st, ud)
-                    return to_cue(st) != before_d
-                if ud.kind == K_BOTTOM:
-                    struct_set(st, "_", ud.copy())
-                    return True
-            st.embed_vals.append(val.copy())
+            # Go: an embedded disjunction from a visible field
+            # promotes its struct disjuncts' fields (consumed at
+            # the eval tail); from a hidden/definition ref or a
+            # literal it distributes over the enclosing struct
+            # (disjunctions/embed). Tag by source head visibility.
+            var root_e = f.value.copy()
+            while (
+                (root_e.kind == E_SELECT or root_e.kind == E_INDEX)
+                and len(root_e.children) > 0
+            ):
+                root_e = root_e.children[0].copy()
+            if root_e.kind == E_IDENT:
+                var hn = root_e.sval.copy()
+                var hn_visible = (
+                    hn.byte_length() > 0
+                    and String(hn[byte=0:1]) != "#"
+                    and String(hn[byte=0:1]) != "_"
+                )
+                if hn_visible:
+                    for layer_e in env:
+                        if hn in layer_e:
+                            val.validators.append("__embed_promote__")
+                            break
+            # Skip-carry of a sibling embed may have already placed
+            # this conjunct in embed_vals (forceStruct {} skip);
+            # re-appending every iteration multiplies it.
+            var dup_emb = False
+            var val_key = to_cue(val.copy())
+            for ex_ev in st.embed_vals:
+                if to_cue(ex_ev.copy()) == val_key:
+                    dup_emb = True
+                    break
+            if not dup_emb:
+                st.embed_vals.append(val.copy())
             return True
         if val.kind == K_FUNC and st.kind == K_STRUCT:
             # Validator embed conjunct (builtins/matchn bare:
@@ -6426,7 +6447,14 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
         result = _break_repeated_paths(
             result.copy(), List[String](), List[String]()
         )
-    result = _distribute_spread_embed_disjuncts(result.copy())
+    var has_struct_embed = False
+    for f_se in fields:
+        if f_se.kind == F_EMBED and f_se.value.kind == E_STRUCT:
+            has_struct_embed = True
+            break
+    result = _distribute_spread_embed_disjuncts(
+        result.copy(), has_struct_embed
+    )
     result = _promote_embed_disjunct_fields(result.copy())
     return _collapse_error_struct(result.copy()).copy()
 
@@ -6570,11 +6598,15 @@ def _materialize_guard_errors(
         struct_set(st, "_", _tag_guard_bottom(c.copy()))
 
 
-def _distribute_spread_embed_disjuncts(v0: Value) raises -> Value:
-    # Spread-embedded disjunctions distribute over the enclosing
-    # struct (Go vertex semantics: S & (D1|D2)... ==
-    # (S&D1) | (S&D2)). Only the marked spread embeds at this
-    # vertex level; non-spread embeds keep promotion behavior.
+def _distribute_spread_embed_disjuncts(
+    v0: Value, top_struct_embed: Bool = False
+) raises -> Value:
+    # Embedded disjunctions distribute over the enclosing struct
+    # (Go vertex semantics: S & (D1|D2) == (S&D1) | (S&D2) for an
+    # embed conjunct). Spread embeds additionally open deep: see
+    # marker check inline. top_struct_embed (an explicit struct
+    # literal embed beside the disjunct embed, forceStruct) makes
+    # scalar arms conflict instead of embedding fieldlessly.
     if v0.kind == K_DISJ:
         var outs0 = List[Value]()
         for it0 in v0.items:
@@ -6587,10 +6619,9 @@ def _distribute_spread_embed_disjuncts(v0: Value) raises -> Value:
     var out = v0.copy()
     for ei in range(len(out.embed_vals)):
         var ev = out.embed_vals[ei].copy()
-        if ev.kind != K_DISJ or "__spread_disj__" not in ev.validators:
+        if ev.kind != K_DISJ or "__embed_promote__" in ev.validators:
             continue
-        if len(out.names) == 0 and len(out.embed_vals) == 1:
-            continue
+        var is_spread = "__spread_disj__" in ev.validators
         var base = out.copy()
         var nb = List[Value]()
         for ej in range(len(base.embed_vals)):
@@ -6602,16 +6633,39 @@ def _distribute_spread_embed_disjuncts(v0: Value) raises -> Value:
         var first_err = String("")
         for di in range(len(ev.items)):
             var dj = ev.items[di].copy()
-            if dj.kind == K_STRUCT and dj.closed:
+            if is_spread and dj.kind == K_STRUCT and dj.closed:
                 # Spread inserts the disjunct's fields into the
                 # embedder; the source's closedness does not deny
                 # the embedder's own fields (mirror struct spread).
                 dj = _open_deep(dj.copy())
-            var u = unify(base.copy(), dj.copy())
-            if u.kind == K_BOTTOM:
-                if first_err.byte_length() == 0:
-                    first_err = u.err.copy()
-                continue
+            var u = base.copy()
+            if dj.kind == K_STRUCT:
+                u = unify(base.copy(), dj.copy())
+                if u.kind == K_BOTTOM:
+                    if first_err.byte_length() == 0:
+                        first_err = u.err.copy()
+                    continue
+                # Survivor provenance is the enclosing struct, not
+                # the arm literal: arm src_exprs would make
+                # _resolve_inner mistake the arm for an ancestor
+                # snapshot of the survivor (disjunctions/embed).
+                u.src_exprs = base.src_exprs.copy()
+                u.gated_srcs = base.gated_srcs.copy()
+            elif top_struct_embed:
+                # Explicit struct embed beside it (forceStruct):
+                # scalar arm conflicts with the struct vertex.
+                u = unify(base.copy(), dj.copy())
+                if u.kind == K_BOTTOM:
+                    if first_err.byte_length() == 0:
+                        first_err = u.err.copy()
+                    continue
+                u.src_exprs = base.src_exprs.copy()
+                u.gated_srcs = base.gated_srcs.copy()
+            else:
+                # Go: a scalar disjunct embeds as a fieldless
+                # conjunct of the arm vertex ({1, #y: ...}), it
+                # does not unify (and bottom) against the struct.
+                u.embed_vals.append(dj.copy())
             if ev.default_idx == di:
                 def_idx = len(survivors)
             survivors.append(u.copy())
@@ -6628,13 +6682,13 @@ def _distribute_spread_embed_disjuncts(v0: Value) raises -> Value:
 
 
 def _promote_embed_disjunct_fields(v0: Value) raises -> Value:
-    # Embedding a disjunction containing struct disjuncts promotes
-    # those disjuncts' fields into the enclosing struct (the scalar
-    # disjuncts stay embedded). Full per-disjunct distribution of
-    # the enclosing struct (Go's vertex semantics) cross-multiplies
-    # on ancestor snapshots; promotion matches the promoted-field
-    # expectations (disjunctions/embed default/unambiguous/
-    # forceStruct) without unfolding cycles.
+    # Embedding a disjunction whose source is a visible field
+    # promotes the struct disjuncts' fields into the enclosing
+    # struct and consumes the embed (Go: {y: 1|{a: 2}, y} ==
+    # {a: 2, y: 1|{a: 2}}; disjunctions/embed
+    # default/unambiguous/forceStruct). Embeds from hidden/
+    # definition refs, literals and spreads distribute instead
+    # (see _distribute_spread_embed_disjuncts).
     if v0.kind == K_DISJ:
         var outs0 = List[Value]()
         for it0 in v0.items:
@@ -6645,9 +6699,11 @@ def _promote_embed_disjunct_fields(v0: Value) raises -> Value:
     if v0.kind != K_STRUCT:
         return v0.copy()
     var out = v0.copy()
+    var kept = List[Value]()
     for ei in range(len(out.embed_vals)):
         var ev = out.embed_vals[ei].copy()
-        if ev.kind != K_DISJ:
+        if ev.kind != K_DISJ or "__embed_promote__" not in ev.validators:
+            kept.append(ev.copy())
             continue
         for d in ev.items:
             if d.kind != K_STRUCT:
@@ -6655,6 +6711,7 @@ def _promote_embed_disjunct_fields(v0: Value) raises -> Value:
             for nm2 in d.names:
                 if not struct_has(out.copy(), nm2.copy()):
                     struct_set(out, nm2.copy(), d.vals[nm2].copy())
+    out.embed_vals = kept.copy()
     return out.copy()
 
 

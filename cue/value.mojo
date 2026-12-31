@@ -3002,12 +3002,20 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
                         else:
                             pair_errs.append(u.err.copy())
                 if u.kind != K_BOTTOM:
+                    # A non-disjunction operand's sole alt is
+                    # vacuously the default choice (D & S keeps
+                    # D's default arm); a disjunction alt must be
+                    # its operand's default alt.
                     var a_def_alt = (
-                        a.kind == K_DISJ and a.default_idx == ao_idx[i]
-                    ) or ao[i].is_default
+                        a.kind != K_DISJ
+                        or a.default_idx == ao_idx[i]
+                        or ao[i].is_default
+                    )
                     var b_def_alt = (
-                        b.kind == K_DISJ and b.default_idx == bo_idx[j]
-                    ) or bo[j].is_default
+                        b.kind != K_DISJ
+                        or b.default_idx == bo_idx[j]
+                        or bo[j].is_default
+                    )
                     if a_def_alt:
                         a_surv = True
                         if def_a < 0:
@@ -3021,8 +3029,11 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
                         if uc not in both_def_cues:
                             both_def_cues.append(uc.copy())
                             both_def_idx.append(len(results))
-                    if a_def_alt or b_def_alt:
-                        u.is_default = True
+                    # Go: the conjunction's default arm is the
+                    # default of BOTH sides; one-sided defaults do
+                    # not mark the result arm (disjunctions/embed
+                    # defaultsMulti #def: only {}&{}&{} is default).
+                    u.is_default = a_def_alt and b_def_alt
                     if u.kind == K_STRUCT:
                         for se_a in ao[i].src_exprs:
                             if len(u.src_exprs) < 4:
