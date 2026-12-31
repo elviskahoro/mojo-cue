@@ -5810,6 +5810,7 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
     # fresh scope each iteration (scope-only; result built fresh).
     var have_prev = False
     var prev_st = v_struct()
+    var prev_field_name = String("")
     var env_in = _env_with_sibling_conjuncts(fields.copy(), env.copy())
     for i in range(len(env_in) - 1, -1, -1):
         if "__cue_prev__" in env_in[i]:
@@ -5817,6 +5818,8 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
             if pv0.kind == K_STRUCT:
                 have_prev = True
                 prev_st = pv0.copy()
+                if "__cue_prev_field__" in env_in[i]:
+                    prev_field_name = env_in[i]["__cue_prev_field__"].s.copy()
             var env2 = Env()
             for j in range(len(env_in)):
                 if j != i:
@@ -5952,6 +5955,19 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
                 elif kk in psc2:
                     if kk.byte_length() > 0 and String(kk[byte=0:1]) == "[":
                         psc2[kk] = scope[kk].copy()
+                    elif (
+                        scope[kk].kind == K_BOTTOM
+                        and "cannot reference optional field: " in scope[kk].err
+                        and psc2[kk].kind != K_BOTTOM
+                        and prev_field_name.byte_length() == 0
+                    ):
+                        # _struct_scope's synthetic optional bottom
+                        # must not poison a concrete prev value: the
+                        # prev conjunct declared the field present
+                        # (issue4535 optional guard re-evaluation).
+                        psc2[kk] = _propagate_req_tag(
+                            psc2[kk].copy(), scope[kk].copy()
+                        )
                     else:
                         var u1 = unify(psc2[kk].copy(), scope[kk].copy())
                         psc2[kk] = _propagate_req_tag(
@@ -6049,38 +6065,99 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
                         next_st.i = st.i
                         next_st.f = st.f
                         next_st.items = st.items.copy()
+                    # Re-specialize carried struct embeds against the
+                    # current self (mirrors _apply_field): a snapshot
+                    # embed's guards may resolve once conjuncts land
+                    # (issue4535 embedded: close({x}) & {k: 1}).
+                    var carried_embeds = List[Value]()
+                    var respecialized = False
+                    var respec_has_err_arc = False
+                    for evv in st.embed_vals:
+                        var carried_ev = evv.copy()
+                        if (
+                            carried_ev.kind == K_STRUCT
+                            and len(carried_ev.src_exprs) > 0
+                        ):
+                            var self_hint2 = _self_from_env(local.copy())
+                            if (
+                                self_hint2.kind == K_STRUCT
+                                and len(self_hint2.names) > 0
+                            ):
+                                var hint_e2 = unify(
+                                    carried_ev.copy(), self_hint2.copy()
+                                )
+                                if hint_e2.kind != K_STRUCT:
+                                    hint_e2 = self_hint2.copy()
+                                var re_c = _reeval_src_with_prev(
+                                    carried_ev.src_exprs[0].copy(),
+                                    carried_ev.copy(),
+                                    local.copy(),
+                                    hint_e2.copy(),
+                                    String(""),
+                                )
+                                if re_c.kind == K_STRUCT:
+                                    carried_ev = re_c.copy()
+                                    respecialized = True
+                                    if struct_has(carried_ev.copy(), "_"):
+                                        respec_has_err_arc = True
+                        carried_embeds.append(carried_ev.copy())
+                        next_st.embed_vals.append(carried_ev.copy())
                     # Carry the `_` error member a bottomed embed
                     # recorded last iteration (it lives in vals, not
                     # embed_vals): dropping it would silently erase
                     # countN/existsN/guard errors for pure embeds.
+                    # A clean re-specialization supersedes it.
                     if (
                         not struct_has_if
                         and "_" in st.vals
                         and "_" not in next_st.vals
+                        and not (respecialized and not respec_has_err_arc)
                     ):
                         struct_set(next_st, "_", st.vals["_"].copy())
-                    for evv in st.embed_vals:
-                        next_st.embed_vals.append(evv.copy())
                     for eee in st.embed_exprs:
                         next_st.embed_exprs.append(eee.copy())
                     var emb_names = List[String]()
-                    for evv2 in st.embed_vals:
+                    for evv2 in carried_embeds:
                         if evv2.kind == K_STRUCT:
                             for nm2 in evv2.names:
                                 if nm2 not in emb_names:
                                     emb_names.append(nm2.copy())
                     for nm_e in emb_names:
-                        if nm_e not in next_st.vals and nm_e in st.vals:
-                            struct_set(next_st, nm_e.copy(), st.vals[nm_e].copy())
-                            if nm_e in st.optional:
-                                struct_add_optional(next_st, nm_e.copy())
-                            if nm_e in st.required:
-                                struct_add_required(next_st, nm_e.copy())
-                            if (
-                                nm_e in st.present_fields
-                                and nm_e not in next_st.present_fields
-                            ):
-                                next_st.present_fields.append(nm_e.copy())
+                        if nm_e in next_st.vals:
+                            continue
+                        var src_val = v_top()
+                        var found_val = False
+                        if respecialized:
+                            for cev in carried_embeds:
+                                if cev.kind == K_STRUCT and struct_has(
+                                    cev.copy(), nm_e.copy()
+                                ):
+                                    src_val = struct_get(cev.copy(), nm_e.copy())
+                                    found_val = True
+                                    break
+                        if not found_val:
+                            if nm_e not in st.vals:
+                                continue
+                            src_val = st.vals[nm_e].copy()
+                        struct_set(next_st, nm_e.copy(), src_val.copy())
+                        var in_opt_e = nm_e in st.optional
+                        var in_req_e = nm_e in st.required
+                        var in_pres_e = nm_e in st.present_fields
+                        if respecialized:
+                            for cev2 in carried_embeds:
+                                if cev2.kind == K_STRUCT:
+                                    if nm_e in cev2.optional:
+                                        in_opt_e = True
+                                    if nm_e in cev2.required:
+                                        in_req_e = True
+                                    if nm_e in cev2.present_fields:
+                                        in_pres_e = True
+                        if in_opt_e:
+                            struct_add_optional(next_st, nm_e.copy())
+                        if in_req_e:
+                            struct_add_required(next_st, nm_e.copy())
+                        if in_pres_e and nm_e not in next_st.present_fields:
+                            next_st.present_fields.append(nm_e.copy())
                     pending_disj = unify(pending_disj.copy(), carried_pending.copy())
                 else:
                     dep_fps_at_eval[fi] = emb_joined_r.copy()
@@ -6303,6 +6380,29 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
                 result.closed_names.append(yn.copy())
         _apply_mutual_cycle_errors(result, fields, env_in.copy(), lets.copy())
         _check_stale_conditionals(result, fields, env_in.copy(), lets.copy())
+        if have_prev:
+            # Optional fields the prev conjunct declared present with
+            # a concrete value are present in this vertex too: merge
+            # the prev value in before guard materialization reads
+            # presence (issue4535 optional: close({a?: string,
+            # if a == "x" {...}}) & {a: "x"} re-evaluated with the
+            # unified partner as prev).
+            for pnm in prev_st.present_fields:
+                if pnm in result.optional and struct_has(result.copy(), pnm.copy()):
+                    if struct_has(prev_st.copy(), pnm.copy()):
+                        var pvv = struct_get(prev_st.copy(), pnm.copy())
+                        if (
+                            pvv.kind != K_KIND
+                            and pvv.kind != K_TOP
+                            and pvv.kind != K_BOUND
+                            and pvv.kind != K_BOTTOM
+                        ):
+                            var cur_v = struct_get(result.copy(), pnm.copy())
+                            var mrg = unify(cur_v.copy(), pvv.copy())
+                            if mrg.kind != K_BOTTOM:
+                                struct_set(result, pnm.copy(), mrg.copy())
+                                if pnm not in result.present_fields:
+                                    result.present_fields.append(pnm.copy())
         _materialize_guard_errors(result, fields, env_in.copy(), lets.copy())
         result = _resolve_undefined(result.copy(), known.copy())
         _collapse_def_errors(result)
@@ -6373,6 +6473,16 @@ def _err_is_undefined_ident(err0: String) -> Bool:
     )
 
 
+def _body_fields_present(st: Value, body: List[Field]) -> Bool:
+    var saw = False
+    for bf in body:
+        if bf.kind == F_FIELD and bf.label_expr.kind == E_NULL:
+            saw = True
+            if bf.name not in st.vals:
+                return False
+    return saw
+
+
 def _materialize_guard_errors(
     mut st: Value, fields: List[Field], env: Env, lets: Dict[String, Value]
 ) raises:
@@ -6397,6 +6507,12 @@ def _materialize_guard_errors(
         if f.kind == F_FOR:
             var itv = eval_expr(f.cond.copy(), env2.copy())
             if itv.kind == K_BOTTOM and not _err_is_undefined_ident(itv.err.copy()):
+                if _is_temporal_bottom(itv.copy()) and _body_fields_present(
+                    st.copy(), f.value.fields.copy()
+                ):
+                    # Guard passed during iterations via prev-seeded
+                    # scope; the tail env alone reads it incomplete.
+                    continue
                 if struct_has(st, "_") and struct_get(st, "_").kind == K_BOTTOM:
                     continue
                 struct_set(st, "_", _tag_guard_bottom(itv.copy()))
@@ -6424,6 +6540,13 @@ def _materialize_guard_errors(
         if c.kind != K_BOTTOM:
             continue
         if _err_is_undefined_ident(c.err.copy()):
+            continue
+        if _is_temporal_bottom(c.copy()) and _body_fields_present(
+            st.copy(), f.value.fields.copy()
+        ):
+            # Guard passed during iterations via prev-seeded scope
+            # (re-evaluation with a concrete partner); the tail env
+            # alone reads the sibling as its placeholder type.
             continue
         if struct_has(st, "_") and struct_get(st, "_").kind == K_BOTTOM:
             continue
