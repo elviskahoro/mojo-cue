@@ -2893,6 +2893,11 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
             _nodes_over(b.copy(), 250) and _contains_nested_disj(b.copy(), 0)
         ):
             return v_bottom("structural cycle detected")
+        if a.kind == K_DISJ and b.kind == K_DISJ and value_eq(a.copy(), b.copy()):
+            # Idempotent conjunct: identical disjunctions unify to
+            # themselves, not the pairwise cross product
+            # (pattern re-application per iteration).
+            return a.copy()
         var ao = List[Value]()
         var bo = List[Value]()
         if a.kind == K_DISJ:

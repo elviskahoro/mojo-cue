@@ -4615,6 +4615,10 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
                 return False
             var sval2 = eval_expr(f.value.children[0].copy(), env.copy())
             if sval2.kind == K_DISJ:
+                # Mark spread disjunction embeds for tail
+                # distribution (Go: (S & (D1|D2))... spreads each
+                # disjunct as its own conjunct set).
+                sval2.validators.append("__spread_disj__")
                 st.embed_vals.append(sval2.copy())
                 return True
             if sval2.kind == K_STRUCT and sval2.closed:
@@ -5968,6 +5972,18 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
                         psc2[kk] = _propagate_req_tag(
                             psc2[kk].copy(), scope[kk].copy()
                         )
+                    elif (
+                        psc2[kk].kind == K_DISJ
+                        and scope[kk].kind == K_DISJ
+                        and _fingerprint(psc2[kk].copy())
+                        == _fingerprint(scope[kk].copy())
+                    ):
+                        # Identical disjunction snapshots: pairwise
+                        # unify cross-multiplies arms spuriously
+                        # (inDisjunctions #Def 2 arms -> 4).
+                        psc2[kk] = _propagate_req_tag(
+                            psc2[kk].copy(), scope[kk].copy()
+                        )
                     else:
                         var u1 = unify(psc2[kk].copy(), scope[kk].copy())
                         psc2[kk] = _propagate_req_tag(
@@ -6410,6 +6426,7 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
         result = _break_repeated_paths(
             result.copy(), List[String](), List[String]()
         )
+    result = _distribute_spread_embed_disjuncts(result.copy())
     result = _promote_embed_disjunct_fields(result.copy())
     return _collapse_error_struct(result.copy()).copy()
 
@@ -6551,6 +6568,63 @@ def _materialize_guard_errors(
         if struct_has(st, "_") and struct_get(st, "_").kind == K_BOTTOM:
             continue
         struct_set(st, "_", _tag_guard_bottom(c.copy()))
+
+
+def _distribute_spread_embed_disjuncts(v0: Value) raises -> Value:
+    # Spread-embedded disjunctions distribute over the enclosing
+    # struct (Go vertex semantics: S & (D1|D2)... ==
+    # (S&D1) | (S&D2)). Only the marked spread embeds at this
+    # vertex level; non-spread embeds keep promotion behavior.
+    if v0.kind == K_DISJ:
+        var outs0 = List[Value]()
+        for it0 in v0.items:
+            outs0.append(_distribute_spread_embed_disjuncts(it0.copy()))
+        var r0 = v0.copy()
+        r0.items = outs0.copy()
+        return r0.copy()
+    if v0.kind != K_STRUCT:
+        return v0.copy()
+    var out = v0.copy()
+    for ei in range(len(out.embed_vals)):
+        var ev = out.embed_vals[ei].copy()
+        if ev.kind != K_DISJ or "__spread_disj__" not in ev.validators:
+            continue
+        if len(out.names) == 0 and len(out.embed_vals) == 1:
+            continue
+        var base = out.copy()
+        var nb = List[Value]()
+        for ej in range(len(base.embed_vals)):
+            if ej != ei:
+                nb.append(base.embed_vals[ej].copy())
+        base.embed_vals = nb.copy()
+        var survivors = List[Value]()
+        var def_idx = -1
+        var first_err = String("")
+        for di in range(len(ev.items)):
+            var dj = ev.items[di].copy()
+            if dj.kind == K_STRUCT and dj.closed:
+                # Spread inserts the disjunct's fields into the
+                # embedder; the source's closedness does not deny
+                # the embedder's own fields (mirror struct spread).
+                dj = _open_deep(dj.copy())
+            var u = unify(base.copy(), dj.copy())
+            if u.kind == K_BOTTOM:
+                if first_err.byte_length() == 0:
+                    first_err = u.err.copy()
+                continue
+            if ev.default_idx == di:
+                def_idx = len(survivors)
+            survivors.append(u.copy())
+        if len(survivors) == 0:
+            return v_bottom(
+                first_err.copy()
+                if first_err.byte_length() > 0
+                else String("empty disjunction")
+            )
+        if len(survivors) == 1:
+            return survivors[0].copy()
+        return v_disj(survivors.copy(), def_idx)
+    return out.copy()
 
 
 def _promote_embed_disjunct_fields(v0: Value) raises -> Value:
