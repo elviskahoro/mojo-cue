@@ -131,7 +131,7 @@ def _env_cycle_frame(env: Env, rf: String, rp: String) raises -> Env:
     var layer = Dict[String, Value]()
     layer["__cue_rf__"] = v_string(rf.copy())
     layer["__cue_rp__"] = v_string(rp.copy())
-    return _env_with(env.copy(), layer.copy())
+    return _env_with(env, layer.copy())
 
 
 def _env_with_sibling_conjuncts(fields: List[Field], env: Env) raises -> Env:
@@ -182,7 +182,7 @@ def _env_with_sibling_conjuncts(fields: List[Field], env: Env) raises -> Env:
             if b in deps and a in deps[b]:
                 layer["__cue_mut__" + a + "__" + b] = v_bool(True)
                 layer["__cue_mut__" + b + "__" + a] = v_bool(True)
-    return _env_with(env.copy(), layer.copy())
+    return _env_with(env, layer.copy())
 
 
 def _sibling_conjunct_count(name: String, env: Env) raises -> Int:
@@ -258,7 +258,7 @@ def _defsrc_push(env: Env, name: String) raises -> Env:
     var stack = lookup("__def_src_stack__", env.copy()).s.copy()
     var layer = Dict[String, Value]()
     layer["__def_src_stack__"] = v_string(stack + "," + name.copy())
-    return _env_with(env.copy(), layer.copy())
+    return _env_with(env, layer.copy())
 
 
 def _eval_sibling_conjuncts(name: String, env: Env) raises -> Value:
@@ -399,7 +399,7 @@ def _field_error_env(
     if prev.kind != K_BOTTOM:
         sc[fname.copy()] = prev.copy()
     sc["__cue_conjunct__"] = val.copy()
-    return _env_with(env.copy(), sc.copy())
+    return _env_with(env, sc.copy())
 
 
 def _reunify_deferred_fields(
@@ -621,7 +621,7 @@ def _reeval_src_with_prev(
             dsc["__cue_reval_depth__"] = v_int(depth + 1)
             var re2 = eval_expr(
                 l_ref.src_exprs[0].copy(),
-                _env_with(env_ref.copy(), dsc.copy()),
+                _env_with(env_ref, dsc.copy()),
             )
             if re2.kind == K_STRUCT:
                 l_ref = re2.copy()
@@ -874,7 +874,7 @@ def _eval_validator_conjunct(hit: Value, scalar: Value, env: Env) raises -> Valu
     var esc = Dict[String, Value]()
     esc["__cue_error_scalar__"] = scalar.copy()
     esc["__cue_conjunct__"] = scalar.copy()
-    var env_s = _env_with(env.copy(), esc.copy())
+    var env_s = _env_with(env, esc.copy())
     var out = v_top()
     if len(hit.src_exprs) > 0:
         out = eval_expr(hit.src_exprs[0].copy(), env_s.copy()).copy()
@@ -1046,7 +1046,7 @@ def lookup(name: String, env: Env) raises -> Value:
     var kind_hit = v_top().copy()
     var saw_top = False
     while i >= 0:
-        var scope = env[i].copy()
+        var ref scope = env[i]
         if name in scope:
             var hitv = scope[name].copy()
             if hitv.kind != K_KIND and hitv.kind != K_TOP and hitv.kind != K_BOUND:
@@ -1136,7 +1136,7 @@ def _env_bump_eval_depth(env: Env) raises -> Env:
     var d = _env_int(env.copy(), "__eval_depth__", 0)
     var layer = Dict[String, Value]()
     layer["__eval_depth__"] = v_int(d + 1)
-    return _env_with(env.copy(), layer.copy())
+    return _env_with(env, layer.copy())
 
 
 def eval_expr(e: Expr, env: Env) raises -> Value:
@@ -1197,7 +1197,7 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
             ):
                 var sc9 = _struct_scope(pv.copy(), Dict[String, Value]())
                 var pv9 = eval_expr(
-                    pv.embed_exprs[0].copy(), _env_with(env_e.copy(), sc9.copy())
+                    pv.embed_exprs[0].copy(), _env_with(env_e, sc9.copy())
                 )
                 if pv9.kind != K_STRUCT:
                     pv = pv9.copy()
@@ -1325,7 +1325,7 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
                     e.sval.copy(),
                     eval_expr(
                         hit.src_exprs[0].copy(),
-                        _env_with(env_e.copy(), dsc_defsrc.copy()),
+                        _env_with(env_e, dsc_defsrc.copy()),
                     ),
                 )
         return _def_close_if(
@@ -1364,7 +1364,7 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
         var srcid_sc = Dict[String, Value]()
         srcid_sc["__cue_srcid__"] = v_string(_expr_identity(e.copy()))
         var sv9 = _collapse_error_struct(
-            eval_struct(e.fields.copy(), _env_with(env_e.copy(), srcid_sc.copy()))
+            eval_struct(e.fields.copy(), _env_with(env_e, srcid_sc.copy()))
         )
         if sv9.kind == K_STRUCT and len(sv9.src_exprs) == 0:
             sv9.src_exprs.append(e.copy())
@@ -1947,7 +1947,7 @@ def _scalar_of_env(v_in: Value, env: Env) raises -> Value:
         var sc = _struct_scope(v.copy(), lets0.copy())
         var dsc = Dict[String, Value]()
         dsc["__scalar_depth__"] = v_int(sdepth + 1)
-        var env2 = _env_with(_env_with(env.copy(), sc.copy()), dsc.copy())
+        var env2 = _env_with(_env_with(env, sc.copy()), dsc.copy())
         var acc = v_top()
         var have = False
         for ev in v.embed_vals:
@@ -2158,7 +2158,7 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
             var bound_val = eval_expr(alias.children[0].copy(), env.copy())
             var sc = Dict[String, Value]()
             sc[alias.sval] = bound_val.copy()
-            var env2 = _env_with(env.copy(), sc.copy())
+            var env2 = _env_with(env, sc.copy())
             var other_val = eval_expr(other.copy(), env2.copy())
             if op == "&":
                 return unify(bound_val.copy(), other_val.copy())
@@ -2168,7 +2168,7 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
         var r_st = eval_expr(e.children[1].copy(), env.copy())
         var esc_c = Dict[String, Value]()
         esc_c["__cue_conjunct__"] = r_st.copy()
-        var l_st = eval_expr(e.children[0].copy(), _env_with(env.copy(), esc_c.copy()))
+        var l_st = eval_expr(e.children[0].copy(), _env_with(env, esc_c.copy()))
         return unify(l_st.copy(), r_st.copy())
     if op == "&" and e.children[0].kind == E_IDENT and e.children[1].kind == E_STRUCT:
         var hit_ref = lookup(e.children[0].sval.copy(), env.copy())
@@ -2184,7 +2184,7 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
             var esc_id = Dict[String, Value]()
             esc_id["__cue_conjunct__"] = r_ref.copy()
             esc_id["__cue_conjunct_patch__"] = v_bool(True)
-            var env_id = _env_with(env.copy(), esc_id.copy())
+            var env_id = _env_with(env, esc_id.copy())
             var l_ref = eval_expr(hit_ref.src_exprs[0].copy(), env_id.copy())
             # Re-evaluation loses the snapshot's closedness signature
             # (src may be the open literal behind close(open)):
@@ -2236,7 +2236,7 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
                 var esc_d = Dict[String, Value]()
                 esc_d["__cue_error_scalar__"] = rs0.copy()
                 esc_d["__cue_conjunct__"] = rs0.copy()
-                var env_u = _env_with(env.copy(), esc_d.copy())
+                var env_u = _env_with(env, esc_d.copy())
                 ls0 = _eval_validator_conjunct(hit_s.copy(), rs0.copy(), env.copy())
                 ls0 = _materialize_value_deferred_errors(ls0.copy(), env_u.copy())
                 return unify(ls0.copy(), rs0.copy())
@@ -2253,7 +2253,7 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
                 var esc_d2 = Dict[String, Value]()
                 esc_d2["__cue_error_scalar__"] = ls1.copy()
                 esc_d2["__cue_conjunct__"] = ls1.copy()
-                var env_u2 = _env_with(env.copy(), esc_d2.copy())
+                var env_u2 = _env_with(env, esc_d2.copy())
                 rs1 = _eval_validator_conjunct(hit_s2.copy(), ls1.copy(), env.copy())
                 rs1 = _materialize_value_deferred_errors(rs1.copy(), env_u2.copy())
                 return unify(ls1.copy(), rs1.copy())
@@ -2263,7 +2263,7 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
         if _is_error_scalar(r0.copy()):
             var esc = Dict[String, Value]()
             esc["__cue_error_scalar__"] = r0.copy()
-            env_l = _env_with(env.copy(), esc.copy())
+            env_l = _env_with(env, esc.copy())
         var l0 = eval_expr(e.children[0].copy(), env_l.copy())
         if _is_self_src_snapshot(l0.copy(), env.copy()):
             return v_bottom("structural cycle detected")
@@ -2272,7 +2272,7 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
         if _is_error_scalar(l0.copy()) and not _is_error_scalar(r0.copy()):
             var esc2 = Dict[String, Value]()
             esc2["__cue_error_scalar__"] = l0.copy()
-            var env_r = _env_with(env.copy(), esc2.copy())
+            var env_r = _env_with(env, esc2.copy())
             r0 = eval_expr(e.children[1].copy(), env_r.copy())
         if e.children[0].kind == E_IDENT and r0.kind == K_STRUCT:
             var hitg = lookup(e.children[0].sval.copy(), env.copy())
@@ -2362,7 +2362,7 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
             var esc_dj = Dict[String, Value]()
             esc_dj["__cue_conjunct__"] = other_side.copy()
             esc_dj["__cue_conjunct_patch__"] = v_bool(True)
-            var env_dj = _env_with(env.copy(), esc_dj.copy())
+            var env_dj = _env_with(env, esc_dj.copy())
             var any_reval = False
             for arm9 in disj_side.items:
                 if arm9.kind == K_STRUCT and (len(arm9.src_exprs) > 0 or len(arm9.gated_srcs) > 0):
@@ -3446,13 +3446,13 @@ def _eval_list_sort(e: Expr, env: Env) raises -> Value:
             var sc = Dict[String, Value]()
             sc["x"] = items[j].copy()
             sc["y"] = items[i].copy()
-            var env2 = _env_with(env.copy(), sc.copy())
+            var env2 = _env_with(env, sc.copy())
             if cmp_val.kind == K_STRUCT:
                 env2 = _env_with(
                     env.copy(),
                     _struct_scope(cmp_val.copy(), Dict[String, Value]()).copy(),
                 )
-                env2 = _env_with(env2.copy(), sc.copy())
+                env2 = _env_with(env2, sc.copy())
             var r = eval_expr(less_e.copy(), env2.copy())
             if r.kind == K_BOTTOM:
                 return v_bottom("error in call to list.Sort: " + r.err.copy())
@@ -4293,7 +4293,7 @@ def _eval_comp_rec(
         return r[2].copy()
     var scopes = r[1].copy()
     for sc in scopes:
-        var env2 = _env_with(env.copy(), sc.copy())
+        var env2 = _env_with(env, sc.copy())
         if not _guard_ok(clause.copy(), env2.copy()):
             continue
         var sub = _eval_comp_rec(clauses.copy(), idx + 1, body.copy(), env2.copy(), out)
@@ -4342,7 +4342,7 @@ def _apply_alias_deep(
                     if pa2.byte_length() > 0 and pa2 != "_":
                         sc3[pa2] = child.copy()
                     if len(sc3) > 0:
-                        env_nm = _env_with(env_nm.copy(), sc3.copy())
+                        env_nm = _env_with(env_nm, sc3.copy())
             _apply_alias_deep(child, env_nm.copy(), depth + 1, shallow, include_plain)
             v.vals[nm] = child.copy()
     elif v.kind == K_LIST or v.kind == K_DISJ:
@@ -4391,7 +4391,7 @@ def _apply_patterns_eval(
                 env.copy(),
                 _struct_scope(st.copy(), Dict[String, Value]()).copy(),
             )
-            env2 = _env_with(env2.copy(), sc.copy())
+            env2 = _env_with(env2, sc.copy())
             # Seed with the target field's current value: pattern fields
             # referencing sibling fields (a: c + b.str) must see the
             # concrete target value, not the pattern's own constraints.
@@ -4476,7 +4476,7 @@ def _apply_body_fields(mut st: Value, body: List[Field], env: Env) raises -> Boo
         if bf.kind == F_FIELD and bf.is_let:
             var nv = eval_expr(bf.value.copy(), env_cur.copy())
             lets[bf.name] = nv.copy()
-            env_cur = _env_with(env_cur.copy(), lets.copy())
+            env_cur = _env_with(env_cur, lets.copy())
             continue
         if _apply_field(st, bf.copy(), env_cur.copy()):
             changed = True
@@ -4575,7 +4575,7 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
         if fname in st.vals:
             var sc_prev = Dict[String, Value]()
             sc_prev[fname.copy()] = st.vals[fname].copy()
-            env3 = _env_with(env.copy(), sc_prev.copy())
+            env3 = _env_with(env, sc_prev.copy())
             if st.vals[fname].kind == K_STRUCT:
                 env3 = _env_with(
                     env3.copy(),
@@ -4811,7 +4811,7 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
         var body = f.value.fields.copy()
         var scopes = r[1].copy()
         for sc in scopes:
-            var env2 = _env_with(env.copy(), sc.copy())
+            var env2 = _env_with(env, sc.copy())
             if not _guard_ok(f.copy(), env2.copy()):
                 continue
             if _apply_body_fields(st, body.copy(), env2.copy()):
@@ -5256,7 +5256,7 @@ def _refresh_embeds(mut v: Value, env: Env) raises:
         if len(v.embed_exprs) > 0 and len(v.names) + len(v.embed_vals) < 64:
             var lets0 = Dict[String, Value]()
             var sc = _struct_scope(v.copy(), lets0.copy())
-            var env2 = _env_with(env.copy(), sc.copy())
+            var env2 = _env_with(env, sc.copy())
             var acc = v_top()
             var have = False
             for ev in v.embed_vals:
@@ -5303,7 +5303,7 @@ def _refresh_duplicate_field_defs(mut st: Value, fields: List[Field], env: Env) 
         if name not in st.vals:
             continue
         var scope = _struct_scope(st.copy(), Dict[String, Value]())
-        var env0 = _env_with(env.copy(), scope.copy())
+        var env0 = _env_with(env, scope.copy())
         var acc = st.vals[name].copy()
         for idx in indices[name]:
             var f2 = fields[idx].copy()
@@ -5320,7 +5320,7 @@ def _refresh_duplicate_field_defs(mut st: Value, fields: List[Field], env: Env) 
                 # (foo: foo: 25|44 / foo: foo — issue3570).
                 var self_sc = Dict[String, Value]()
                 self_sc[name.copy()] = acc.copy()
-                env_p = _env_with(env_p.copy(), self_sc.copy())
+                env_p = _env_with(env_p, self_sc.copy())
             var nv = eval_expr(f2.value.copy(), env_p.copy())
             acc = unify(acc.copy(), nv.copy())
         st.vals[name] = acc.copy()
@@ -5367,7 +5367,7 @@ def _refresh_embed_defs_on_instance(
     if st.kind != K_STRUCT:
         return
     var scope = _struct_scope(st.copy(), Dict[String, Value]())
-    var env0 = _env_with(env.copy(), scope.copy())
+    var env0 = _env_with(env, scope.copy())
     var prim = Dict[String, Value]()
     for ni in range(len(st.names)):
         var nm = st.names[ni].copy()
@@ -5381,7 +5381,7 @@ def _refresh_embed_defs_on_instance(
         ):
             prim[nm] = fv.copy()
     if len(prim) > 0:
-        env0 = _env_with(env0.copy(), prim.copy())
+        env0 = _env_with(env0, prim.copy())
     for f in fields:
         if f.kind != F_EMBED:
             continue
@@ -5443,7 +5443,7 @@ def _refresh_ident_conjunct_fields(mut st: Value, fields: List[Field], env: Env)
         if f.name not in st.vals:
             continue
         var scope = _struct_scope(st.copy(), Dict[String, Value]())
-        var env2 = _env_with(env.copy(), scope.copy())
+        var env2 = _env_with(env, scope.copy())
         var hit_ref = lookup(f.value.children[0].sval.copy(), env2.copy())
         if hit_ref.kind != K_STRUCT:
             continue
@@ -6027,7 +6027,7 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
                     joined2 += "\x02"
                 if joined2 != dep_fps_at_eval[fi2]:
                     name_clean[f2.name.copy()] = False
-        var local = _env_with(env_in.copy(), scope)
+        var local = _env_with(env_in, scope)
         var next_st = v_struct()
         var pending_disj = v_top()
         var next_lets = Dict[String, Value]()
@@ -6223,7 +6223,7 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
                         if sibn in next_st.vals:
                             var sc_sib = Dict[String, Value]()
                             sc_sib[sibn] = next_st.vals[sibn].copy()
-                            env4 = _env_with(env4.copy(), sc_sib.copy())
+                            env4 = _env_with(env4, sc_sib.copy())
                     if (
                         f.kind == F_FIELD
                         and f.label_expr.kind == E_NULL
@@ -6247,7 +6247,7 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
                     ):
                         var sc_conj = Dict[String, Value]()
                         sc_conj[f.name.copy()] = struct_get(next_st, f.name.copy()).copy()
-                        env4 = _env_with(env4.copy(), sc_conj.copy())
+                        env4 = _env_with(env4, sc_conj.copy())
                     _ = _apply_field(next_st, f.copy(), env4.copy())
                     if field_eligible[fi] or field_eligible_struct[fi]:
                         var joined_r = String("")
@@ -6360,7 +6360,7 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
     for nm in lets:
         known.append(nm.copy())
     result = _resolve_undefined(result.copy(), known.copy())
-    var final_env = _env_with(env_in.copy(), _struct_scope(result.copy(), lets.copy()))
+    var final_env = _env_with(env_in, _struct_scope(result.copy(), lets.copy()))
     _refresh_duplicate_field_defs(result, fields, final_env.copy())
     _refresh_ident_conjunct_fields(result, fields, final_env.copy())
     _refresh_embed_defs_tree(result, fields, final_env.copy())
@@ -6496,7 +6496,7 @@ def _materialize_guard_errors(
     # not gain the standalone error.
     if st.kind != K_STRUCT:
         return
-    var env2 = _env_with(env.copy(), _struct_scope(st.copy(), lets.copy()))
+    var env2 = _env_with(env, _struct_scope(st.copy(), lets.copy()))
     var partner = _conjunct_partner(env.copy())
     if partner.kind == K_STRUCT:
         var empty_lets = Dict[String, Value]()
@@ -6678,7 +6678,7 @@ def _apply_mutual_cycle_errors(
         if f.kind == F_FIELD and f.name not in decl_names:
             decl_names.append(f.name.copy())
     var scope_pre = _struct_scope(st.copy(), lets.copy())
-    var env_pre = _env_with(env_in.copy(), scope_pre.copy())
+    var env_pre = _env_with(env_in, scope_pre.copy())
     var pat_decls = List[Field]()
     if len(st.pat_exprs) > 0:
         for pe in st.pat_exprs:
@@ -6720,9 +6720,9 @@ def _apply_mutual_cycle_errors(
                     if b_name not in mutual_names:
                         mutual_names.append(b_name.copy())
     var scope = _struct_scope(st.copy(), lets.copy())
-    var env2 = _env_with(env_in.copy(), scope.copy())
+    var env2 = _env_with(env_in, scope.copy())
     if len(mut_layer) > 0:
-        env2 = _env_with(env2.copy(), mut_layer.copy())
+        env2 = _env_with(env2, mut_layer.copy())
     var done_names = List[String]()
     for f in decls:
         if f.kind != F_FIELD or f.is_let:
@@ -6766,7 +6766,7 @@ def _check_stale_conditionals(
     if st.kind != K_STRUCT:
         return
     var scope = _struct_scope(st.copy(), lets.copy())
-    var env2 = _env_with(env.copy(), scope.copy())
+    var env2 = _env_with(env, scope.copy())
     for fi in range(len(fields)):
         if fields[fi].kind != F_IF:
             continue
