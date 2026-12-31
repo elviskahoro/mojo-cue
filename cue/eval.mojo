@@ -4679,6 +4679,44 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
     return False
 
 
+def _expr_identity(e0: Expr) -> String:
+    # Structural serialization of an expression tree, used as a
+    # source-identity key: two snapshots of the same struct literal
+    # (e.g. an ancestor reference inside its own definition) carry
+    # equal identities even after their values were resolved apart.
+    var stack = List[Expr]()
+    var out_s = String("")
+    stack.append(e0.copy())
+    while len(stack) > 0:
+        var e = stack[len(stack) - 1].copy()
+        _ = stack.pop()
+        out_s += "#" + String(e.kind) + ":" + e.sval.copy()
+        out_s += "@" + String(e.ival) + ";" + String(e.bval)
+        if e.kind == E_STRUCT:
+            out_s += "["
+            for f in e.fields:
+                out_s += "<" + String(f.kind) + ":" + f.name.copy()
+                if f.optional:
+                    out_s += "?"
+                if f.required:
+                    out_s += "!"
+                if f.is_let:
+                    out_s += "L"
+                out_s += ">"
+                stack.append(f.label_expr.copy())
+                stack.append(f.value.copy())
+                stack.append(f.cond.copy())
+            out_s += "]"
+        else:
+            for c in e.children:
+                stack.append(c.copy())
+            for c in e.args:
+                stack.append(c.copy())
+            for c in e.elems:
+                stack.append(c.copy())
+    return out_s.copy()
+
+
 def _fp_prefix(v: Value, depth: Int) raises -> String:
     if v.kind == K_STRUCT:
         if depth <= 0:
@@ -4851,6 +4889,28 @@ def _resolve_inner(
                 for mi0 in range(len(out.vals[nm].items)):
                     var memb0 = out.vals[nm].items[mi0].copy()
                     var drop0 = False
+                    if memb0.kind == K_STRUCT:
+                        # Raw-shape ancestor match: a disjunct whose
+                        # depth-3 skeleton equals an ancestor struct's
+                        # is the ancestor reference itself (s1a: x: s1a
+                        # | int), even after inner snapshots were
+                        # partially resolved bottom-up.
+                        var mp0 = _fp_prefix(memb0.copy(), 3)
+                        for ap0 in my_ancestors:
+                            if ap0 == mp0:
+                                drop0 = True
+                                break
+                        # Source identity: the member is a snapshot of
+                        # this very struct literal (ancestor reference
+                        # re-entering its own definition), regardless
+                        # of how far its value was resolved apart.
+                        if (
+                            len(memb0.src_exprs) > 0
+                            and len(out.src_exprs) > 0
+                            and _expr_identity(memb0.src_exprs[0].copy())
+                            == _expr_identity(out.src_exprs[0].copy())
+                        ):
+                            drop0 = True
                     if memb0.kind == K_STRUCT:
                         for cn0 in memb0.names:
                             if _contains_fp_at_depth(
