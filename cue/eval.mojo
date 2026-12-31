@@ -5572,6 +5572,10 @@ def _prefer_prev_concrete(prev: Value, next_v: Value) raises -> Value:
         and p.kind != K_BOTTOM
         and _is_temporal_bottom(n.copy())
         and "__unres_local__" not in n.validators
+        # Tagged guard arcs are materialized permanent errors
+        # (references/incomplete: `if a.b` pending-field bottom
+        # must stick, not yield to the prev clean struct).
+        and "__guard_err__" not in n.validators
     ):
         return p.copy()
     # Cyclic string equations oscillate bottom<->concrete with growing
@@ -6452,6 +6456,28 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
         if f_se.kind == F_EMBED and f_se.value.kind == E_STRUCT:
             has_struct_embed = True
             break
+    # Go: a scalar embed conjunct into a struct with visible
+    # fields conflicts (mismatched types struct/scalar); a
+    # hidden-only struct collapses to the scalar instead
+    # (references/incomplete conflictDefAndHidden).
+    if result.kind == K_STRUCT:
+        var has_visible_c = False
+        for nm_c in result.names:
+            if not is_hidden_name(nm_c.copy()):
+                has_visible_c = True
+                break
+        if has_visible_c:
+            for ei_c in range(len(result.embed_vals)):
+                var ev_c = result.embed_vals[ei_c].copy()
+                if ev_c.kind in [K_INT, K_FLOAT, K_STRING, K_BYTES, K_BOOL, K_NULL]:
+                    var base_c = result.copy()
+                    var nb_c = List[Value]()
+                    for ej_c in range(len(base_c.embed_vals)):
+                        if ej_c != ei_c:
+                            nb_c.append(base_c.embed_vals[ej_c].copy())
+                    base_c.embed_vals = nb_c.copy()
+                    result = unify(base_c.copy(), ev_c.copy())
+                    break
     result = _distribute_spread_embed_disjuncts(
         result.copy(), has_struct_embed
     )
@@ -6598,6 +6624,15 @@ def _materialize_guard_errors(
         struct_set(st, "_", _tag_guard_bottom(c.copy()))
 
 
+def _struct_has_visible(st: Value) -> Bool:
+    if st.kind != K_STRUCT:
+        return False
+    for nm_v in st.names:
+        if not is_hidden_name(nm_v.copy()):
+            return True
+    return False
+
+
 def _distribute_spread_embed_disjuncts(
     v0: Value, top_struct_embed: Bool = False
 ) raises -> Value:
@@ -6651,9 +6686,10 @@ def _distribute_spread_embed_disjuncts(
                 # snapshot of the survivor (disjunctions/embed).
                 u.src_exprs = base.src_exprs.copy()
                 u.gated_srcs = base.gated_srcs.copy()
-            elif top_struct_embed:
-                # Explicit struct embed beside it (forceStruct):
-                # scalar arm conflicts with the struct vertex.
+            elif top_struct_embed or _struct_has_visible(base.copy()):
+                # Explicit struct embed beside it (forceStruct)
+                # or visible fields in the base: scalar arm
+                # conflicts with the struct vertex.
                 u = unify(base.copy(), dj.copy())
                 if u.kind == K_BOTTOM:
                     if first_err.byte_length() == 0:
