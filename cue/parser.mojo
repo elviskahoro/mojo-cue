@@ -109,6 +109,21 @@ def _default_import_name(path: String) -> String:
     return last.copy()
 
 
+def _strip_pkg_qual(name: String) -> String:
+    # Hidden labels may carry a $pkg qualifier in inline-test
+    # formatting (_outputs$config); our single namespace stores
+    # the base hidden name (Go: package-scoped hidden feature).
+    if name.byte_length() == 0:
+        return name.copy()
+    var c0 = String(name[byte=0:1])
+    if c0 != "#" and c0 != "_":
+        return name.copy()
+    var dollar = name.find("$")
+    if dollar is None:
+        return name.copy()
+    return String(name[byte = 0 : dollar.value()]).copy()
+
+
 struct Parser(Copyable, Movable):
     var toks: List[Token]
     var pos: Int
@@ -297,6 +312,8 @@ struct Parser(Copyable, Movable):
         if t.kind == T_IDENT or t.kind == T_STRING:
             _ = self.advance()
             var fname_text = t.text.copy()
+            if t.kind == T_IDENT:
+                fname_text = _strip_pkg_qual(fname_text.copy())
             if t.kind == T_STRING and fname_text.byte_length() > 0:
                 var fc0 = String(fname_text[byte=0:1])
                 if fc0 == "#" or fc0 == "_":
@@ -612,7 +629,7 @@ struct Parser(Copyable, Movable):
                     raise Error(
                         "expected field name after '.' at line " + String(name.line)
                     )
-                e = expr_select(e, name.text)
+                e = expr_select(e, _strip_pkg_qual(name.text.copy()))
             elif same_line and self.at(T_LPAREN):
                 _ = self.advance()
                 var call_args = List[Expr]()
@@ -737,7 +754,7 @@ struct Parser(Copyable, Movable):
             if self.at(T_ASSIGN):
                 _ = self.advance()
                 return expr_alias(t.text, self.parse_unary())
-            return expr_ident(t.text)
+            return expr_ident(_strip_pkg_qual(t.text.copy()))
         if t.kind == T_LPAREN:
             _ = self.advance()
             self.depth += 1
