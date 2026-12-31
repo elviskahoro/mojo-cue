@@ -5491,6 +5491,35 @@ def _collect_all_idents(e: Expr, mut out: List[String]):
         _collect_all_idents(f.guard_expr.copy(), out)
 
 
+def _skip_clean_expr(e0: Expr) -> Bool:
+    # True when a struct-literal subtree contains only plain fields:
+    # no embeds, comprehensions, patterns, lets, or dynamic labels.
+    # Such literals are eligible for dep-based dirty-skip in
+    # eval_struct (their result depends only on referenced scopes).
+    var stack = List[Expr]()
+    stack.append(e0.copy())
+    while len(stack) > 0:
+        var e = stack[len(stack) - 1].copy()
+        _ = stack.pop()
+        if e.kind == E_STRUCT:
+            for f in e.fields:
+                if (
+                    f.kind != F_FIELD
+                    or f.is_let
+                    or f.label_expr.kind != E_NULL
+                ):
+                    return False
+                stack.append(f.value.copy())
+        else:
+            for c in e.children:
+                stack.append(c.copy())
+            for c in e.args:
+                stack.append(c.copy())
+            for c in e.elems:
+                stack.append(c.copy())
+    return True
+
+
 def eval_struct(fields: List[Field], env: Env) raises -> Value:
     # Fresh struct per iteration: a bottom produced by an early iteration
     # (e.g. a forward reference not yet in scope) must not stick via
@@ -5544,7 +5573,15 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
             sibling_names.append(f0.name.copy())
     var field_deps = List[List[String]]()
     var field_eligible = List[Bool]()
+    var field_eligible_struct = List[Bool]()
     var first_decl_idx = Dict[String, Int]()
+    var decl_counts = Dict[String, Int]()
+    for f0c in fields:
+        if f0c.kind == F_FIELD and not f0c.is_let:
+            if f0c.name in decl_counts:
+                decl_counts[f0c.name.copy()] = decl_counts[f0c.name.copy()] + 1
+            else:
+                decl_counts[f0c.name.copy()] = 1
     for fi0 in range(len(fields)):
         var f0 = fields[fi0].copy()
         var deps0 = List[String]()
@@ -5559,6 +5596,15 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
                     deps0.append(id0.copy())
             if "self" in ids0 and "self" not in deps0:
                 deps0.append("self")
+            if struct_has_embed and f0.kind == F_FIELD and not f0.is_let:
+                # An embed may contribute fields that unify into this
+                # field's value; track every sibling (and self) so the
+                # skip fires only once the whole struct is stable.
+                for sn2 in sibling_names:
+                    if sn2 not in deps0:
+                        deps0.append(sn2.copy())
+                if "self" not in deps0:
+                    deps0.append("self")
         field_deps.append(deps0.copy())
         var elig0 = (
             (
@@ -5572,6 +5618,23 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
             )
         ) and len(ids0) == 0
         field_eligible.append(elig0)
+        # Nested struct literals may also dirty-skip: their result
+        # depends only on referenced sibling/let/self scopes (tracked
+        # in field_deps), provided the previous value is bottom-free
+        # (checked per iteration in name_clean) and snapshot seedings
+        # cannot reach it (single declaration, no self-name reference,
+        # no comprehensions/patterns/embeds in the subtree).
+        var elig_s0 = (
+            f0.kind == F_FIELD
+            and not f0.is_let
+            and f0.label_expr.kind == E_NULL
+            and f0.name not in yielded_names
+            and f0.value.kind == E_STRUCT
+            and decl_counts[f0.name.copy()] == 1
+            and f0.name not in ids0
+            and _skip_clean_expr(f0.value.copy())
+        )
+        field_eligible_struct.append(elig_s0)
         if f0.kind == F_FIELD and not f0.is_let and f0.name not in first_decl_idx:
             first_decl_idx[f0.name.copy()] = fi0
     var dep_fps_at_eval = List[String]()
@@ -5639,9 +5702,15 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
                     continue
                 if f2.name not in name_clean:
                     continue
-                if not field_eligible[fi2]:
+                if not field_eligible[fi2] and not field_eligible_struct[fi2]:
                     name_clean[f2.name.copy()] = False
                     continue
+                if field_eligible_struct[fi2] and not field_eligible[fi2]:
+                    if f2.name not in st.vals or _contains_bottom(
+                        st.vals[f2.name.copy()]
+                    ):
+                        name_clean[f2.name.copy()] = False
+                        continue
                 if dep_fps_at_eval[fi2] == "\x03never":
                     name_clean[f2.name.copy()] = False
                     continue
@@ -5742,7 +5811,7 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
                     not patch_here
                     and f.kind == F_FIELD
                     and not f.is_let
-                    and field_eligible[fi]
+                    and (field_eligible[fi] or field_eligible_struct[fi])
                     and f.name in name_clean
                     and name_clean[f.name]
                 )
@@ -5796,7 +5865,7 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
                         sc_conj[f.name.copy()] = struct_get(next_st, f.name.copy()).copy()
                         env4 = _env_with(env4.copy(), sc_conj.copy())
                     _ = _apply_field(next_st, f.copy(), env4.copy())
-                    if field_eligible[fi]:
+                    if field_eligible[fi] or field_eligible_struct[fi]:
                         var joined_r = String("")
                         for d_r in field_deps[fi]:
                             if d_r in cur_dep_fp:
