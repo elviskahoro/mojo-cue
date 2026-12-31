@@ -7,7 +7,6 @@ cycle/chain.txtar
 cycle/constraints.txtar
 cycle/disjunction.txtar
 cycle/inline_non_recursive.txtar
-cycle/issue3118.txtar
 cycle/issue502.txtar
 disjunctions/edge.txtar
 disjunctions/issue2209.txtar

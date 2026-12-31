@@ -110,6 +110,23 @@ def _mutual_ref_paired(a: String, b: String, env: Env) raises -> Bool:
     return v2.kind == K_BOOL and v2.b
 
 
+def _tag_if_mutual_cycle(b: Value, operand: Expr, env: Env) raises -> Value:
+    # Operand errors on a field that (transitively, via the mutual
+    # sibling graph) the operand itself references are cycle errors
+    # at this vertex: Go retains them instead of absorbing against
+    # concrete conjuncts (cycle/issue3118 eg2/eg3).
+    if operand.kind != E_IDENT:
+        return b.copy()
+    var rf = _cycle_rf(env.copy())
+    if rf.byte_length() == 0 or rf == operand.sval:
+        return b.copy()
+    if _mutual_ref_paired(rf.copy(), operand.sval.copy(), env.copy()):
+        var out = b.copy()
+        out.validators.append("__mutual_cycle__")
+        return out.copy()
+    return b.copy()
+
+
 def _env_cycle_frame(env: Env, rf: String, rp: String) raises -> Env:
     var layer = Dict[String, Value]()
     layer["__cue_rf__"] = v_string(rf.copy())
@@ -1080,11 +1097,15 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
                 )
             return v_bound(e.sval, operand)
         if operand.kind == K_KIND or operand.kind == K_TOP:
-            return v_bottom(
-                "non-concrete value "
-                + _expr_text(e.children[0].copy())
-                + " for bound "
-                + e.sval.copy()
+            return _tag_if_mutual_cycle(
+                v_bottom(
+                    "non-concrete value "
+                    + _expr_text(e.children[0].copy())
+                    + " for bound "
+                    + e.sval.copy()
+                ),
+                e.children[0].copy(),
+                env_e.copy(),
             )
         if (
             operand.kind != K_INT
@@ -2456,20 +2477,36 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
         var rn = r.kind == K_INT or r.kind == K_FLOAT
         if not ln or not rn:
             if l.kind == K_BOUND:
-                return v_bottom(
-                    "non-concrete value " + describe(l.copy()) + " in operand to " + op
+                return _tag_if_mutual_cycle(
+                    v_bottom(
+                        "non-concrete value " + describe(l.copy()) + " in operand to " + op
+                    ),
+                    e.children[0].copy(),
+                    env.copy(),
                 )
             if r.kind == K_BOUND:
-                return v_bottom(
-                    "non-concrete value " + describe(r.copy()) + " in operand to " + op
+                return _tag_if_mutual_cycle(
+                    v_bottom(
+                        "non-concrete value " + describe(r.copy()) + " in operand to " + op
+                    ),
+                    e.children[1].copy(),
+                    env.copy(),
                 )
             if l.kind == K_TOP or l.kind == K_KIND:
-                return v_bottom(
-                    "non-concrete value " + describe(l.copy()) + " in operand to " + op
+                return _tag_if_mutual_cycle(
+                    v_bottom(
+                        "non-concrete value " + describe(l.copy()) + " in operand to " + op
+                    ),
+                    e.children[0].copy(),
+                    env.copy(),
                 )
             if r.kind == K_TOP or r.kind == K_KIND:
-                return v_bottom(
-                    "non-concrete value " + describe(r.copy()) + " in operand to " + op
+                return _tag_if_mutual_cycle(
+                    v_bottom(
+                        "non-concrete value " + describe(r.copy()) + " in operand to " + op
+                    ),
+                    e.children[1].copy(),
+                    env.copy(),
                 )
             return v_bottom(
                 "invalid operands "
@@ -5884,6 +5921,7 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
         for yn in ynames:
             if yn not in result.closed_names:
                 result.closed_names.append(yn.copy())
+        _apply_mutual_cycle_errors(result, fields, env_in.copy(), lets.copy())
         _check_stale_conditionals(result, fields, env_in.copy(), lets.copy())
         _collapse_def_errors(result)
     if _struct_depth_go(result.copy(), 0, 6) > 6:
@@ -5922,6 +5960,137 @@ def _collapse_def_errors(mut st: Value) raises:
                 if fe.kind == K_BOTTOM:
                     struct_set(dv, field_nm.copy(), fe.copy())
         struct_set(st, nm.copy(), dv.copy())
+
+
+def _expr_has_bound_or_arith(e: Expr) -> Bool:
+    if e.kind == E_BOUND:
+        return True
+    if e.kind == E_BINARY and e.sval in ["+", "-", "*", "/", "%"]:
+        return True
+    for c in e.children:
+        if _expr_has_bound_or_arith(c.copy()):
+            return True
+    for a in e.args:
+        if _expr_has_bound_or_arith(a.copy()):
+            return True
+    for el in e.elems:
+        if _expr_has_bound_or_arith(el.copy()):
+            return True
+    for f in e.fields:
+        if _expr_has_bound_or_arith(f.value.copy()):
+            return True
+        if _expr_has_bound_or_arith(f.label_expr.copy()):
+            return True
+        if _expr_has_bound_or_arith(f.cond.copy()):
+            return True
+        if _expr_has_bound_or_arith(f.guard_expr.copy()):
+            return True
+    return False
+
+
+def _apply_mutual_cycle_errors(
+    mut st: Value, fields: List[Field], env_in: Env, lets: Dict[String, Value]
+) raises:
+    # Operand/bound errors on fields in a mutual reference cycle
+    # stick at their vertex when they persist at convergence
+    # (cycle/issue3118): re-evaluate bound/arithmetic conjuncts
+    # against the final scope and keep tagged errors. Pattern
+    # template declarations arrive via src_exprs on the unified
+    # instance value, so decls are collected from there too and
+    # the pass recurses into struct field values.
+    if st.kind != K_STRUCT:
+        return
+    var decls = List[Field]()
+    for f in fields:
+        decls.append(f.copy())
+    if len(st.src_exprs) > 0 and st.src_exprs[0].kind == E_STRUCT:
+        for f in st.src_exprs[0].fields:
+            decls.append(f.copy())
+    var decl_names = List[String]()
+    for f in decls:
+        if f.kind == F_FIELD and f.name not in decl_names:
+            decl_names.append(f.name.copy())
+    var scope_pre = _struct_scope(st.copy(), lets.copy())
+    var env_pre = _env_with(env_in.copy(), scope_pre.copy())
+    var pat_decls = List[Field]()
+    if len(st.pat_exprs) > 0:
+        for pe in st.pat_exprs:
+            var pvdecl = eval_expr(pe.copy(), env_pre.copy())
+            if pvdecl.kind == K_STRUCT and len(pvdecl.src_exprs) > 0:
+                if pvdecl.src_exprs[0].kind == E_STRUCT:
+                    for f in pvdecl.src_exprs[0].fields:
+                        pat_decls.append(f.copy())
+    var has_uncovered = False
+    for nm_u in st.names:
+        if nm_u not in decl_names:
+            has_uncovered = True
+            break
+    if has_uncovered:
+        for f in pat_decls:
+            decls.append(f.copy())
+    # Direct mutual pairs from declaration idents.
+    var dep_map = Dict[String, List[String]]()
+    for f in decls:
+        if f.kind != F_FIELD:
+            continue
+        var ids = List[String]()
+        _collect_all_idents(f.value.copy(), ids)
+        var cur = dep_map.get(f.name.copy(), List[String]()).copy()
+        for id0 in ids:
+            if id0 not in cur:
+                cur.append(id0.copy())
+        dep_map[f.name.copy()] = cur.copy()
+    var mut_layer = Dict[String, Value]()
+    var mutual_names = List[String]()
+    for a_name in dep_map:
+        for b_name in dep_map[a_name]:
+            if b_name in dep_map:
+                var back = dep_map[b_name].copy()
+                if a_name in back:
+                    mut_layer["__cue_mut__" + a_name + "__" + b_name] = v_bool(True)
+                    if a_name not in mutual_names:
+                        mutual_names.append(a_name.copy())
+                    if b_name not in mutual_names:
+                        mutual_names.append(b_name.copy())
+    var scope = _struct_scope(st.copy(), lets.copy())
+    var env2 = _env_with(env_in.copy(), scope.copy())
+    if len(mut_layer) > 0:
+        env2 = _env_with(env2.copy(), mut_layer.copy())
+    var done_names = List[String]()
+    for f in decls:
+        if f.kind != F_FIELD or f.is_let:
+            continue
+        if f.name in done_names:
+            continue
+        if f.name.byte_length() == 0 or f.label_expr.kind != E_NULL:
+            continue
+        if not _expr_has_bound_or_arith(f.value.copy()):
+            continue
+        var env_f = _env_cycle_frame(env2.copy(), f.name.copy(), String(""))
+        var val = eval_expr(f.value.copy(), env_f.copy())
+        if (
+            val.kind == K_BOTTOM
+            and (
+                "__mutual_cycle__" in val.validators
+                or (
+                    f.name in mutual_names
+                    and _conflict_core(val.err.copy()).startswith(
+                        "non-concrete value"
+                    )
+                )
+            )
+        ):
+            struct_set(st, f.name.copy(), val.copy())
+            if f.name not in st.present_fields:
+                st.present_fields.append(f.name.copy())
+            done_names.append(f.name.copy())
+    for nm in st.names:
+        var child = st.vals[nm].copy()
+        if child.kind == K_STRUCT:
+            _apply_mutual_cycle_errors(
+                child, pat_decls.copy(), env2.copy(), Dict[String, Value]()
+            )
+            st.vals[nm] = child.copy()
 
 
 def _check_stale_conditionals(
