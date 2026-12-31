@@ -4500,6 +4500,7 @@ def _copy_struct_fields(mut dest: Value, src: Value):
     dest.pat_a2 = src.pat_a2.copy()
     dest.src_exprs = src.src_exprs.copy()
     dest.gated_srcs = src.gated_srcs.copy()
+    dest.embed_groups = src.embed_groups.copy()
 
 
 def _set_field(mut st: Value, name: String, val: Value, env: Env) raises -> Bool:
@@ -4659,6 +4660,13 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
             and (val.kind == K_STRUCT or val.kind == K_LIST or val.kind == K_DISJ)
         ):
             val = _close_deep(val.copy())
+        if len(st.embed_groups) > 0 and val.kind == K_STRUCT:
+            # Fields declared in an embed-closed literal carry the
+            # literal's embed evidence groups (Go: conjuncts of the
+            # embedding scope are marked with its embed IDs).
+            for egf in st.embed_groups:
+                if egf not in val.embed_groups:
+                    val.embed_groups.append(egf)
         var changed = _set_field(st, fname.copy(), val.copy(), env3.copy())
         if not f.optional and not f.required and fname not in st.present_fields:
             st.present_fields.append(fname.copy())
@@ -4802,6 +4810,10 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
             for en in embed_val.names:
                 if en not in st.closed_names:
                     st.closed_names.append(en.copy())
+        if was_closed:
+            # The embedded definition's own fields are the evidence:
+            # stamp its whole subtree with the embed group.
+            _stamp_embed_group(embed_val, 1, 0)
         var u = unify(st.copy(), embed_val)
         if u.kind == K_STRUCT:
             var before = to_cue(st)
@@ -4812,6 +4824,16 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
                 # recursively (Go v0.17: embed conjuncts close the
                 # enclosing vertex and its descendants).
                 st.deep_closed = True
+                # Go embed IDs are additive evidence: every embedding
+                # conjunct's evidence merges into the vertex's set.
+                var egid = 1
+                if egid not in st.embed_groups:
+                    st.embed_groups.append(egid)
+                for enm in st.names:
+                    var evv = st.vals[enm].copy()
+                    if egid not in evv.embed_groups:
+                        evv.embed_groups.append(egid)
+                        st.vals[enm] = evv.copy()
             # An embedded closed struct (or closed embed conjunct)
             # closes the embedder and contributes its closed names
             # and pattern constraints (v0.17 embed semantics).
@@ -4922,6 +4944,23 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
             return _apply_body_fields(st, f.guard_expr.fields.copy(), env.copy())
         return changed
     return False
+
+
+def _stamp_embed_group(mut v: Value, gid: Int, depth: Int) raises:
+    if depth > 100:
+        return
+    if gid not in v.embed_groups:
+        v.embed_groups.append(gid)
+    if v.kind == K_STRUCT:
+        for nm9 in v.names:
+            var cv9 = v.vals[nm9].copy()
+            _stamp_embed_group(cv9, gid, depth + 1)
+            v.vals[nm9] = cv9.copy()
+    elif v.kind == K_LIST or v.kind == K_DISJ:
+        for i9 in range(len(v.items)):
+            var iv9 = v.items[i9].copy()
+            _stamp_embed_group(iv9, gid, depth + 1)
+            v.items[i9] = iv9.copy()
 
 
 def _expr_identity(e0: Expr) -> String:

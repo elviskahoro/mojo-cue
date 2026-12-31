@@ -57,6 +57,7 @@ struct Value(Copyable, Movable):
     var closed_names: List[String]  # fields allowed by closed embeds (origins)
     var src_exprs: List[Expr]  # struct-literal exprs producing this value
     var gated_srcs: List[Expr]  # both-sides sources from struct unify; gated re-eval only
+    var embed_groups: List[Int]  # embed evidence group IDs (deep-close evidence)
 
     def __init__(out self, kind: Int):
         self.kind = kind
@@ -92,6 +93,7 @@ struct Value(Copyable, Movable):
         self.closed_names = List[String]()
         self.src_exprs = List[Expr]()
         self.gated_srcs = List[Expr]()
+        self.embed_groups = List[Int]()
 
     # --- cue-py Value API mirror ---
     def unify(self, other: Value) raises -> Value:
@@ -1739,6 +1741,18 @@ def _arm_key(v: Value) raises -> String:
     return describe(v.copy())
 
 
+def _embed_evidence_ok(a: Value, b: Value, fv: Value) -> Bool:
+    # Evidence union over embed groups at this vertex (Go: embedded
+    # conjuncts add their IDs to evidence sets; a field with no mark
+    # in the merged embed groups lacks evidence against deep closure).
+    if len(a.embed_groups) == 0 and len(b.embed_groups) == 0:
+        return True
+    for eg in fv.embed_groups:
+        if eg in a.embed_groups or eg in b.embed_groups:
+            return True
+    return False
+
+
 def _deep_propagated(var v: Value, deep: Bool) -> Value:
     if deep and v.kind == K_STRUCT:
         v.deep_closed = True
@@ -1774,6 +1788,12 @@ def _unify_structs(a: Value, b: Value, partial: Bool = False) raises -> Value:
     for cn in b.closed_names:
         if cn not in out.closed_names:
             out.closed_names.append(cn.copy())
+    for eg in a.embed_groups:
+        if eg not in out.embed_groups:
+            out.embed_groups.append(eg)
+    for eg2 in b.embed_groups:
+        if eg2 not in out.embed_groups:
+            out.embed_groups.append(eg2)
     for n in a.optional:
         struct_add_optional(out, n)
     for n in b.optional:
@@ -1808,6 +1828,13 @@ def _unify_structs(a: Value, b: Value, partial: Bool = False) raises -> Value:
             if (
                 (b.closed or b.deep_closed)
                 and not a.closed
+                and (
+                    b.closed
+                    or not (b.deep_closed and not b.closed)
+                    or not _embed_evidence_ok(
+                        a.copy(), b.copy(), a.vals[name].copy()
+                    )
+                )
                 and not _closed_allows(b.copy(), name)
                 and not (
                     len(a.pat_labels) == 0
@@ -1832,6 +1859,13 @@ def _unify_structs(a: Value, b: Value, partial: Bool = False) raises -> Value:
             if (
                 (a.closed or a.deep_closed)
                 and not b.closed
+                and (
+                    a.closed
+                    or not (a.deep_closed and not a.closed)
+                    or not _embed_evidence_ok(
+                        a.copy(), b.copy(), b.vals[name].copy()
+                    )
+                )
                 and not _closed_allows(a.copy(), name)
                 and not (
                     len(b.pat_labels) == 0
@@ -2515,6 +2549,7 @@ def _is_temporal_bottom(v: Value) -> Bool:
         return True
     var p1 = "undefined identifier: "
     var p2 = "cycle with field: "
+    var p3 = "undefined field: "
     if (
         err_t.byte_length() > p1.byte_length()
         and String(err_t[byte = 0 : p1.byte_length()]) == p1
@@ -2523,6 +2558,15 @@ def _is_temporal_bottom(v: Value) -> Bool:
     if (
         err_t.byte_length() > p2.byte_length()
         and String(err_t[byte = 0 : p2.byte_length()]) == p2
+    ):
+        return True
+    # Selects against not-yet-complete snapshots (sibling conjunct
+    # not yet applied this iteration) report undefined field; the
+    # field may resolve in a later iteration (closedness_old
+    # reroot: b1: b.zx beside b1: {d: 1}).
+    if (
+        err_t.byte_length() > p3.byte_length()
+        and String(err_t[byte = 0 : p3.byte_length()]) == p3
     ):
         return True
     return False
