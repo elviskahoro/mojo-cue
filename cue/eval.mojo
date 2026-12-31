@@ -1293,7 +1293,11 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
     if e.kind == E_ALIAS:
         return eval_expr(e.children[0].copy(), env_e.copy())
     if e.kind == E_STRUCT:
-        var sv9 = _collapse_error_struct(eval_struct(e.fields.copy(), env_e.copy()))
+        var srcid_sc = Dict[String, Value]()
+        srcid_sc["__cue_srcid__"] = v_string(_expr_identity(e.copy()))
+        var sv9 = _collapse_error_struct(
+            eval_struct(e.fields.copy(), _env_with(env_e.copy(), srcid_sc.copy()))
+        )
         if sv9.kind == K_STRUCT and len(sv9.src_exprs) == 0:
             sv9.src_exprs.append(e.copy())
         return sv9.copy()
@@ -1837,6 +1841,27 @@ def _env_int(env: Env, key: String, default: Int) raises -> Int:
     return default
 
 
+def _env_str(env: Env, key: String) raises -> String:
+    for i in range(len(env) - 1, -1, -1):
+        if key in env[i] and env[i][key].kind == K_STRING:
+            return env[i][key].s.copy()
+    return String("")
+
+
+def _is_self_src_snapshot(v: Value, env: Env) raises -> Bool:
+    # True when v is a snapshot of the struct literal currently being
+    # evaluated (innermost __cue_srcid__): unifying it back into its
+    # own definition is a structural cycle (skippedDisjunction:
+    # y: x & (*1 | 2) inside x). Go reports the cycle instead of
+    # distributing the disjunction over expanding snapshots.
+    if v.kind != K_STRUCT or len(v.src_exprs) == 0:
+        return False
+    var cur = _env_str(env.copy(), "__cue_srcid__")
+    if cur.byte_length() == 0:
+        return False
+    return _expr_identity(v.src_exprs[0].copy()) == cur
+
+
 def _scalar_of_env(v_in: Value, env: Env) raises -> Value:
     var v = v_in.copy()
     # Re-entrancy bound: a struct embedded in itself (let R = self;
@@ -2156,6 +2181,10 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
             esc["__cue_error_scalar__"] = r0.copy()
             env_l = _env_with(env.copy(), esc.copy())
         var l0 = eval_expr(e.children[0].copy(), env_l.copy())
+        if _is_self_src_snapshot(l0.copy(), env.copy()):
+            return v_bottom("structural cycle detected")
+        if _is_self_src_snapshot(r0.copy(), env.copy()):
+            return v_bottom("structural cycle detected")
         if _is_error_scalar(l0.copy()) and not _is_error_scalar(r0.copy()):
             var esc2 = Dict[String, Value]()
             esc2["__cue_error_scalar__"] = l0.copy()
