@@ -1333,6 +1333,10 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
             and not struct_has(base.copy(), e.sval.copy())
             and e.sval not in base.optional
             and e.sval not in base.required
+            and not (
+                struct_has(base.copy(), "_")
+                and struct_get(base.copy(), "_").kind == K_BOTTOM
+            )
             and _select_base_in_struct_scope(root_e.copy(), env_e.copy())
         ):
             # Scope-snapshot struct from an earlier fixpoint iteration
@@ -2946,6 +2950,10 @@ def _index(mut base: Value, idx: Value) raises -> Value:
             return _index(chosen, idx.copy())
         return v_bottom("index on disjunction " + describe(base.copy()))
     if base.kind == K_STRUCT and idx.kind == K_STRING:
+        if struct_has(base.copy(), "_"):
+            var ev_i = struct_get(base.copy(), "_")
+            if ev_i.kind == K_BOTTOM:
+                return ev_i.copy()
         # Index access sees regular fields only; definitions and
         # hidden fields are undefined via index (select still works).
         # Quoted regular labels ("#Foo") are encoded distinctly.
