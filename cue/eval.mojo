@@ -4624,6 +4624,46 @@ def _resolve_undefined(v: Value, known: List[String]) raises -> Value:
     return _resolve_inner(v.copy(), known.copy(), ancs.copy())
 
 
+def _contains_fp_at_depth(v: Value, target: String, depth: Int) raises -> Bool:
+    if depth > 4:
+        return False
+    if _fp_prefix(v.copy(), 2) == target:
+        return True
+    if v.kind == K_STRUCT:
+        for nm in v.names:
+            if _contains_fp_at_depth(v.vals[nm].copy(), target.copy(), depth + 1):
+                return True
+        return False
+    if v.kind == K_LIST or v.kind == K_DISJ:
+        for it in v.items:
+            if _contains_fp_at_depth(it.copy(), target.copy(), depth + 1):
+                return True
+        return False
+    return False
+
+
+def _contains_structural_cycle(v: Value) raises -> Bool:
+    if v.kind == K_BOTTOM:
+        return v.err == "structural cycle detected"
+    if v.kind == K_STRUCT:
+        for nm in v.names:
+            if _contains_structural_cycle(v.vals[nm].copy()):
+                return True
+        for pv in v.pat_vals:
+            if _contains_structural_cycle(pv.copy()):
+                return True
+        for ev in v.embed_vals:
+            if _contains_structural_cycle(ev.copy()):
+                return True
+        return False
+    if v.kind == K_LIST or v.kind == K_DISJ:
+        for it in v.items:
+            if _contains_structural_cycle(it.copy()):
+                return True
+        return False
+    return False
+
+
 def _resolve_inner(
     v0: Value, known: List[String], ancestors: List[String]
 ) raises -> Value:
@@ -4699,12 +4739,34 @@ def _resolve_inner(
                             + " (type struct)"
                         )
                         continue
+            var drop_mask = List[Bool]()
+            if out.vals[nm].kind == K_DISJ:
+                var raw_fp3 = _fp_prefix(out.vals[nm].copy(), 2)
+                for mi0 in range(len(out.vals[nm].items)):
+                    var memb0 = out.vals[nm].items[mi0].copy()
+                    var drop0 = False
+                    if memb0.kind == K_STRUCT:
+                        for cn0 in memb0.names:
+                            if _contains_fp_at_depth(
+                                memb0.vals[cn0].copy(), raw_fp3.copy(), 0
+                            ):
+                                drop0 = True
+                                break
+                    elif memb0.kind == K_LIST or memb0.kind == K_DISJ:
+                        for it0 in memb0.items:
+                            if _contains_fp_at_depth(
+                                it0.copy(), raw_fp3.copy(), 0
+                            ):
+                                drop0 = True
+                                break
+                    drop_mask.append(drop0)
             var resolved = _resolve_inner(
                 out.vals[nm].copy(), known.copy(), my_ancestors.copy()
             )
             if resolved.kind == K_DISJ and len(resolved.items) > 1:
                 var kept = List[Value]()
                 var new_def = -1
+                var disj_fp3 = _fp_prefix(resolved.copy(), 3)
                 for mi in range(len(resolved.items)):
                     var member = resolved.items[mi].copy()
                     var mp = _fp_prefix(member.copy(), 3)
@@ -4714,6 +4776,10 @@ def _resolve_inner(
                             is_ancestor = True
                             break
                     if is_ancestor:
+                        continue
+                    if _contains_structural_cycle(member.copy()):
+                        continue
+                    if mi < len(drop_mask) and drop_mask[mi]:
                         continue
                     if mi == resolved.default_idx:
                         new_def = len(kept)
@@ -4738,10 +4804,50 @@ def _resolve_inner(
             )
         return out.copy()
     if out.kind == K_DISJ:
+        var kept_d = List[Value]()
+        var new_def_d = -1
+        var dropped_d = False
         for i in range(len(out.items)):
-            out.items[i] = _resolve_inner(
-                out.items[i].copy(), known.copy(), ancestors.copy()
+            var it_d = out.items[i].copy()
+            if it_d.kind == K_BOTTOM:
+                var pfx_d = "undefined identifier: "
+                if (
+                    it_d.err.byte_length() > pfx_d.byte_length()
+                    and String(it_d.err[byte = 0 : pfx_d.byte_length()]) == pfx_d
+                ):
+                    var nm_d = String(
+                        it_d.err[byte = pfx_d.byte_length() : it_d.err.byte_length()]
+                    )
+                    var is_known_d = False
+                    for k_d in known:
+                        if k_d == nm_d:
+                            is_known_d = True
+                            break
+                    if is_known_d:
+                        # Unresolved sibling reference in a disjunct at
+                        # resolve time is a structural cycle through
+                        # the disjunction: Go eliminates the disjunct
+                        # (notify/issue3437 d.a.a), it is not top.
+                        dropped_d = True
+                        continue
+            var res_d = _resolve_inner(
+                it_d.copy(), known.copy(), ancestors.copy()
             )
+            if i == out.default_idx:
+                new_def_d = len(kept_d)
+            kept_d.append(res_d.copy())
+        if dropped_d and len(kept_d) == 1:
+            return kept_d[0].copy()
+        if dropped_d and len(kept_d) == 0:
+            return v_bottom("structural cycle detected")
+        if dropped_d:
+            var rd_d = v_disj(kept_d.copy(), new_def_d)
+            for tv_d in out.validators:
+                rd_d.validators.append(tv_d.copy())
+            for tb_d in out.bounds:
+                rd_d.bounds.append(tb_d.copy())
+            return rd_d.copy()
+        out.items = kept_d.copy()
         return out.copy()
     return out.copy()
 
