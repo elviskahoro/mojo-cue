@@ -3752,8 +3752,7 @@ def _node_count(v: Value, cap: Int) raises -> Int:
     stack.append(v.copy())
     var count = 0
     while len(stack) > 0:
-        var cur = stack[len(stack) - 1].copy()
-        _ = stack.pop()
+        var cur = stack.pop()
         count += 1
         if count > cap:
             return count
@@ -3778,8 +3777,7 @@ def _node_count_over(v: Value, budget: Int) raises -> Bool:
     stack.append(v.copy())
     var count = 0
     while len(stack) > 0:
-        var cur = stack[len(stack) - 1].copy()
-        _ = stack.pop()
+        var cur = stack.pop()
         count += 1
         if count > budget:
             return True
@@ -5350,6 +5348,7 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
             env_in = env2.copy()
             break
     var seen_fps = List[String]()
+    var prev_fp = _fingerprint(st.copy())
     var patch_here = _conjunct_patch(env_in.copy())
     if patch_here:
         var env_stripped = Env()
@@ -5533,7 +5532,8 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
             _apply_alias_deep(next_st, local.copy(), 0, True)
         prev_nodes = _node_count(next_st.copy(), 1000000)
         var next_fp = _fingerprint(next_st.copy())
-        var same_st = next_fp == _fingerprint(st.copy())
+        var same_st = next_fp == prev_fp
+        prev_fp = next_fp.copy()
         var same_lets = len(next_lets) == len(lets)
         if same_lets:
             for name in next_lets:
