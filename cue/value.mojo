@@ -1739,6 +1739,12 @@ def _arm_key(v: Value) raises -> String:
     return describe(v.copy())
 
 
+def _deep_propagated(var v: Value, deep: Bool) -> Value:
+    if deep and v.kind == K_STRUCT:
+        v.deep_closed = True
+    return v.copy()
+
+
 def _unify_structs(a: Value, b: Value, partial: Bool = False) raises -> Value:
     var out = v_struct()
     out.closed = a.closed or b.closed
@@ -1784,18 +1790,16 @@ def _unify_structs(a: Value, b: Value, partial: Bool = False) raises -> Value:
             out.present_fields.append(n.copy())
     for name in a.names:
         if _name_in(b.names, name):
-            var av9 = a.vals[name].copy()
-            var bv9 = b.vals[name].copy()
             # Recursive closedness propagates to descendant vertices:
             # a deep-closed parent closes its children for evidence
             # purposes (Go: embedded definitions close the embedder
             # recursively; _closed_allows consults the child's own
-            # names/patterns/open tail).
-            if a.deep_closed and av9.kind == K_STRUCT:
-                av9.deep_closed = True
-            if b.deep_closed and bv9.kind == K_STRUCT:
-                bv9.deep_closed = True
-            var u = unify(av9.copy(), bv9.copy())
+            # names/patterns/open tail). Copies only when a flag must
+            # be set (unify copies its operands itself).
+            var u = unify(
+                _deep_propagated(a.vals[name].copy(), a.deep_closed),
+                _deep_propagated(b.vals[name].copy(), b.deep_closed),
+            )
             if u.kind == K_BOTTOM:
                 struct_set(out, name, v_bottom("field '" + name + "': " + u.err))
                 continue
@@ -1820,10 +1824,9 @@ def _unify_structs(a: Value, b: Value, partial: Bool = False) raises -> Value:
                     )
                     continue
                 return v_bottom(name + ": field not allowed")
-            var av8 = a.vals[name].copy()
-            if a.deep_closed and av8.kind == K_STRUCT:
-                av8.deep_closed = True
-            struct_set(out, name, av8.copy())
+            struct_set(
+                out, name, _deep_propagated(a.vals[name].copy(), a.deep_closed)
+            )
     for name in b.names:
         if not _name_in(a.names, name):
             if (
@@ -1843,10 +1846,9 @@ def _unify_structs(a: Value, b: Value, partial: Bool = False) raises -> Value:
                     )
                     continue
                 return v_bottom(name + ": field not allowed")
-            var bv8 = b.vals[name].copy()
-            if b.deep_closed and bv8.kind == K_STRUCT:
-                bv8.deep_closed = True
-            struct_set(out, name, bv8.copy())
+            struct_set(
+                out, name, _deep_propagated(b.vals[name].copy(), b.deep_closed)
+            )
     var max_group = -1
     for pi in range(len(a.pat_labels)):
         struct_add_pattern(
