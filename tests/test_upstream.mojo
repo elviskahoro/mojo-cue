@@ -29,6 +29,7 @@ from cue.value import (
     K_NULL,
     is_hidden_name,
     tail_value,
+    struct_has,
 )
 from cue import KIND_INT, KIND_FLOAT, KIND_STRING
 from cue import KIND_BOOL, KIND_BYTES, KIND_STRUCT as KSTRUCT, KIND_LIST as KLIST
@@ -1084,6 +1085,26 @@ def _run_case(rel: String) raises -> String:
                 contains = rebuilt.copy()
             var at = _arg_value(args.copy(), "at")
             var ok = False
+            var patharg = _arg_value(args.copy(), "path")
+            if (
+                patharg.byte_length() > 0
+                and contains.byte_length() > 17
+                and String(contains[byte = 0:17]) == "field not found: "
+            ):
+                # Go cuetdtest path= semantics: the framework looks the
+                # annotated field up under path via LookupPath, which
+                # errors "field not found: <name>" for absent optional
+                # fields (cue/types.go). Emulate that lookup here.
+                var fname = String(contains[byte = 17 : contains.byte_length()])
+                for v in vals:
+                    var gp = _get_path(v.copy(), patharg.copy())
+                    if gp[0] and gp[1].kind == K_STRUCT:
+                        if fname not in gp[1].present_fields and (
+                            fname in gp[1].optional
+                            or not struct_has(gp[1].copy(), fname.copy())
+                        ):
+                            ok = True
+                            break
             if at.byte_length() > 0:
                 for v in vals:
                     var gp = _get_path(v.copy(), at.copy())
@@ -1115,7 +1136,8 @@ def _run_case(rel: String) raises -> String:
                             ok = True
                             break
             else:
-                ok = _err_matches(vals.copy(), contains.copy())
+                if not ok:
+                    ok = _err_matches(vals.copy(), contains.copy())
                 if not ok and contains.byte_length() > 0:
                     for e in root_errs:
                         if contains in e:

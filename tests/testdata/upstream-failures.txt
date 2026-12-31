@@ -5,7 +5,6 @@ comprehensions/issue1732.txtar
 cycle/023_reentrance.txtar
 cycle/chain.txtar
 cycle/constraints.txtar
-cycle/disjunction.txtar
 cycle/inline_non_recursive.txtar
 cycle/issue502.txtar
 disjunctions/edge.txtar
