@@ -1661,6 +1661,16 @@ def _merge_disj(lhs: Value, rhs: Value, env: Env) raises -> Value:
         var kept_opts = List[Value]()
         for oi1 in range(len(opts)):
             if _is_error_disjunct(opts[oi1].copy()):
+                # Temporal bottoms (unresolved references during
+                # fixpoint iteration) stay: dropping them loses the
+                # disjunct before its operands resolve (cycle/051
+                # z1: z2+1 | z3+5 at iteration 0).
+                if (
+                    opts[oi1].kind == K_BOTTOM
+                    and _is_temporal_bottom(opts[oi1].copy())
+                ):
+                    kept_opts.append(opts[oi1].copy())
+                    continue
                 continue
             kept_opts.append(opts[oi1].copy())
         opts = kept_opts.copy()
@@ -5321,6 +5331,23 @@ def _break_repeated_paths(
     return v.copy()
 
 
+def _collect_all_idents(e: Expr, mut out: List[String]):
+    if e.kind == E_IDENT:
+        out.append(e.sval.copy())
+        return
+    for c in e.children:
+        _collect_all_idents(c.copy(), out)
+    for a in e.args:
+        _collect_all_idents(a.copy(), out)
+    for el in e.elems:
+        _collect_all_idents(el.copy(), out)
+    for f in e.fields:
+        _collect_all_idents(f.value.copy(), out)
+        _collect_all_idents(f.label_expr.copy(), out)
+        _collect_all_idents(f.cond.copy(), out)
+        _collect_all_idents(f.guard_expr.copy(), out)
+
+
 def eval_struct(fields: List[Field], env: Env) raises -> Value:
     # Fresh struct per iteration: a bottom produced by an early iteration
     # (e.g. a forward reference not yet in scope) must not stick via
@@ -5358,6 +5385,56 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
                 lay["__cue_conjunct_patch__"] = v_bool(False)
             env_stripped.append(lay.copy())
         env_in = env_stripped.copy()
+    # Dirty tracking: a field declaration only needs re-evaluation
+    # when a sibling it references changed since it last ran.
+    # Ancestor iterations otherwise re-evaluate unchanged subtrees
+    # from scratch every pass (bulk issue3638).
+    var yielded_names = List[String]()
+    _yieldable_names(fields.copy(), yielded_names)
+    var struct_has_embed = False
+    for f0 in fields:
+        if f0.kind == F_EMBED:
+            struct_has_embed = True
+    var sibling_names = List[String]()
+    for f0 in fields:
+        if f0.kind == F_FIELD and f0.name not in sibling_names:
+            sibling_names.append(f0.name.copy())
+    var field_deps = List[List[String]]()
+    var field_eligible = List[Bool]()
+    var first_decl_idx = Dict[String, Int]()
+    for fi0 in range(len(fields)):
+        var f0 = fields[fi0].copy()
+        var deps0 = List[String]()
+        var ids0 = List[String]()
+        if (
+            (f0.kind == F_FIELD and not f0.is_let)
+            or (f0.kind == F_EMBED and f0.value.kind != E_ELLIPSIS)
+        ):
+            _collect_all_idents(f0.value.copy(), ids0)
+            for id0 in ids0:
+                if id0 in sibling_names and id0 not in deps0:
+                    deps0.append(id0.copy())
+            if "self" in ids0 and "self" not in deps0:
+                deps0.append("self")
+        field_deps.append(deps0.copy())
+        var elig0 = (
+            (
+                f0.kind == F_FIELD
+                and not f0.is_let
+                and f0.label_expr.kind == E_NULL
+                and not struct_has_embed
+                and f0.name not in yielded_names
+            ) or (
+                f0.kind == F_EMBED and f0.value.kind != E_ELLIPSIS
+            )
+        ) and len(ids0) == 0
+        field_eligible.append(elig0)
+        if f0.kind == F_FIELD and not f0.is_let and f0.name not in first_decl_idx:
+            first_decl_idx[f0.name.copy()] = fi0
+    var dep_fps_at_eval = List[String]()
+    for fi0 in range(len(fields)):
+        dep_fps_at_eval.append("\x03never")
+    var carried_pending = v_top()
     for iter_no in range(20):
         var scope = _struct_scope(st, lets)
         if have_prev:
@@ -5398,6 +5475,42 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
                 else:
                     psc2[kk] = scope[kk].copy()
             scope = psc2.copy()
+        var cur_dep_fp = Dict[String, String]()
+        if not patch_here:
+            for sn in sibling_names:
+                if sn in scope:
+                    cur_dep_fp[sn.copy()] = _fingerprint(scope[sn].copy())
+                else:
+                    cur_dep_fp[sn.copy()] = "\x01missing"
+            if "self" in scope:
+                cur_dep_fp["self"] = _fingerprint(scope["self"].copy())
+            else:
+                cur_dep_fp["self"] = "\x01missing"
+        var name_clean = Dict[String, Bool]()
+        if not patch_here:
+            for sn in sibling_names:
+                name_clean[sn.copy()] = True
+            for fi2 in range(len(fields)):
+                var f2 = fields[fi2].copy()
+                if f2.kind != F_FIELD or f2.is_let:
+                    continue
+                if f2.name not in name_clean:
+                    continue
+                if not field_eligible[fi2]:
+                    name_clean[f2.name.copy()] = False
+                    continue
+                if dep_fps_at_eval[fi2] == "\x03never":
+                    name_clean[f2.name.copy()] = False
+                    continue
+                var joined2 = String("")
+                for d2 in field_deps[fi2]:
+                    if d2 in cur_dep_fp:
+                        joined2 += cur_dep_fp[d2].copy()
+                    else:
+                        joined2 += "\x01missing"
+                    joined2 += "\x02"
+                if joined2 != dep_fps_at_eval[fi2]:
+                    name_clean[f2.name.copy()] = False
         var local = _env_with(env_in.copy(), scope)
         var next_st = v_struct()
         var pending_disj = v_top()
@@ -5405,12 +5518,54 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
         for name in lets:
             next_lets[name] = lets[name].copy()
         var blown = False
-        for f in fields:
+        for fi in range(len(fields)):
+            var f = fields[fi].copy()
             if f.kind == F_FIELD and f.is_let:
                 var nv = eval_expr(f.value.copy(), local.copy())
                 next_lets[f.name] = nv.copy()
             elif f.kind == F_EMBED and f.value.kind != E_ELLIPSIS:
-                var ev = eval_expr(f.value.copy(), local.copy())
+                var emb_deps = field_deps[fi].copy()
+                var emb_joined_r = String("")
+                for d_e in emb_deps:
+                    if d_e in cur_dep_fp:
+                        emb_joined_r += cur_dep_fp[d_e].copy()
+                    else:
+                        emb_joined_r += "\x01missing"
+                    emb_joined_r += "\x02"
+                var ev = v_top()
+                var skip_embed = (
+                    not patch_here
+                    and field_eligible[fi]
+                    and dep_fps_at_eval[fi] != "\x03never"
+                    and emb_joined_r == dep_fps_at_eval[fi]
+                )
+                if skip_embed:
+                    for evv in st.embed_vals:
+                        next_st.embed_vals.append(evv.copy())
+                    for eee in st.embed_exprs:
+                        next_st.embed_exprs.append(eee.copy())
+                    var emb_names = List[String]()
+                    for evv2 in st.embed_vals:
+                        if evv2.kind == K_STRUCT:
+                            for nm2 in evv2.names:
+                                if nm2 not in emb_names:
+                                    emb_names.append(nm2.copy())
+                    for nm_e in emb_names:
+                        if nm_e not in next_st.vals and nm_e in st.vals:
+                            struct_set(next_st, nm_e.copy(), st.vals[nm_e].copy())
+                            if nm_e in st.optional:
+                                struct_add_optional(next_st, nm_e.copy())
+                            if nm_e in st.required:
+                                struct_add_required(next_st, nm_e.copy())
+                            if (
+                                nm_e in st.present_fields
+                                and nm_e not in next_st.present_fields
+                            ):
+                                next_st.present_fields.append(nm_e.copy())
+                    pending_disj = unify(pending_disj.copy(), carried_pending.copy())
+                else:
+                    dep_fps_at_eval[fi] = emb_joined_r.copy()
+                    ev = eval_expr(f.value.copy(), local.copy())
                 # Struct-distribution (pending_disj) is correct for
                 # struct/scalar alts; list alts are scalar embeds
                 # (fulleval/012) and must not distribute the struct.
@@ -5435,57 +5590,89 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
                     next_st.i = ev.i
                     next_st.f = ev.f
                     next_st.items = ev.items.copy()
+                elif skip_embed:
+                    pass
                 else:
                     _ = _apply_field(next_st, f.copy(), local.copy())
             else:
-                var env4 = local.copy()
-                if (
-                    f.kind == F_FIELD
-                    and f.value.kind == E_BINARY
-                    and f.value.sval == "&"
-                    and f.value.children[0].kind == E_IDENT
-                ):
-                    var sibn = f.value.children[0].sval.copy()
-                    if sibn in next_st.vals:
-                        var sc_sib = Dict[String, Value]()
-                        sc_sib[sibn] = next_st.vals[sibn].copy()
-                        env4 = _env_with(env4.copy(), sc_sib.copy())
-                if (
-                    f.kind == F_FIELD
-                    and f.label_expr.kind == E_NULL
-                    and (
-                        f.value.kind != E_STRUCT
-                        or not _fields_have_pattern(f.value.fields)
-                    )
-                    and f.name in st.vals
-                    and st.vals[f.name].kind == K_STRUCT
-                    and not _struct_has_patterns(st.vals[f.name].copy())
-                ):
-                    env4 = _env_with(
-                        local.copy(),
-                        _prev_seed_scope(st.vals[f.name].copy(), f.name.copy()).copy(),
-                    )
-                if (
-                    f.kind == F_FIELD
-                    and f.label_expr.kind == E_NULL
-                    and f.name.byte_length() > 0
-                    and struct_has(next_st, f.name.copy())
-                ):
-                    var sc_conj = Dict[String, Value]()
-                    sc_conj[f.name.copy()] = struct_get(next_st, f.name.copy()).copy()
-                    env4 = _env_with(env4.copy(), sc_conj.copy())
-                _ = _apply_field(next_st, f.copy(), env4.copy())
-                _merge_conjunct_fields(next_st, env_in.copy(), patch_here)
-                if (
-                    f.kind == F_FIELD
-                    and f.label_expr.kind != E_NULL
-                    and f.name.byte_length() > 0
-                    and f.name != "_"
-                ):
-                    var lv2 = eval_expr(f.label_expr.copy(), local.copy())
-                    var picked3 = _barg_from(lv2.copy())
-                    if picked3.kind == K_STRING and picked3.s in next_st.vals:
-                        next_lets[f.name.copy()] = next_st.vals[picked3.s].copy()
+                var skip_field = (
+                    not patch_here
+                    and f.kind == F_FIELD
+                    and not f.is_let
+                    and field_eligible[fi]
+                    and f.name in name_clean
+                    and name_clean[f.name]
+                )
+                if skip_field:
+                    if first_decl_idx[f.name] == fi and f.name in st.vals:
+                        struct_set(next_st, f.name.copy(), st.vals[f.name].copy())
+                        if f.name in st.optional:
+                            struct_add_optional(next_st, f.name.copy())
+                        if f.name in st.required:
+                            struct_add_required(next_st, f.name.copy())
+                        if (
+                            f.name in st.present_fields
+                            and f.name not in next_st.present_fields
+                        ):
+                            next_st.present_fields.append(f.name.copy())
+                else:
+                    var env4 = local.copy()
+                    if (
+                        f.kind == F_FIELD
+                        and f.value.kind == E_BINARY
+                        and f.value.sval == "&"
+                        and f.value.children[0].kind == E_IDENT
+                    ):
+                        var sibn = f.value.children[0].sval.copy()
+                        if sibn in next_st.vals:
+                            var sc_sib = Dict[String, Value]()
+                            sc_sib[sibn] = next_st.vals[sibn].copy()
+                            env4 = _env_with(env4.copy(), sc_sib.copy())
+                    if (
+                        f.kind == F_FIELD
+                        and f.label_expr.kind == E_NULL
+                        and (
+                            f.value.kind != E_STRUCT
+                            or not _fields_have_pattern(f.value.fields)
+                        )
+                        and f.name in st.vals
+                        and st.vals[f.name].kind == K_STRUCT
+                        and not _struct_has_patterns(st.vals[f.name].copy())
+                    ):
+                        env4 = _env_with(
+                            local.copy(),
+                            _prev_seed_scope(st.vals[f.name].copy(), f.name.copy()).copy(),
+                        )
+                    if (
+                        f.kind == F_FIELD
+                        and f.label_expr.kind == E_NULL
+                        and f.name.byte_length() > 0
+                        and struct_has(next_st, f.name.copy())
+                    ):
+                        var sc_conj = Dict[String, Value]()
+                        sc_conj[f.name.copy()] = struct_get(next_st, f.name.copy()).copy()
+                        env4 = _env_with(env4.copy(), sc_conj.copy())
+                    _ = _apply_field(next_st, f.copy(), env4.copy())
+                    if field_eligible[fi]:
+                        var joined_r = String("")
+                        for d_r in field_deps[fi]:
+                            if d_r in cur_dep_fp:
+                                joined_r += cur_dep_fp[d_r].copy()
+                            else:
+                                joined_r += "\x01missing"
+                            joined_r += "\x02"
+                        dep_fps_at_eval[fi] = joined_r.copy()
+                    _merge_conjunct_fields(next_st, env_in.copy(), patch_here)
+                    if (
+                        f.kind == F_FIELD
+                        and f.label_expr.kind != E_NULL
+                        and f.name.byte_length() > 0
+                        and f.name != "_"
+                    ):
+                        var lv2 = eval_expr(f.label_expr.copy(), local.copy())
+                        var picked3 = _barg_from(lv2.copy())
+                        if picked3.kind == K_STRING and picked3.s in next_st.vals:
+                            next_lets[f.name.copy()] = next_st.vals[picked3.s].copy()
             # Early budget cut: recursive-embed snapshots (e.g.
             # #A: string | {#A}) can otherwise grow exponentially across
             # nested fixpoints before the post-loop node check fires.
@@ -5513,6 +5700,7 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
             st = next_st.copy()
             lets = next_lets.copy()
             break
+        carried_pending = pending_disj.copy()
         if pending_disj.kind != K_TOP:
             if next_st.kind == K_STRUCT and next_st.closed:
                 next_st.closed = False

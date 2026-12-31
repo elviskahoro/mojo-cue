@@ -3,7 +3,6 @@ builtins/exists.txtar
 builtins/matchn.txtar
 comprehensions/issue1732.txtar
 cycle/023_reentrance.txtar
-cycle/051_resolved_self-reference_cycles_with_disjunction.txtar
 cycle/chain.txtar
 cycle/constraints.txtar
 cycle/disjunction.txtar
