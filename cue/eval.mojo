@@ -2803,8 +2803,14 @@ def _select(base: Value, name: String, via_literal: Bool = False) raises -> Valu
             if via_literal:
                 return v_bottom("optional field: " + name)
             return v_bottom("cannot reference optional field: " + name)
-        if name in base.required and struct_has(base, name):
+        if (
+            name in base.required
+            and struct_has(base, name)
+            and not _is_present_field(base.copy(), name.copy())
+        ):
             var rv = struct_get(base, name.copy())
+            if not _is_placeholder(rv.copy()):
+                return v_bottom("required field missing: " + name)
             if _is_placeholder(rv.copy()):
                 # First traversal of a required placeholder arc tags the
                 # value; selecting through it errors at the deeper arc
@@ -4334,7 +4340,7 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
         ):
             val = _close_deep(val.copy())
         var changed = _set_field(st, fname.copy(), val.copy(), env3.copy())
-        if not f.optional and fname not in st.present_fields:
+        if not f.optional and not f.required and fname not in st.present_fields:
             st.present_fields.append(fname.copy())
         if fname.byte_length() > 0 and String(fname[byte=0:1]) == "#":
             if struct_has(st, fname):
