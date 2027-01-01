@@ -6982,7 +6982,7 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
                         ):
                             next_st.present_fields.append(f.name.copy())
                 else:
-                    var env4 = local.copy()
+                    var env4_pushes = 0
                     if (
                         f.kind == F_FIELD
                         and f.value.kind == E_BINARY
@@ -6993,8 +6993,8 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
                         if sibn in next_st.vals:
                             var sc_sib = Dict[String, Value]()
                             sc_sib[sibn] = next_st.vals[sibn].copy()
-                            var _e4 = env4.copy()
-                            env4 = _env_with(_e4, sc_sib)
+                            local.append(sc_sib^)
+                            env4_pushes += 1
                     if (
                         f.kind == F_FIELD
                         and f.label_expr.kind == E_NULL
@@ -7007,8 +7007,11 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
                         and not _struct_has_patterns(st.vals[f.name].copy())
                     ):
                         var _pss = _prev_seed_scope(st.vals[f.name].copy(), f.name.copy())
-                        var _e4 = local.copy()
-                        env4 = _env_with(_e4, _pss)
+                        while env4_pushes > 0:
+                            _ = local.pop()
+                            env4_pushes -= 1
+                        local.append(_pss^)
+                        env4_pushes += 1
                     if (
                         f.kind == F_FIELD
                         and f.label_expr.kind == E_NULL
@@ -7017,9 +7020,12 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
                     ):
                         var sc_conj = Dict[String, Value]()
                         sc_conj[f.name.copy()] = struct_get(next_st, f.name.copy()).copy()
-                        var _e4 = env4.copy()
-                        env4 = _env_with(_e4, sc_conj)
-                    _ = _apply_field(next_st, f.copy(), env4)
+                        local.append(sc_conj^)
+                        env4_pushes += 1
+                    _ = _apply_field(next_st, f.copy(), local)
+                    while env4_pushes > 0:
+                        _ = local.pop()
+                        env4_pushes -= 1
                     if field_eligible[fi] or field_eligible_struct[fi]:
                         var joined_r = String("")
                         for d_r in field_deps[fi]:
