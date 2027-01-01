@@ -771,6 +771,14 @@ def _reeval_src_with_prev(
     return l_ref.copy()
 
 
+def _ident_hit_stale(v: Value) raises -> Bool:
+    if _temporal_bottom_count(v.copy()) > 0:
+        return True
+    if v.kind == K_STRUCT and struct_has(v.copy(), "_"):
+        return struct_get(v.copy(), "_").kind == K_BOTTOM
+    return False
+
+
 def _temporal_bottom_count(v: Value) raises -> Int:
     var n = 0
     if v.kind == K_BOTTOM:
@@ -1410,19 +1418,28 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
         if hit.kind == K_STRUCT and len(hit.src_exprs) > 0:
             var has_prev = False
             var prev_field = String("")
-            for sc0 in env_e:
+            for sci0 in range(len(env_e) - 1, -1, -1):
+                var sc0 = env_e[sci0].copy()
                 if "__cue_prev__" in sc0:
                     has_prev = True
                     if "__cue_prev_field__" in sc0:
                         prev_field = sc0["__cue_prev_field__"].s.copy()
                     break
-            if has_prev and (
-                prev_field == e.sval
-                or (
-                    prev_field.byte_length() > 0
-                    and e.sval.byte_length() > 0
-                    and String(e.sval[byte=0:1]) == "#"
+            if (
+                has_prev
+                and (
+                    prev_field == e.sval
+                    or (
+                        prev_field.byte_length() > 0
+                        and e.sval.byte_length() > 0
+                        and String(e.sval[byte=0:1]) == "#"
+                    )
                 )
+                # Seeded re-evaluation exists to resolve temporal /
+                # guard-arc bottoms against the prev conjunct; a
+                # snapshot with none evaluates identically (and
+                # re-evaluating it cascades through nested refs).
+                and _ident_hit_stale(hit.copy())
             ):
                 var stack_defsrc = lookup(
                     "__def_src_stack__", env_e.copy()
@@ -2307,6 +2324,21 @@ def _gated_reval_pair(sv: Value, ov: Value, env: Env) raises -> Value:
                                 hint = mh2.copy()
                 break
             ei -= 1
+        # Re-evaluation is seeded only with the plain result (prev
+        # scope + hint fields): a source mentioning neither a hint
+        # field nor `self` evaluates identically in the seeded env.
+        var _ids = List[String]()
+        _collect_all_idents(src_e.expr(), _ids)
+        var _useful = False
+        for _idn in _ids:
+            if _idn == "self":
+                _useful = True
+                break
+            if hint.kind == K_STRUCT and _idn in hint.names:
+                _useful = True
+                break
+        if not _useful:
+            continue
         var reval = _reeval_src_with_prev(
             src_e.expr(), sv.copy(), env.copy(), hint.copy(), String("")
         )
@@ -5788,6 +5820,15 @@ def _refresh_duplicate_field_defs(mut st: Value, fields: List[Field], ref env: E
                 self_sc[name.copy()] = acc.copy()
                 var _evp2 = env_p.copy()
                 env_p = _env_with(_evp2, self_sc)
+            # Seed the def-src stack: nested references to this same
+            # field must take the snapshot, not re-evaluate its source
+            # again (each finish pass would otherwise restart the
+            # re-evaluation cascade with a fresh stack).
+            var _stk = lookup("__def_src_stack__", env_p).s.copy()
+            var _dsc = Dict[String, Value]()
+            _dsc["__def_src_stack__"] = v_string(_stk + "," + name.copy())
+            var _evp3 = env_p.copy()
+            env_p = _env_with(_evp3, _dsc)
             var nv = eval_expr(f2.value.copy(), env_p.copy())
             var acc_u = unify(acc.copy(), nv.copy())
             # Re-unifying a completed disjunction with its own
