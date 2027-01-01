@@ -326,7 +326,7 @@ def _interp_refs_self(e: Expr) -> Bool:
 
 
 def _error_scalar_concrete(env: Env) raises -> Bool:
-    var esc = _error_scalar_from_env(env.copy())
+    var esc = _error_scalar_from_env(env)
     return (
         esc.kind == K_STRING
         or esc.kind == K_BYTES
@@ -859,10 +859,10 @@ def _prev_from_env(env: Env) raises -> Value:
     return v_top().copy()
 
 
-def _conjunct_partner(env: Env) raises -> Value:
+def _conjunct_partner(ref env: Env) raises -> Value:
     var i = len(env) - 1
     while i >= 0:
-        var scope = env[i].copy()
+        var ref scope = env[i]
         if "__cue_conjunct__" in scope:
             return scope["__cue_conjunct__"].copy()
         i -= 1
@@ -897,10 +897,10 @@ def _def_rhs_field_check(idn: String, hit: Value, rhs: Value) raises -> Value:
     return v_top().copy()
 
 
-def _conjunct_patch(env: Env) raises -> Bool:
+def _conjunct_patch(ref env: Env) raises -> Bool:
     var i = len(env) - 1
     while i >= 0:
-        var scope = env[i].copy()
+        var ref scope = env[i]
         if "__cue_conjunct_patch__" in scope:
             var fv = scope["__cue_conjunct_patch__"].copy()
             return fv.kind == K_BOOL and fv.b
@@ -909,9 +909,9 @@ def _conjunct_patch(env: Env) raises -> Bool:
 
 
 def _merge_conjunct_fields(
-    mut st: Value, env: Env, patch_here: Bool = True
+    mut st: Value, ref env: Env, patch_here: Bool = True
 ) raises:
-    var p = _conjunct_partner(env.copy())
+    var p = _conjunct_partner(env)
     if st.kind != K_STRUCT or p.kind != K_STRUCT:
         return
     for ni in range(len(st.names)):
@@ -952,10 +952,10 @@ def _merge_conjunct_fields(
             st.present_fields.append(pn.copy())
 
 
-def _error_scalar_from_env(env: Env) raises -> Value:
+def _error_scalar_from_env(ref env: Env) raises -> Value:
     var i = len(env) - 1
     while i >= 0:
-        var scope = env[i].copy()
+        var ref scope = env[i]
         if "__cue_error_scalar__" in scope:
             return scope["__cue_error_scalar__"].copy()
         i -= 1
@@ -1016,7 +1016,7 @@ def _render_interp_lenient(e: Expr, env: Env) raises -> String:
     var out_s2 = String("")
     for part in e.children:
         if part.kind == E_IDENT and part.sval == "self":
-            var esc_top = _error_scalar_from_env(env.copy())
+            var esc_top = _error_scalar_from_env(env)
             if esc_top.kind == K_STRING or esc_top.kind == K_BYTES:
                 out_s2 += esc_top.s.copy()
                 continue
@@ -1027,7 +1027,7 @@ def _render_interp_lenient(e: Expr, env: Env) raises -> String:
             if sv.kind == K_STRUCT and len(sv.names) > 0:
                 out_s2 += _compact_self_in_error(sv.copy())
                 continue
-            var cp = _conjunct_partner(env.copy())
+            var cp = _conjunct_partner(env)
             if cp.kind == K_STRING or cp.kind == K_BYTES:
                 out_s2 += cp.s.copy()
                 continue
@@ -1048,7 +1048,7 @@ def _render_interp_lenient(e: Expr, env: Env) raises -> String:
                     and len(sv.optional) == 0
                     and len(sv.required) == 0
                 ):
-                    var esc = _error_scalar_from_env(env.copy())
+                    var esc = _error_scalar_from_env(env)
                     if esc.kind == K_STRING or esc.kind == K_BYTES:
                         out_s2 += esc.s.copy()
                         continue
@@ -2207,7 +2207,7 @@ def _scalar_field_conjunct(
     if not _scalar_field_shell_only(v.copy()):
         return v.copy()
     if len(v.embed_exprs) > 0:
-        _refresh_embeds(v, env.copy())
+        _refresh_embeds(v, env)
     if len(v.embed_exprs) == 0 and len(v.embed_vals) == 0:
         return v_top()
     if len(v.embed_exprs) > 0 or len(v.embed_vals) > 0:
@@ -4561,13 +4561,13 @@ def _has_patterns(v: Value, depth: Int = 0) raises -> Bool:
 
 
 def _apply_alias_deep(
-    mut v: Value, env: Env, depth: Int = 0, shallow: Bool = False, include_plain: Bool = False
+    mut v: Value, ref env: Env, depth: Int = 0, shallow: Bool = False, include_plain: Bool = False
 ) raises:
     if depth > 8:
         return
     if v.kind == K_STRUCT:
         if len(v.pat_labels) > 0 and not _node_count_over(v.copy(), 48):
-            _apply_patterns_eval(v, env.copy(), shallow, include_plain)
+            _apply_patterns_eval(v, env, shallow, include_plain)
         for nm in v.names:
             var child = v.vals[nm].copy()
             # Thread alias bindings: nested patterns inside this
@@ -4585,12 +4585,12 @@ def _apply_alias_deep(
                         sc3[pa2] = child.copy()
                     if len(sc3) > 0:
                         env_nm = _env_with(env_nm, sc3.copy())
-            _apply_alias_deep(child, env_nm.copy(), depth + 1, shallow, include_plain)
+            _apply_alias_deep(child, env_nm, depth + 1, shallow, include_plain)
             v.vals[nm] = child.copy()
     elif v.kind == K_LIST or v.kind == K_DISJ:
         for i in range(len(v.items)):
             var child2 = v.items[i].copy()
-            _apply_alias_deep(child2, env.copy(), depth + 1, shallow, include_plain)
+            _apply_alias_deep(child2, env, depth + 1, shallow, include_plain)
             v.items[i] = child2.copy()
 
 
@@ -4623,7 +4623,7 @@ def _has_undefined_field(v: Value, depth: Int) raises -> Bool:
 
 
 def _apply_patterns_eval(
-    mut st: Value, env: Env, skip_nested: Bool = False, include_plain: Bool = False
+    mut st: Value, ref env: Env, skip_nested: Bool = False, include_plain: Bool = False
 ) raises:
     for pi in range(len(st.pat_labels)):
         var a1 = st.pat_a1[pi].copy()
@@ -4769,12 +4769,12 @@ def _apply_body_fields(mut st: Value, body: List[Field], env: Env) raises -> Boo
             lets[bf.name] = nv.copy()
             env_cur = _env_with(env_cur, lets.copy())
             continue
-        if _apply_field(st, bf.copy(), env_cur.copy()):
+        if _apply_field(st, bf.copy(), env_cur):
             changed = True
     return changed
 
 
-def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
+def _apply_field(mut st: Value, f: Field, ref env: Env) raises -> Bool:
     if f.kind == F_IMPORT or f.kind == F_PACKAGE:
         return False
     if f.kind == F_FIELD and f.is_let:
@@ -4796,7 +4796,7 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
             f.var_name.copy(),
         )
         _ = apply_patterns(st)
-        _apply_patterns_eval(st, env.copy())
+        _apply_patterns_eval(st, env)
         return True
     if f.kind == F_FIELD:
         var fname = f.name.copy()
@@ -5674,7 +5674,24 @@ def _fingerprint_rec(ref v: Value, mut budget: List[Int]) raises -> String:
     return "k" + v.s.copy() + ":" + String(v.kind)
 
 
-def _refresh_embeds(mut v: Value, env: Env) raises:
+def _has_embed_exprs(ref v: Value) raises -> Bool:
+    if v.kind == K_STRUCT:
+        if len(v.embed_exprs) > 0:
+            return True
+        for nm in v.names:
+            if _has_embed_exprs(v.vals[nm]):
+                return True
+        return False
+    if v.kind == K_LIST or v.kind == K_DISJ:
+        for it in v.items:
+            if _has_embed_exprs(it):
+                return True
+    return False
+
+
+def _refresh_embeds(mut v: Value, ref env: Env) raises:
+    if not _has_embed_exprs(v):
+        return
     if _node_count_over(v, 500):
         return
     if v.kind == K_STRUCT:
@@ -5700,16 +5717,16 @@ def _refresh_embeds(mut v: Value, env: Env) raises:
                 v.embed_vals.append(acc.copy())
         for nm in v.names:
             var ch = v.vals[nm].copy()
-            _refresh_embeds(ch, env.copy())
+            _refresh_embeds(ch, env)
             v.vals[nm] = ch.copy()
     elif v.kind == K_LIST or v.kind == K_DISJ:
         for i in range(len(v.items)):
             var ch2 = v.items[i].copy()
-            _refresh_embeds(ch2, env.copy())
+            _refresh_embeds(ch2, env)
             v.items[i] = ch2.copy()
 
 
-def _refresh_duplicate_field_defs(mut st: Value, fields: List[Field], env: Env) raises:
+def _refresh_duplicate_field_defs(mut st: Value, fields: List[Field], ref env: Env) raises:
     if st.kind != K_STRUCT:
         return
     var indices = Dict[String, List[Int]]()
@@ -5851,7 +5868,7 @@ def _refresh_embed_defs_on_instance(
         _refresh_template_from_embed_hit(st, hit.copy(), env0.copy(), prim.copy())
 
 
-def _refresh_embed_defs_tree(mut st: Value, fields: List[Field], env: Env) raises:
+def _refresh_embed_defs_tree(mut st: Value, fields: List[Field], ref env: Env) raises:
     _refresh_embed_defs_on_instance(st, fields, env.copy())
     for f in fields:
         if f.kind != F_FIELD or f.label_expr.kind != E_NULL:
@@ -5866,11 +5883,11 @@ def _refresh_embed_defs_tree(mut st: Value, fields: List[Field], env: Env) raise
                 env.copy(), _struct_scope(st.copy(), Dict[String, Value]())
             )
             _refresh_embed_defs_tree(
-                st.vals[f.name], f.value.fields.copy(), child_env.copy()
+                st.vals[f.name], f.value.fields.copy(), child_env
             )
 
 
-def _refresh_ident_conjunct_fields(mut st: Value, fields: List[Field], env: Env) raises:
+def _refresh_ident_conjunct_fields(mut st: Value, fields: List[Field], ref env: Env) raises:
     if st.kind != K_STRUCT:
         return
     for f in fields:
@@ -6351,9 +6368,9 @@ def _eval_struct_fast(fields: List[Field], env: Env) raises -> Value:
     var local = _env_with(env_in, _struct_scope(st.copy(), lets.copy()))
     for f in fields:
         var fc = f.copy()
-        _ = _apply_field(st, fc, local.copy())
-        _merge_conjunct_fields(st, env_in.copy(), False)
-    _refresh_embeds(st, local.copy())
+        _ = _apply_field(st, fc, local)
+        _merge_conjunct_fields(st, env_in, False)
+    _refresh_embeds(st, local)
     if not _node_count_over(st, 2000):
         st = _prefer_prev_concrete(v_struct(), st.copy())
         if _struct_depth_go(st, 0, 6) > 5:
@@ -6397,7 +6414,7 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
             break
     var seen_fps = List[String]()
     var prev_fp = _fingerprint(st)
-    var patch_here = _conjunct_patch(env_in.copy())
+    var patch_here = _conjunct_patch(env_in)
     if patch_here:
         var env_stripped = Env()
         for li in range(len(env_in)):
@@ -6770,7 +6787,7 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
                 elif skip_embed:
                     pass
                 else:
-                    _ = _apply_field(next_st, f.copy(), local.copy())
+                    _ = _apply_field(next_st, f.copy(), local)
             else:
                 var skip_field = (
                     not patch_here
@@ -6829,7 +6846,7 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
                         var sc_conj = Dict[String, Value]()
                         sc_conj[f.name.copy()] = struct_get(next_st, f.name.copy()).copy()
                         env4 = _env_with(env4, sc_conj.copy())
-                    _ = _apply_field(next_st, f.copy(), env4.copy())
+                    _ = _apply_field(next_st, f.copy(), env4)
                     if field_eligible[fi] or field_eligible_struct[fi]:
                         var joined_r = String("")
                         for d_r in field_deps[fi]:
@@ -6839,7 +6856,7 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
                                 joined_r += "\x01missing"
                             joined_r += "\x02"
                         dep_fps_at_eval[fi] = joined_r.copy()
-                    _merge_conjunct_fields(next_st, env_in.copy(), patch_here)
+                    _merge_conjunct_fields(next_st, env_in, patch_here)
                     if (
                         f.kind == F_FIELD
                         and f.label_expr.kind != E_NULL
@@ -6882,7 +6899,7 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
             if next_st.kind == K_STRUCT and next_st.closed:
                 next_st.closed = False
             next_st = unify(next_st.copy(), pending_disj.copy())
-        _refresh_embeds(next_st, local.copy())
+        _refresh_embeds(next_st, local)
         if _node_count_over(next_st, 2000):
             st = next_st.copy()
             lets = next_lets.copy()
@@ -6894,7 +6911,7 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
         # a: b: c: ...) must be visible in scope snapshots during the
         # fixpoint, not only at the final result (fulleval/020).
         if iter_no >= 1 and iter_no <= 3 and _has_patterns(next_st.copy()):
-            _apply_alias_deep(next_st, local.copy(), 0, True)
+            _apply_alias_deep(next_st, local, 0, True)
         prev_nodes = _node_count(next_st, 1000000)
         var next_fp = _fingerprint(next_st)
         var same_st = next_fp == prev_fp
@@ -6952,12 +6969,12 @@ def _eval_struct_finish(
         known.append(nm.copy())
     result = _resolve_undefined(result.copy(), known.copy())
     var final_env = _env_with(env_in, _struct_scope(result.copy(), lets.copy()))
-    _refresh_duplicate_field_defs(result, fields, final_env.copy())
-    _refresh_ident_conjunct_fields(result, fields, final_env.copy())
-    _refresh_embed_defs_tree(result, fields, final_env.copy())
+    _refresh_duplicate_field_defs(result, fields, final_env)
+    _refresh_ident_conjunct_fields(result, fields, final_env)
+    _refresh_embed_defs_tree(result, fields, final_env)
     _ = apply_patterns(result)
-    _apply_patterns_eval(result, final_env.copy(), False, True)
-    _apply_alias_deep(result, final_env.copy(), 0, False, True)
+    _apply_patterns_eval(result, final_env, False, True)
+    _apply_alias_deep(result, final_env, 0, False, True)
     result = _resolve_undefined(result.copy(), known.copy())
     if result.kind == K_STRUCT:
         # Closedness boundary must include fields an if-comprehension
@@ -7203,7 +7220,7 @@ def _materialize_guard_errors(
     if st.kind != K_STRUCT:
         return
     var env2 = _env_with(env, _struct_scope(st.copy(), lets.copy()))
-    var partner = _conjunct_partner(env.copy())
+    var partner = _conjunct_partner(env)
     if partner.kind == K_STRUCT:
         var empty_lets = Dict[String, Value]()
         env2 = _env_with(
