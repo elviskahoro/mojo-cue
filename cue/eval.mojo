@@ -25,7 +25,7 @@ from .regex import Regex
 from .stdlib import stdlib_package, eval_stdlib_func, _cue_cmp
 from .value import K_FUNC
 from .value import _scalar_of
-from .value import _is_temporal_bottom
+from .value import _is_temporal_bottom, _hard_bottom_err
 from .value import _is_conflict_bottom
 from .value import v_bigint, int_text, _bi_op, _bound_pairs
 from .value import encode_regular_name, decode_regular_name
@@ -509,6 +509,44 @@ def _field_unify(
                     fhint_use.copy(),
                     String(""),
                 )
+                # Self-reference cycle (edge selfref): a field of
+                # the re-evaluated conjunct is the enclosing
+                # disjunction (possibly collapsed to a tagged single
+                # struct) and this arm has no such field: drop arm.
+                if fre.kind == K_STRUCT and farm2.kind == K_STRUCT:
+                    var drop_arm2 = False
+                    var env_self2 = lookup(name.copy(), env_f.copy())
+                    for fnm2 in fre.names:
+                        if fnm2 in farm2.vals:
+                            continue
+                        var fv2 = fre.vals[fnm2].copy()
+                        if fv2.kind == K_DISJ and (
+                            to_cue(fv2.copy()) == to_cue(p.copy())
+                            or (
+                                env_self2.kind == K_DISJ
+                                and to_cue(fv2.copy())
+                                == to_cue(env_self2.copy())
+                            )
+                        ):
+                            drop_arm2 = True
+                            break
+                        if (
+                            fv2.kind == K_STRUCT
+                            and "__single_disjunct__" in fv2.validators
+                        ):
+                            var fcue3 = to_cue(fv2.copy())
+                            if fcue3 == to_cue(p.copy()):
+                                drop_arm2 = True
+                                break
+                            if p.kind == K_DISJ:
+                                for arm_s3 in p.items:
+                                    if to_cue(arm_s3.copy()) == fcue3:
+                                        drop_arm2 = True
+                                        break
+                            if drop_arm2:
+                                break
+                    if drop_arm2:
+                        continue
                 var fu2 = unify(fre.copy(), farm2.copy())
                 if fu2.kind == K_BOTTOM:
                     continue
@@ -517,7 +555,10 @@ def _field_unify(
                     fchanged = True
             if fchanged and len(fsurv) > 0:
                 if len(fsurv) == 1:
-                    return fsurv[0].copy()
+                    var fsingle = fsurv[0].copy()
+                    if fsingle.kind == K_STRUCT and "__single_disjunct__" not in fsingle.validators:
+                        fsingle.validators.append("__single_disjunct__")
+                    return fsingle.copy()
                 return v_disj(fsurv.copy(), -1)
     var fu = unify(p.copy(), v.copy())
     # Stale guard arc: the previous iteration recorded a tagged
@@ -5709,7 +5750,31 @@ def _refresh_duplicate_field_defs(mut st: Value, fields: List[Field], env: Env) 
                 self_sc[name.copy()] = acc.copy()
                 env_p = _env_with(env_p, self_sc.copy())
             var nv = eval_expr(f2.value.copy(), env_p.copy())
-            acc = unify(acc.copy(), nv.copy())
+            var acc_u = unify(acc.copy(), nv.copy())
+            # Re-unifying a completed disjunction with its own
+            # conjuncts cross-multiplies arms (edge selfref: arms
+            # eliminated by pattern conflicts resurrect merged).
+            # Keep acc when it has no temporal bottoms to resolve
+            # and the refresh would only grow the arm count.
+            if (
+                acc.kind == K_DISJ
+                and acc_u.kind == K_DISJ
+                and len(acc_u.items) > len(acc.items)
+                and _temporal_bottom_count(acc.copy()) == 0
+            ):
+                pass
+            elif (
+                acc_u.kind == K_BOTTOM
+                and acc.kind != K_BOTTOM
+                and acc.kind == K_STRUCT
+                and _temporal_bottom_count(acc.copy()) == 0
+            ):
+                # Seeded re-eval bottomed a clean struct (seed binds
+                # the field name to acc itself, not the disjunction
+                # it came from): keep the evaluated value.
+                pass
+            else:
+                acc = acc_u.copy()
         st.vals[name] = acc.copy()
 
 

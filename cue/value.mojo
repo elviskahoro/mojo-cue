@@ -1537,6 +1537,14 @@ def _contains_hard_bottom(v0: Value) raises -> Bool:
     return False
 
 
+def _hard_bottom_err(st: Value) raises -> String:
+    for nm in st.names:
+        var fv = st.vals[nm].copy()
+        if fv.kind == K_BOTTOM and not _is_temporal_bottom(fv.copy()):
+            return fv.err.copy()
+    return String("")
+
+
 def apply_patterns(mut st: Value) raises -> Bool:
     # Unify each field with every matching pattern constraint.
     # Returns False (struct replaced by bottom content) on conflict:
@@ -1771,6 +1779,8 @@ def _deep_propagated(var v: Value, deep: Bool, groups: List[Int]) -> Value:
 
 def _unify_structs(a: Value, b: Value, partial: Bool = False) raises -> Value:
     var out = v_struct()
+    if "__single_disjunct__" in a.validators or "__single_disjunct__" in b.validators:
+        out.validators.append("__single_disjunct__")
     out.closed = a.closed or b.closed
     out.deep_closed = a.deep_closed or b.deep_closed
     out.open_tail = a.open_tail or b.open_tail
@@ -3122,7 +3132,64 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
         var both_def_idx = List[Int]()
         for i in range(len(ao)):
             for j in range(len(bo)):
-                var u = unify(ao[i].copy(), bo[j].copy())
+                # Self-reference cycle (edge selfref): a field of one
+                # arm is the enclosing disjunction itself while the
+                # other arm has no such field: Go eliminates the pair.
+                var selfref_drop = False
+                if ao[i].kind == K_STRUCT and bo[j].kind == K_STRUCT:
+                    if a.kind == K_DISJ:
+                        for fnm_s in bo[j].names:
+                            if fnm_s in ao[i].vals:
+                                continue
+                            var fv_s = bo[j].vals[fnm_s].copy()
+                            if fv_s.kind == K_DISJ and len(fv_s.items) == len(a.items) and to_cue(
+                                fv_s.copy()
+                            ) == to_cue(a.copy()):
+                                selfref_drop = True
+                                break
+                            if (
+                                fv_s.kind == K_STRUCT
+                                and "__single_disjunct__" in fv_s.validators
+                            ):
+                                var fcue = to_cue(fv_s.copy())
+                                if fcue == to_cue(a.copy()):
+                                    selfref_drop = True
+                                    break
+                                for arm_s in a.items:
+                                    if to_cue(arm_s.copy()) == fcue:
+                                        selfref_drop = True
+                                        break
+                                if selfref_drop:
+                                    break
+                    if not selfref_drop and b.kind == K_DISJ:
+                        for fnm_s2 in ao[i].names:
+                            if fnm_s2 in bo[j].vals:
+                                continue
+                            var fv_s2 = ao[i].vals[fnm_s2].copy()
+                            if fv_s2.kind == K_DISJ and len(fv_s2.items) == len(b.items) and to_cue(
+                                fv_s2.copy()
+                            ) == to_cue(b.copy()):
+                                selfref_drop = True
+                                break
+                            if (
+                                fv_s2.kind == K_STRUCT
+                                and "__single_disjunct__" in fv_s2.validators
+                            ):
+                                var fcue2 = to_cue(fv_s2.copy())
+                                if fcue2 == to_cue(b.copy()):
+                                    selfref_drop = True
+                                    break
+                                for arm_s2 in b.items:
+                                    if to_cue(arm_s2.copy()) == fcue2:
+                                        selfref_drop = True
+                                        break
+                                if selfref_drop:
+                                    break
+                var u = (
+                    v_bottom("self-reference cycle")
+                    if selfref_drop
+                    else unify(ao[i].copy(), bo[j].copy())
+                )
                 if u.kind == K_BOTTOM and u.err.byte_length() > 0:
                     var seen = False
                     var dest3 = pair_errs.copy()
@@ -3393,9 +3460,14 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
                     ):
                         return results[def_idx].copy()
         if len(results) == 1 and def_idx < 0:
-            return results[0].copy()
+            var single0 = results[0].copy()
+            if (a.kind == K_DISJ or b.kind == K_DISJ) and single0.kind == K_STRUCT:
+                single0.validators.append("__single_disjunct__")
+            return single0.copy()
         if len(results) == 1:
             var single = results.copy()
+            if (a.kind == K_DISJ or b.kind == K_DISJ) and single[0].kind == K_STRUCT:
+                single[0].validators.append("__single_disjunct__")
             return single[0].copy()
         var rd2 = v_disj(results, def_idx)
         for tv in a.validators:
