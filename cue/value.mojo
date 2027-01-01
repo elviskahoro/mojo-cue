@@ -1828,6 +1828,42 @@ def _unify_structs(a: Value, b: Value, partial: Bool = False) raises -> Value:
         if eu2.kind == K_BOTTOM:
             return eu2.copy()
         emb = eu2.copy()
+    # Go: a scalar embed on a fieldless conjunct conflicts with
+    # fields on the other conjunct (mismatched types), even for
+    # hidden/definition fields; scalar+fields only coexist within
+    # a single struct literal.
+    if (
+        len(a.embed_vals) + len(b.embed_vals) > 0
+        and emb.kind != K_STRUCT
+        and emb.kind != K_LIST
+        and emb.kind != K_DISJ
+        and emb.kind != K_TOP
+        and emb.kind != K_BOTTOM
+    ):
+        var a_scal = len(a.names) == 0 and len(a.embed_vals) > 0
+        var b_scal = len(b.names) == 0 and len(b.embed_vals) > 0
+        var a_fields = len(a.names) + len(a.pat_labels) > 0
+        var b_fields = len(b.names) + len(b.pat_labels) > 0
+        if a_scal and b_fields:
+            return v_bottom(
+                "conflicting values "
+                + describe(emb.copy())
+                + " and "
+                + describe(b.copy())
+                + " (mismatched types "
+                + _base_type_name(describe(emb.copy()))
+                + " and struct)"
+            )
+        if b_scal and a_fields:
+            return v_bottom(
+                "conflicting values "
+                + describe(a.copy())
+                + " and "
+                + describe(emb.copy())
+                + " (mismatched types struct and "
+                + _base_type_name(describe(emb.copy()))
+                + ")"
+            )
     if len(a.embed_vals) + len(b.embed_vals) > 0:
         out.embed_vals.append(emb.copy())
     var defer_disj_embeds = emb.kind == K_DISJ and not partial
@@ -2851,7 +2887,6 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
         a.kind == K_STRUCT
         and len(a.names) == 0
         and len(a.embed_vals) == 1
-        and len(a.embed_exprs) == 0
         and b.kind != K_STRUCT
     ):
         var eu3 = unify(a.embed_vals[0].copy(), b.copy())
@@ -2862,7 +2897,6 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
         b.kind == K_STRUCT
         and len(b.names) == 0
         and len(b.embed_vals) == 1
-        and len(b.embed_exprs) == 0
         and a.kind != K_STRUCT
     ):
         var eu4 = unify(b.embed_vals[0].copy(), a.copy())

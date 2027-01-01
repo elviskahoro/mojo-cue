@@ -436,6 +436,27 @@ def _reunify_deferred_fields(
     return fixed.copy()
 
 
+def _expr_direct_field_ref(e0: Expr, name: String) -> Bool:
+    var stack = List[Expr]()
+    stack.append(e0.copy())
+    while len(stack) > 0:
+        var e = stack[len(stack) - 1].copy()
+        _ = stack.pop()
+        if e.kind == E_STRUCT:
+            for f in e.fields:
+                if f.value.kind == E_IDENT and f.value.sval == name:
+                    return True
+                stack.append(f.value.copy())
+        else:
+            for c in e.children:
+                stack.append(c.copy())
+            for c in e.args:
+                stack.append(c.copy())
+            for c in e.elems:
+                stack.append(c.copy())
+    return False
+
+
 def _field_unify(
     st: Value, name: String, prev: Value, val: Value, env: Env
 ) raises -> Value:
@@ -475,6 +496,70 @@ def _field_unify(
         var fab2 = _fabricate_bottom_field_struct(p.err.copy())
         if fab2.kind == K_STRUCT:
             return unify(fab2.copy(), v.copy())
+    # Disjunction x disjunction with a self-referential arm
+    # (edge embedScalar: D: {a:1}|int & {a:D}|int): re-evaluate the
+    # self-referencing arm's source per pair with the field bound
+    # to the other disjunction, so D resolves per Go's vertex
+    # distribution instead of a stale snapshot.
+    if p.kind == K_DISJ and v.kind == K_DISJ and p.default_idx < 0 and v.default_idx < 0:
+        var self_ref = False
+        for varm0 in v.items:
+            for src0 in varm0.src_exprs:
+                if _expr_direct_field_ref(src0.expr(), name):
+                    self_ref = True
+                    break
+            if self_ref:
+                break
+        if self_ref:
+            var surv2 = List[Value]()
+            var changed2 = False
+            var sc_self = Dict[String, Value]()
+            sc_self[name.copy()] = p.copy()
+            for parm in p.items:
+                for varm in v.items:
+                    var cur_v = varm.copy()
+                    if len(varm.src_exprs) > 0:
+                        var mentions = _expr_direct_field_ref(
+                            varm.src_exprs[0].expr(), name
+                        )
+                        if mentions:
+                            var hint2 = unify(parm.copy(), varm.copy())
+                            var _ev2 = env_f.copy()
+                            var _sc2 = sc_self.copy()
+                            var env_self = _env_with(_ev2, _sc2)
+                            var fre2 = _reeval_src_with_prev(
+                                varm.src_exprs[0].expr(),
+                                varm.copy(),
+                                env_self.copy(),
+                                hint2.copy(),
+                                String(""),
+                            )
+                            if fre2.kind != K_BOTTOM:
+                                if to_cue(fre2.copy()) != to_cue(varm.copy()):
+                                    changed2 = True
+                                cur_v = fre2.copy()
+                    var u2 = unify(parm.copy(), cur_v.copy())
+                    if u2.kind != K_BOTTOM:
+                        surv2.append(u2.copy())
+            # Only win over the plain cross product when the
+            # re-specialization actually eliminates arms (pattern
+            # application already eliminates correctly via cross;
+            # embedScalar's cross collapses to a garbled struct).
+            if changed2 and len(surv2) > 0:
+                var fu0 = unify(p.copy(), v.copy())
+                if fu0.kind == K_DISJ and len(fu0.items) < len(surv2):
+                    changed2 = False
+                elif fu0.kind == K_DISJ and to_cue(
+                    v_disj(surv2.copy(), -1)
+                ) == to_cue(fu0.copy()):
+                    changed2 = False
+            if changed2 and len(surv2) > 0:
+                if len(surv2) == 1:
+                    var fsingle2 = surv2[0].copy()
+                    if fsingle2.kind == K_STRUCT and "__single_disjunct__" not in fsingle2.validators:
+                        fsingle2.validators.append("__single_disjunct__")
+                    return fsingle2.copy()
+                return v_disj(surv2.copy(), -1)
     # Per-disjunct conjunct re-specialization (edge ok1): when a
     # struct conjunct meets a disjunction at a field, Go evaluates
     # the conjunct source inside each disjunct vertex; arms whose
@@ -5837,7 +5922,9 @@ def _refresh_duplicate_field_defs(mut st: Value, fields: List[Field], ref env: E
             var _evp3 = env_p.copy()
             env_p = _env_with(_evp3, _dsc)
             var nv = eval_expr(f2.value.copy(), env_p.copy())
-            var acc_u = unify(acc.copy(), nv.copy())
+            var acc_u = _field_unify(
+                st.copy(), name.copy(), acc.copy(), nv.copy(), env_p.copy()
+            )
             # Re-unifying a completed disjunction with its own
             # conjuncts cross-multiplies arms (edge selfref: arms
             # eliminated by pattern conflicts resurrect merged).

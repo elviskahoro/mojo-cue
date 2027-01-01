@@ -5,7 +5,6 @@ cycle/023_reentrance.txtar
 cycle/chain.txtar
 cycle/constraints.txtar
 cycle/issue502.txtar
-disjunctions/edge.txtar
 disjunctions/issue2209.txtar
 eval/bulk.txtar
 eval/closedness_old.txtar
