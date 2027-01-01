@@ -6561,6 +6561,7 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
     var lets = Dict[String, Value]()
     var prev_nodes = 0
     var prev_depth = 0
+    var growth_streak = 0
     # Consume a "__cue_prev__" scope entry (seeded by _apply_field with
     # this struct's value from earlier conjuncts): merged UNDER the
     # fresh scope each iteration (scope-only; result built fresh).
@@ -7073,8 +7074,16 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
             elif iter_no >= 2:
                 var depth_now = _struct_depth_go(next_st, 0, 8)
                 if depth_now > 8 and depth_now > prev_depth:
-                    blown = True
-                    break
+                    # Lagged snapshot fill grows depth once then
+                    # stabilizes (convergence); structural cycles
+                    # grow every iteration. Require two consecutive
+                    # growth checks beyond the cap.
+                    growth_streak += 1
+                    if growth_streak >= 2:
+                        blown = True
+                        break
+                else:
+                    growth_streak = 0
                 prev_depth = depth_now
         if blown:
             st = next_st.copy()
