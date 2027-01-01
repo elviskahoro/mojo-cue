@@ -1445,6 +1445,7 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
     if e.kind == E_STRUCT:
         var srcid_sc = Dict[String, Value]()
         srcid_sc["__cue_srcid__"] = v_string(_expr_identity(e.copy()))
+        var own_srcid = _expr_identity(e.copy())
         var sv9 = _collapse_error_struct(
             eval_struct(e.fields.copy(), _env_with(env_e, srcid_sc.copy()))
         )
@@ -1456,17 +1457,20 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
             # case: attaching src everywhere makes every Value.copy
             # deep-copy literal trees (the dominant perf tax).
             var have_own = False
+            var foreign_src = False
             if len(sv9.src_exprs) > 0:
                 have_own = (
-                    _expr_identity(sv9.src_exprs[0].copy())
-                    == _expr_identity(e.copy())
+                    _expr_identity(sv9.src_exprs[0].copy()) == own_srcid
                 )
-            if not have_own:
+                foreign_src = not have_own
+            if foreign_src:
                 var own_src = List[Expr]()
                 own_src.append(e.copy())
                 for se9 in sv9.src_exprs:
                     own_src.append(se9.copy())
                 sv9.src_exprs = own_src.copy()
+            elif not have_own and _expr_needs_src(e.copy()):
+                sv9.src_exprs.append(e.copy())
         return sv9.copy()
     if e.kind == E_DEFAULT:
         var v = eval_expr(e.children[0].copy(), env_e.copy())
@@ -5116,6 +5120,45 @@ def _stamp_embed_group(mut v: Value, gid: Int, depth: Int) raises:
             var iv9 = v.items[i9].copy()
             _stamp_embed_group(iv9, gid, depth + 1)
             v.items[i9] = iv9.copy()
+
+
+def _expr_needs_src_rec(ref e: Expr) -> Bool:
+    if e.kind == E_IDENT:
+        return e.sval != "_" and not _is_kind_name(e.sval.copy())
+    if e.kind == E_SELECT or e.kind == E_INDEX or e.kind == E_CALL:
+        return True
+    if e.kind == E_COMP or e.kind == E_ALIAS:
+        return True
+    if e.kind == E_STRUCT:
+        for f in e.fields:
+            if f.kind == F_IF or f.kind == F_FOR:
+                return True
+            if _expr_needs_src_rec(f.label_expr):
+                return True
+            if _expr_needs_src_rec(f.value):
+                return True
+            if _expr_needs_src_rec(f.cond):
+                return True
+        return False
+    for c in e.children:
+        if _expr_needs_src_rec(c):
+            return True
+    for c in e.args:
+        if _expr_needs_src_rec(c):
+            return True
+    for c in e.elems:
+        if _expr_needs_src_rec(c):
+            return True
+    return False
+
+
+def _expr_needs_src(e0: Expr) -> Bool:
+    # True when re-evaluating this literal in a different scope can
+    # produce a different value (references, guards, comprehensions,
+    # dynamic labels). Plain data literals are scope-invariant:
+    # carrying their source makes every Value.copy deep-copy the
+    # tree (the dominant perf tax in fixpoint iteration).
+    return _expr_needs_src_rec(e0.copy())
 
 
 def _expr_identity(e0: Expr) -> String:
