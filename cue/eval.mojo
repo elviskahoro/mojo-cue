@@ -4530,6 +4530,22 @@ def _pv_has_pat2(v: Value) raises -> Bool:
     return False
 
 
+def _has_undefined_field(v: Value, depth: Int) raises -> Bool:
+    if depth > 12:
+        return False
+    if v.kind == K_BOTTOM:
+        return "undefined field:" in v.err
+    if v.kind == K_STRUCT:
+        for nm9 in v.names:
+            if _has_undefined_field(v.vals[nm9].copy(), depth + 1):
+                return True
+    elif v.kind == K_LIST or v.kind == K_DISJ:
+        for it9 in v.items:
+            if _has_undefined_field(it9.copy(), depth + 1):
+                return True
+    return False
+
+
 def _apply_patterns_eval(
     mut st: Value, env: Env, skip_nested: Bool = False, include_plain: Bool = False
 ) raises:
@@ -4573,6 +4589,36 @@ def _apply_patterns_eval(
             var u = unify(st.vals[nm].copy(), pv.copy())
             if u.kind == K_STRUCT and len(pv.src_exprs) > 0:
                 u.src_exprs = pv.src_exprs.copy()
+            # Pattern conjuncts are evaluated inside the target
+            # vertex: self-references through the pattern's own
+            # fields (conf.one under a root [string] pattern) must
+            # see the unified target value, not the pattern's fresh
+            # literal scope (issue3857 t2). Re-evaluate the pattern
+            # source seeded with the unified result when it still
+            # carries bottoms.
+            if (
+                u.kind == K_STRUCT
+                and _bottom_field_count(u.copy()) > 0
+                and _has_undefined_field(u.copy(), 0)
+            ):
+                var ufp = _fingerprint(u.copy())
+                var patre_done = "__patre:" + ufp
+                if patre_done not in st.vals[nm].validators:
+                    var pv2 = _reeval_src_with_prev(
+                        pexpr.copy(), pv.copy(), env2.copy(), u.copy(), String("")
+                    )
+                    if pv2.kind == K_STRUCT:
+                        var u2 = unify(u.copy(), pv2.copy())
+                        if (
+                            u2.kind == K_STRUCT
+                            and _bottom_field_count(u2.copy())
+                            < _bottom_field_count(u.copy())
+                        ):
+                            u = u2.copy()
+                            if len(pv.src_exprs) > 0:
+                                u.src_exprs = pv.src_exprs.copy()
+                    if patre_done not in u.validators:
+                        u.validators.append(patre_done.copy())
             st.vals[nm] = u.copy()
 
 
