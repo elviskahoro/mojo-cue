@@ -58,6 +58,7 @@ struct Value(Copyable, Movable):
     var src_exprs: List[Expr]  # struct-literal exprs producing this value
     var gated_srcs: List[Expr]  # both-sides sources from struct unify; gated re-eval only
     var embed_groups: List[Int]  # embed evidence group IDs (deep-close evidence)
+    var shadow_def: Bool  # provenance: arm flattened from a marked nested disjunction
 
     def __init__(out self, kind: Int):
         self.kind = kind
@@ -94,6 +95,7 @@ struct Value(Copyable, Movable):
         self.src_exprs = List[Expr]()
         self.gated_srcs = List[Expr]()
         self.embed_groups = List[Int]()
+        self.shadow_def = False
 
     # --- cue-py Value API mirror ---
     def unify(self, other: Value) raises -> Value:
@@ -3070,6 +3072,49 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
         var def_idx = -1
         var def_a = -1
         var def_b = -1
+        # Go default modes per arm (adt/disjunct.go): 0=maybe (operand
+        # has no defaults), 1=is (arm is its operand's default),
+        # 2=not (operand has defaults, arm unmarked). A shadow arm
+        # (flattened from a marked nested disjunction) counts as is
+        # only on the right operand (dn in Go's crossProduct).
+        var has_def_a = False
+        if a.kind == K_DISJ:
+            has_def_a = a.default_idx >= 0
+            if not has_def_a:
+                for alt_pre in a.items:
+                    if alt_pre.is_default:
+                        has_def_a = True
+                        break
+        var has_def_b = False
+        if b.kind == K_DISJ:
+            has_def_b = b.default_idx >= 0
+            if not has_def_b:
+                for alt_pre2 in b.items:
+                    if alt_pre2.is_default:
+                        has_def_b = True
+                        break
+        var a_modes = List[Int]()
+        for mi in range(len(ao)):
+            if a.kind != K_DISJ:
+                a_modes.append(1 if ao[mi].is_default else 0)
+            elif not has_def_a:
+                a_modes.append(0)
+            elif a.default_idx == ao_idx[mi] or ao[mi].is_default:
+                a_modes.append(1)
+            else:
+                a_modes.append(2)
+        var b_modes = List[Int]()
+        for mj in range(len(bo)):
+            if b.kind != K_DISJ:
+                b_modes.append(1 if bo[mj].is_default else 0)
+            elif not has_def_b:
+                b_modes.append(0)
+            elif b.default_idx == bo_idx[mj] or bo[mj].is_default or bo[mj].shadow_def:
+                b_modes.append(1)
+            else:
+                b_modes.append(2)
+        var pair_modes_a = List[Int]()
+        var pair_modes_b = List[Int]()
         var hard_flags = List[Bool]()
         var a_surv = False
         var b_surv = False
@@ -3120,11 +3165,8 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
                         if uc not in both_def_cues:
                             both_def_cues.append(uc.copy())
                             both_def_idx.append(len(results))
-                    # Go: the conjunction's default arm is the
-                    # default of BOTH sides; one-sided defaults do
-                    # not mark the result arm (disjunctions/embed
-                    # defaultsMulti #def: only {}&{}&{} is default).
-                    u.is_default = a_def_alt and b_def_alt
+                    pair_modes_a.append(a_modes[i])
+                    pair_modes_b.append(b_modes[j])
                     if u.kind == K_STRUCT:
                         for se_a in ao[i].src_exprs:
                             if len(u.src_exprs) < 4:
@@ -3134,6 +3176,19 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
                                 u.src_exprs.append(se_b.copy())
                     results.append(u.copy())
                     hard_flags.append(_contains_permanent_bottom(u.copy()))
+        # Go combineDefault2: a side whose defaults all died in the
+        # cross product drops to maybe; result mode is the max.
+        var left_drops = True
+        var right_drops = True
+        for pi2 in range(len(results)):
+            if pair_modes_a[pi2] == 1:
+                left_drops = False
+            if pair_modes_b[pi2] == 1:
+                right_drops = False
+        for pi3 in range(len(results)):
+            var ma2 = 0 if left_drops else pair_modes_a[pi3]
+            var mb2 = 0 if right_drops else pair_modes_b[pi3]
+            results[pi3].is_default = (ma2 if ma2 > mb2 else mb2) == 1
         var any_hard = False
         var any_clean = False
         for hf in hard_flags:

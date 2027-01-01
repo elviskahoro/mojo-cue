@@ -1843,12 +1843,28 @@ def _materialize_disj_deferred_errors(
     return out.copy()
 
 
-def _merge_disj(lhs: Value, rhs: Value, env: Env) raises -> Value:
+def _is_nested_marked_disj(e0: Expr) -> Bool:
+    # Operand is `*(<disjunction expr>)`: a syntactically nested
+    # marked disjunction, whose arms keep shadow-default provenance
+    # when flattened (Go: the inner disjunction distributes as dn).
+    if e0.kind != E_DEFAULT or len(e0.children) == 0:
+        return False
+    var inner = e0.children[0].copy()
+    return inner.kind == E_BINARY and inner.sval == "|"
+
+
+def _merge_disj(lhs: Value, rhs: Value, env: Env, lhs_nested: Bool = False, rhs_nested: Bool = False) raises -> Value:
     var opts = List[Value]()
     for v in _disj_alternatives(lhs):
-        opts.append(v.copy())
+        var vc = v.copy()
+        if lhs.kind == K_DISJ and lhs.is_default and lhs_nested:
+            vc.shadow_def = True
+        opts.append(vc.copy())
     for v in _disj_alternatives(rhs):
-        opts.append(v.copy())
+        var vc2 = v.copy()
+        if rhs.kind == K_DISJ and rhs.is_default and rhs_nested:
+            vc2.shadow_def = True
+        opts.append(vc2.copy())
     # Drop plain error disjuncts when a non-error alternative remains
     # (Go eliminates them); error() user errors are kept so a later
     # unification failure can report them.
@@ -2645,7 +2661,9 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
     var l = eval_expr(e.children[0].copy(), env.copy())
     var r = eval_expr(e.children[1].copy(), env.copy())
     if op == "|":
-        return _merge_disj(l, r, env.copy())
+        var ln = _is_nested_marked_disj(e.children[0].copy())
+        var rn = _is_nested_marked_disj(e.children[1].copy())
+        return _merge_disj(l, r, env.copy(), ln, rn)
     l = collapse_scalar_embed(_scalar_of_env(l.copy(), env.copy()))
     r = collapse_scalar_embed(_scalar_of_env(r.copy(), env.copy()))
     if l.kind == K_DISJ and l.default_idx < 0:
