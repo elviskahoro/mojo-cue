@@ -5006,23 +5006,20 @@ def _apply_field(mut st: Value, f: Field, ref env: Env) raises -> Bool:
                 si_seed -= 1
             if pv_seed.kind == K_STRUCT:
                 var _pss = _prev_seed_scope(pv_seed.copy(), fname.copy())
-                var _e3 = env3.copy()
-                env3 = _env_with(_e3, _pss)
+                env3.append(_pss^)
         if fname in st.vals:
             var sc_prev = Dict[String, Value]()
             sc_prev[fname.copy()] = st.vals[fname].copy()
-            var _evo = env.copy()
-            env3 = _env_with(_evo, sc_prev)
+            env3.append(sc_prev^)
             if st.vals[fname].kind == K_STRUCT:
                 var _pss2 = _prev_seed_scope(st.vals[fname].copy(), fname.copy())
-                var _e3b = env3.copy()
-                env3 = _env_with(_e3b, _pss2)
-        var env_eval = env3.copy()
+                env3.append(_pss2^)
         if fname.byte_length() > 0:
-            env_eval = _env_cycle_frame(
-                env3.copy(), fname.copy(), _cycle_rf(env3.copy())
-            )
-        var val = eval_expr(f.value.copy(), env_eval.copy())
+            var frame_layer = Dict[String, Value]()
+            frame_layer["__cue_rf__"] = v_string(fname.copy())
+            frame_layer["__cue_rp__"] = v_string(_cycle_rf(env3))
+            env3.append(frame_layer^)
+        var val = eval_expr(f.value.copy(), env3)
         if (
             fname.byte_length() > 0
             and String(fname[byte=0:1]) == "#"
@@ -5036,7 +5033,9 @@ def _apply_field(mut st: Value, f: Field, ref env: Env) raises -> Bool:
             for egf in st.embed_groups:
                 if egf not in val.embed_groups:
                     val.embed_groups.append(egf)
-        var changed = _set_field(st, fname.copy(), val.copy(), env3.copy())
+        if fname.byte_length() > 0:
+            _ = env3.pop()
+        var changed = _set_field(st, fname.copy(), val.copy(), env3)
         if not f.optional and not f.required and fname not in st.present_fields:
             st.present_fields.append(fname.copy())
         if fname.byte_length() > 0 and String(fname[byte=0:1]) == "#":
