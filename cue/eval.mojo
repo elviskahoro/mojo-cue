@@ -1473,12 +1473,11 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
             return v_bottom(
                 _expr_text(e.copy()) + " undefined as top is incomplete (type _)"
             )
-        if (
-            base.kind == K_DISJ
-            and base.default_idx >= 0
-            and base.default_idx < len(base.items)
-        ):
-            base = base.items[base.default_idx].copy()
+        # No default-arm pre-pick: _select distributes over the
+        # disjuncts and tags the result unresolved; finalization
+        # resolves it only when the source disjunction resolves
+        # (edge err3: select from outside an unresolved disjunction
+        # is an incomplete error, not the default arm).
         var root_e = e.children[0].copy()
         while (root_e.kind == E_SELECT or root_e.kind == E_INDEX) and len(
             root_e.children
@@ -3112,6 +3111,16 @@ def _select(base: Value, name: String, via_literal: Bool = False) raises -> Valu
         for alt in base.items:
             sels.append(_select(alt.copy(), name.copy(), via_literal))
             alt_texts.append(_describe_compact(alt.copy()))
+        # Every disjunct selects the same value: decided regardless
+        # of which arm survives (edge err1/maybe1: c.e is 2 in both
+        # arms, so x: c.e is concrete and disambiguates c).
+        var all_same = len(sels) > 0
+        for si9 in range(1, len(sels)):
+            if to_cue(sels[si9].copy()) != to_cue(sels[0].copy()):
+                all_same = False
+                break
+        if all_same:
+            return sels[0].copy()
         var rd = v_disj(sels.copy(), -1)
         rd.validators.append("__undsel__:" + _join(alt_texts.copy(), " | "))
         return rd.copy()
@@ -5217,6 +5226,19 @@ def _resolve_inner(
                 out.vals[nm] = v_bottom("structural cycle detected")
                 continue
             if out.vals[nm].kind == K_DISJ:
+                # Duplicate arms collapse (div over a select that
+                # distributes to the same value in every arm).
+                var dup_only = len(out.vals[nm].items) > 1
+                for di9 in range(1, len(out.vals[nm].items)):
+                    if to_cue(
+                        out.vals[nm].items[di9].copy()
+                    ) != to_cue(out.vals[nm].items[0].copy()):
+                        dup_only = False
+                        break
+                if dup_only:
+                    var dup_first = out.vals[nm].items[0].copy()
+                    out.vals[nm] = dup_first.copy()
+                    continue
                 var undsel_alts = String("")
                 for tag5 in out.vals[nm].validators:
                     if tag5.byte_length() >= 11 and String(tag5[byte=0:11]) == "__undsel__:":
