@@ -3597,7 +3597,7 @@ def _eval_exists(
             step_ints.insert(0, -1)
             cur_e = cur_e.children[0].copy()
         else:
-            var idxv = eval_expr(cur_e.children[1].copy(), env.copy())
+            var idxv = eval_expr(cur_e.children[1].copy(), env)
             if idxv.kind == K_INT:
                 step_names.insert(0, String(""))
                 step_is_idx.insert(0, True)
@@ -3622,7 +3622,7 @@ def _eval_exists(
             i2 -= 1
         if found_scope < 0:
             return v_bottom("undefined identifier: " + nm0.copy())
-        var sc = env[found_scope].copy()
+        var ref sc = env[found_scope]
         if "self" in sc and sc["self"].kind == K_STRUCT:
             var selfv = sc["self"].copy()
             if nm0 in selfv.names or nm0 in selfv.optional or nm0 in selfv.required:
@@ -3636,7 +3636,7 @@ def _eval_exists(
     elif cur_e.kind == E_CALL or cur_e.kind == E_BINARY or cur_e.kind == E_INTERP:
         return v_bottom(err_arg)
     else:
-        cur = eval_expr(cur_e.copy(), env.copy())
+        cur = eval_expr(cur_e.copy(), env)
         if cur.kind == K_BOTTOM:
             return cur.copy()
         if len(step_names) == 0:
@@ -4225,7 +4225,7 @@ def _eval_call(e: Expr, env: Env) raises -> Value:
     if name == "exists":
         if len(e.args) != 1:
             return v_bottom("exists expects 1 argument")
-        return _eval_exists(e.args[0].copy(), env.copy())
+        return _eval_exists(e.args[0].copy(), env)
     if name == "countN":
         if len(e.args) != 2:
             return v_bottom("countN expects 2 arguments")
@@ -4258,10 +4258,10 @@ def _eval_call(e: Expr, env: Env) raises -> Value:
     if name == "existsN":
         if len(e.args) < 1:
             return v_bottom("existsN expects at least 1 argument")
-        var boundv3 = eval_expr(e.args[0].copy(), env.copy())
+        var boundv3 = eval_expr(e.args[0].copy(), env)
         var cnt3 = 0
         for ri3 in range(1, len(e.args)):
-            var rv3 = _eval_exists(e.args[ri3].copy(), env.copy(), "existsN")
+            var rv3 = _eval_exists(e.args[ri3].copy(), env, "existsN")
             if rv3.kind == K_BOTTOM:
                 return rv3.copy()
             if rv3.kind == K_BOOL and rv3.b:
