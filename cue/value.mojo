@@ -1576,7 +1576,7 @@ def apply_patterns(mut st: Value) raises -> Bool:
                     ok = False
                 else:
                     if u.kind == K_STRUCT and len(cpval.src_exprs) > 0:
-                        u.src_exprs = cpval.src_exprs.copy()
+                        u.src_exprs.append(cpval.src_exprs[0].copy())
                     st.vals[name] = u.copy()
     return ok
 
@@ -2086,9 +2086,9 @@ def _unify_structs(a: Value, b: Value, partial: Bool = False) raises -> Value:
     # src_exprs breaks the ident re-eval path (issue436, closeall),
     # which blindly re-evaluates src_exprs[0].
     if len(a.src_exprs) > 0 and len(b.src_exprs) == 0:
-        out.src_exprs = a.src_exprs.copy()
+        out.src_exprs.append(a.src_exprs[0].copy())
     elif len(b.src_exprs) > 0 and len(a.src_exprs) == 0:
-        out.src_exprs = b.src_exprs.copy()
+        out.src_exprs.append(b.src_exprs[0].copy())
     elif len(a.src_exprs) > 0 and len(b.src_exprs) > 0:
         for se_a in a.src_exprs:
             if len(out.gated_srcs) < 4:

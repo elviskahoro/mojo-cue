@@ -1097,11 +1097,18 @@ def _expr_text(e: Expr) -> String:
 
 
 def _env_with(env: Env, scope: Dict[String, Value]) -> Env:
+    # One copy of env, then move scopes (pop/append) instead of
+    # copying each Dict again plus a return copy: each Dict copy
+    # deep-copies every Value incl. src_exprs trees.
+    var src = env.copy()
+    var rev = Env()
+    while len(src) > 0:
+        rev.append(src.pop())
     var out = Env()
-    for s in env:
-        out.append(s.copy())
+    while len(rev) > 0:
+        out.append(rev.pop())
     out.append(scope.copy())
-    return out.copy()
+    return out^
 
 
 def lookup(name: String, env: Env) raises -> Value:
@@ -1466,8 +1473,8 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
             if foreign_src:
                 var own_src = List[Expr]()
                 own_src.append(e.copy())
-                for se9 in sv9.src_exprs:
-                    own_src.append(se9.copy())
+                if len(sv9.src_exprs) > 0:
+                    own_src.append(sv9.src_exprs[0].copy())
                 sv9.src_exprs = own_src.copy()
             elif not have_own and _expr_needs_src(e.copy()):
                 sv9.src_exprs.append(e.copy())
@@ -4619,7 +4626,7 @@ def _apply_patterns_eval(
                 pv.validators.append("__patval__")
             var u = unify(st.vals[nm].copy(), pv.copy())
             if u.kind == K_STRUCT and len(pv.src_exprs) > 0:
-                u.src_exprs = pv.src_exprs.copy()
+                u.src_exprs.append(pv.src_exprs[0].copy())
             # Pattern conjuncts are evaluated inside the target
             # vertex: self-references through the pattern's own
             # fields (conf.one under a root [string] pattern) must
@@ -4647,7 +4654,8 @@ def _apply_patterns_eval(
                         ):
                             u = u2.copy()
                             if len(pv.src_exprs) > 0:
-                                u.src_exprs = pv.src_exprs.copy()
+                                u.src_exprs = List[Expr]()
+                                u.src_exprs.append(pv.src_exprs[0].copy())
                     if patre_done not in u.validators:
                         u.validators.append(patre_done.copy())
             st.vals[nm] = u.copy()
@@ -4675,7 +4683,8 @@ def _copy_struct_fields(mut dest: Value, src: Value):
     dest.pat_exprs = src.pat_exprs.copy()
     dest.pat_a1 = src.pat_a1.copy()
     dest.pat_a2 = src.pat_a2.copy()
-    dest.src_exprs = src.src_exprs.copy()
+    if len(src.src_exprs) > 0:
+        dest.src_exprs.append(src.src_exprs[0].copy())
     dest.gated_srcs = src.gated_srcs.copy()
     dest.embed_groups = src.embed_groups.copy()
 
@@ -7151,7 +7160,9 @@ def _distribute_spread_embed_disjuncts(
                 # the arm literal: arm src_exprs would make
                 # _resolve_inner mistake the arm for an ancestor
                 # snapshot of the survivor (disjunctions/embed).
-                u.src_exprs = base.src_exprs.copy()
+                u.src_exprs = List[Expr]()
+                if len(base.src_exprs) > 0:
+                    u.src_exprs.append(base.src_exprs[0].copy())
                 u.gated_srcs = base.gated_srcs.copy()
             elif top_struct_embed or _struct_has_visible(base.copy()):
                 # Explicit struct embed beside it (forceStruct)
@@ -7162,7 +7173,9 @@ def _distribute_spread_embed_disjuncts(
                     if first_err.byte_length() == 0:
                         first_err = u.err.copy()
                     continue
-                u.src_exprs = base.src_exprs.copy()
+                u.src_exprs = List[Expr]()
+                if len(base.src_exprs) > 0:
+                    u.src_exprs.append(base.src_exprs[0].copy())
                 u.gated_srcs = base.gated_srcs.copy()
             else:
                 # Go: a scalar disjunct embeds as a fieldless
