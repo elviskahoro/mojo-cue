@@ -1452,12 +1452,21 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
             # The literal is this vertex's own source: embed unifies
             # may have seeded src_exprs[0] with an embedded literal,
             # whose re-evaluation loses this block's own conjuncts
-            # (ellipsis open tail, eval/embed).
-            var own_src = List[Expr]()
-            own_src.append(e.copy())
-            for se9 in sv9.src_exprs:
-                own_src.append(se9.copy())
-            sv9.src_exprs = own_src.copy()
+            # (ellipsis open tail, eval/embed). Prepend only in that
+            # case: attaching src everywhere makes every Value.copy
+            # deep-copy literal trees (the dominant perf tax).
+            var have_own = False
+            if len(sv9.src_exprs) > 0:
+                have_own = (
+                    _expr_identity(sv9.src_exprs[0].copy())
+                    == _expr_identity(e.copy())
+                )
+            if not have_own:
+                var own_src = List[Expr]()
+                own_src.append(e.copy())
+                for se9 in sv9.src_exprs:
+                    own_src.append(se9.copy())
+                sv9.src_exprs = own_src.copy()
         return sv9.copy()
     if e.kind == E_DEFAULT:
         var v = eval_expr(e.children[0].copy(), env_e.copy())
