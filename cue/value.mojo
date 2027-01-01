@@ -1613,7 +1613,13 @@ def apply_patterns(mut st: Value) raises -> Bool:
             if pattern_matches(label.copy(), decode_regular_name(name.copy())):
                 var u = unify(st.vals[name].copy(), cpval.copy())
                 if u.kind == K_BOTTOM:
-                    st.vals[name] = v_bottom("field '" + name + "': " + u.err)
+                    if name == "_":
+                        var nb3 = v_bottom(u.err.copy())
+                        for tg3 in u.validators:
+                            nb3.validators.append(tg3.copy())
+                        st.vals[name] = nb3.copy()
+                    else:
+                        st.vals[name] = v_bottom("field '" + name + "': " + u.err)
                     ok = False
                 else:
                     if u.kind == K_STRUCT and len(cpval.src_exprs) > 0:
@@ -1914,7 +1920,17 @@ def _unify_structs(a: Value, b: Value, partial: Bool = False) raises -> Value:
                 ),
             )
             if u.kind == K_BOTTOM:
-                struct_set(out, name, v_bottom("field '" + name + "': " + u.err))
+                if name == "_":
+                    # Vertex-attached guard errors: no pseudo-field
+                    # prefix (Go attaches them to the struct vertex).
+                    var nb3 = v_bottom(u.err.copy())
+                    for tg3 in u.validators:
+                        nb3.validators.append(tg3.copy())
+                    struct_set(out, name, nb3.copy())
+                else:
+                    struct_set(
+                        out, name, v_bottom("field '" + name + "': " + u.err)
+                    )
                 continue
             struct_set(out, name, u)
         else:
@@ -2814,6 +2830,20 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
             return b.copy()
         if _is_conflict_bottom(a.copy()) and is_concrete(b.copy()):
             return b.copy()
+        if (
+            b.kind == K_BOTTOM
+            and "__guard_err__" in a.validators
+            and "__guard_err__" in b.validators
+        ):
+            # Two comprehension-guard errors on one vertex: Go keeps
+            # both (vertex error list), joined at format time.
+            var nb4 = v_bottom(a.err.copy() + "\n" + b.err.copy())
+            for tg4 in a.validators:
+                nb4.validators.append(tg4.copy())
+            for tg5 in b.validators:
+                if tg5 not in nb4.validators:
+                    nb4.validators.append(tg5.copy())
+            return nb4.copy()
         return a.copy()
     if b.kind == K_BOTTOM:
         if _is_temporal_bottom(b.copy()) and a.kind != K_TOP:
@@ -3759,7 +3789,27 @@ def value_errors(v: Value, path: String, depth: Int = 0) raises -> List[String]:
         out.append(path + ": structural cycle detected")
         return out.copy()
     if v.kind == K_BOTTOM:
-        out.append(path + ": " + finalize_pending_err(v.err.copy()))
+        # Multi-error bottoms (merged guard errors) emit one line
+        # per component, all at this path.
+        if v.err.byte_length() == 0:
+            out.append(path + ": ")
+            return out.copy()
+        var rest_e = v.err.copy()
+        while rest_e.byte_length() > 0:
+            var nl = rest_e.find("\n")
+            if nl is None:
+                out.append(path + ": " + finalize_pending_err(rest_e.copy()))
+                rest_e = String("")
+            else:
+                var nli = nl.value()
+                out.append(
+                    path
+                    + ": "
+                    + finalize_pending_err(
+                        String(rest_e[byte=0:nli]).copy()
+                    )
+                )
+                rest_e = String(rest_e[byte = nli + 1 : rest_e.byte_length()])
         return out.copy()
     if v.kind == K_DISJ:
         for opt in v.items:
@@ -3843,7 +3893,36 @@ def value_errors(v: Value, path: String, depth: Int = 0) raises -> List[String]:
 
 
 def validate(v: Value) raises -> List[String]:
-    return value_errors(v.copy(), "")
+    var raw = value_errors(v.copy(), "")
+    if len(raw) <= 1:
+        return raw.copy()
+    # Go formats a vertex's error list as the first error plus
+    # " (and N more errors)"; group consecutive same-path entries.
+    var out = List[String]()
+    var i = 0
+    while i < len(raw):
+        var first = raw[i].copy()
+        var sep = first.find(": ")
+        if sep is None:
+            out.append(first.copy())
+            i += 1
+            continue
+        var pth = String(first[byte=0:sep.value()]).copy()
+        var cnt = 1
+        while i + cnt < len(raw):
+            var nxt = raw[i + cnt].copy()
+            var nsep = nxt.find(": ")
+            if nsep is None:
+                break
+            if String(nxt[byte=0:nsep.value()]) != pth:
+                break
+            cnt += 1
+        if cnt > 1:
+            out.append(first.copy() + " (and " + String(cnt - 1) + " more errors)")
+        else:
+            out.append(first.copy())
+        i += cnt
+    return out.copy()
 
 
 def is_concrete(v: Value) raises -> Bool:
