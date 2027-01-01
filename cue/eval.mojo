@@ -4785,13 +4785,13 @@ def _apply_patterns_eval(
         for nm0 in st.names:
             if pattern_matches(label.copy(), nm0):
                 match_names.append(nm0.copy())
+        var _sc0 = _struct_scope(st.copy(), Dict[String, Value]())
         for nm in match_names:
             var sc = Dict[String, Value]()
             if a1.byte_length() > 0 and a1 != "_":
                 sc[a1] = v_string(nm.copy())
             if a2.byte_length() > 0 and a2 != "_":
                 sc[a2] = st.vals[nm].copy()
-            var _sc0 = _struct_scope(st.copy(), Dict[String, Value]())
             var _evo = env.copy()
             var env2 = _env_with(_evo, _sc0)
             env2 = _env_with(env2, sc)
