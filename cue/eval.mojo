@@ -7060,7 +7060,12 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
             # (settings.controller admits one more #Controller level
             # per pass). Cut early; final result is bottomed at the
             # repeated path by _break_repeated_paths.
-            if iter_no >= 2:
+            if iter_no == 1:
+                # Seed the growth baseline: checking only from iter 2
+                # against an initial 0 misfires on any struct whose
+                # (constant) depth exceeds the cap.
+                prev_depth = _struct_depth_go(next_st, 0, 8)
+            elif iter_no >= 2:
                 var depth_now = _struct_depth_go(next_st, 0, 8)
                 if depth_now > 8 and depth_now > prev_depth:
                     blown = True
