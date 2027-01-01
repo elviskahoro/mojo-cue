@@ -471,6 +471,54 @@ def _field_unify(
         var fab2 = _fabricate_bottom_field_struct(p.err.copy())
         if fab2.kind == K_STRUCT:
             return unify(fab2.copy(), v.copy())
+    # Per-disjunct conjunct re-specialization (edge ok1): when a
+    # struct conjunct meets a disjunction at a field, Go evaluates
+    # the conjunct source inside each disjunct vertex; arms whose
+    # re-specialized conjunct conflicts drop out.
+    var fdisj = v_top()
+    var fother = v_top()
+    if p.kind == K_DISJ and v.kind == K_STRUCT:
+        fdisj = p.copy()
+        fother = v.copy()
+    elif v.kind == K_DISJ and p.kind == K_STRUCT:
+        fdisj = v.copy()
+        fother = p.copy()
+    if (
+        fdisj.kind == K_DISJ
+        and fdisj.default_idx < 0
+        and fother.kind == K_STRUCT
+        and len(fother.src_exprs) > 0
+    ):
+        var f_ok = True
+        for farm in fdisj.items:
+            if farm.is_default or farm.kind != K_STRUCT:
+                f_ok = False
+                break
+        if f_ok:
+            var fsurv = List[Value]()
+            var fchanged = False
+            for farm2 in fdisj.items:
+                var fhint = unify(fother.copy(), farm2.copy())
+                var fhint_use = farm2.copy()
+                if fhint.kind == K_STRUCT:
+                    fhint_use = fhint.copy()
+                var fre = _reeval_src_with_prev(
+                    fother.src_exprs[0].copy(),
+                    fother.copy(),
+                    env_f.copy(),
+                    fhint_use.copy(),
+                    String(""),
+                )
+                var fu2 = unify(fre.copy(), farm2.copy())
+                if fu2.kind == K_BOTTOM:
+                    continue
+                fsurv.append(fu2.copy())
+                if to_cue(fu2.copy()) != to_cue(farm2.copy()):
+                    fchanged = True
+            if fchanged and len(fsurv) > 0:
+                if len(fsurv) == 1:
+                    return fsurv[0].copy()
+                return v_disj(fsurv.copy(), -1)
     var fu = unify(p.copy(), v.copy())
     # Stale guard arc: the previous iteration recorded a tagged
     # guard bottom under "_" while its guard read a sibling that
@@ -2448,6 +2496,49 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
                 if disj_is_lhs:
                     return unify(rebuilt.copy(), r0.copy())
                 return unify(l0.copy(), rebuilt.copy())
+        # Conjunct re-specialization per disjunct: the struct
+        # conjunct's source may reference fields the arm provides
+        # (edge ok1: {d: e} & ({d:1,e:2}|{d:2,e:2})); Go evaluates
+        # the conjunct inside each disjunct vertex, eliminating
+        # conflicting arms.
+        if (
+            disj_side.kind == K_DISJ
+            and disj_side.default_idx < 0
+            and other_side.kind == K_STRUCT
+            and len(other_side.src_exprs) > 0
+        ):
+            var no_def_arm = True
+            var all_struct_arm = True
+            for aarm in disj_side.items:
+                if aarm.is_default:
+                    no_def_arm = False
+                if aarm.kind != K_STRUCT:
+                    all_struct_arm = False
+            if no_def_arm and all_struct_arm:
+                var surv = List[Value]()
+                var changed_arm = False
+                for aarm2 in disj_side.items:
+                    var hint_a = unify(other_side.copy(), aarm2.copy())
+                    var hint_use = aarm2.copy()
+                    if hint_a.kind == K_STRUCT:
+                        hint_use = hint_a.copy()
+                    var re_o = _reeval_src_with_prev(
+                        other_side.src_exprs[0].copy(),
+                        other_side.copy(),
+                        env.copy(),
+                        hint_use.copy(),
+                        String(""),
+                    )
+                    var u_o = unify(re_o.copy(), aarm2.copy())
+                    if u_o.kind == K_BOTTOM:
+                        continue
+                    surv.append(u_o.copy())
+                    if to_cue(u_o.copy()) != to_cue(aarm2.copy()):
+                        changed_arm = True
+                if changed_arm and len(surv) > 0:
+                    if len(surv) == 1:
+                        return surv[0].copy()
+                    return v_disj(surv.copy(), -1)
         # Struct conjuncts whose plain unification leaves bottoms from
         # stale sibling values (res: tpl & {d: y} with s: "a"+d): re-
         # evaluate the struct source seeded with the unified partner.
