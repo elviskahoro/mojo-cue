@@ -1741,21 +1741,29 @@ def _arm_key(v: Value) raises -> String:
     return describe(v.copy())
 
 
-def _embed_evidence_ok(a: Value, b: Value, fv: Value) -> Bool:
+def _embed_evidence_ok(
+    ag: List[Int], bg: List[Int], fg: List[Int]
+) -> Bool:
     # Evidence union over embed groups at this vertex (Go: embedded
     # conjuncts add their IDs to evidence sets; a field with no mark
     # in the merged embed groups lacks evidence against deep closure).
-    if len(a.embed_groups) == 0 and len(b.embed_groups) == 0:
+    if len(ag) == 0 and len(bg) == 0:
         return True
-    for eg in fv.embed_groups:
-        if eg in a.embed_groups or eg in b.embed_groups:
+    for eg in fg:
+        if eg in ag or eg in bg:
             return True
     return False
 
 
-def _deep_propagated(var v: Value, deep: Bool) -> Value:
+def _deep_propagated(var v: Value, deep: Bool, groups: List[Int]) -> Value:
     if deep and v.kind == K_STRUCT:
         v.deep_closed = True
+        # Embed evidence flows down the conjunct subtree: children
+        # of an embed-closed vertex carry its groups (Go: marks are
+        # sticky for conjuncts created from embedded fields).
+        for eg9 in groups:
+            if eg9 not in v.embed_groups:
+                v.embed_groups.append(eg9)
     return v.copy()
 
 
@@ -1817,8 +1825,12 @@ def _unify_structs(a: Value, b: Value, partial: Bool = False) raises -> Value:
             # names/patterns/open tail). Copies only when a flag must
             # be set (unify copies its operands itself).
             var u = unify(
-                _deep_propagated(a.vals[name].copy(), a.deep_closed),
-                _deep_propagated(b.vals[name].copy(), b.deep_closed),
+                _deep_propagated(
+                    a.vals[name].copy(), a.deep_closed, a.embed_groups
+                ),
+                _deep_propagated(
+                    b.vals[name].copy(), b.deep_closed, b.embed_groups
+                ),
             )
             if u.kind == K_BOTTOM:
                 struct_set(out, name, v_bottom("field '" + name + "': " + u.err))
@@ -1832,7 +1844,7 @@ def _unify_structs(a: Value, b: Value, partial: Bool = False) raises -> Value:
                     b.closed
                     or not (b.deep_closed and not b.closed)
                     or not _embed_evidence_ok(
-                        a.copy(), b.copy(), a.vals[name].copy()
+                        a.embed_groups, b.embed_groups, a.vals[name].embed_groups
                     )
                 )
                 and not _closed_allows(b.copy(), name)
@@ -1852,7 +1864,11 @@ def _unify_structs(a: Value, b: Value, partial: Bool = False) raises -> Value:
                     continue
                 return v_bottom(name + ": field not allowed")
             struct_set(
-                out, name, _deep_propagated(a.vals[name].copy(), a.deep_closed)
+                out,
+                name,
+                _deep_propagated(
+                    a.vals[name].copy(), a.deep_closed, a.embed_groups
+                ),
             )
     for name in b.names:
         if not _name_in(a.names, name):
@@ -1863,7 +1879,7 @@ def _unify_structs(a: Value, b: Value, partial: Bool = False) raises -> Value:
                     a.closed
                     or not (a.deep_closed and not a.closed)
                     or not _embed_evidence_ok(
-                        a.copy(), b.copy(), b.vals[name].copy()
+                        a.embed_groups, b.embed_groups, b.vals[name].embed_groups
                     )
                 )
                 and not _closed_allows(a.copy(), name)
@@ -1881,7 +1897,11 @@ def _unify_structs(a: Value, b: Value, partial: Bool = False) raises -> Value:
                     continue
                 return v_bottom(name + ": field not allowed")
             struct_set(
-                out, name, _deep_propagated(b.vals[name].copy(), b.deep_closed)
+                out,
+                name,
+                _deep_propagated(
+                    b.vals[name].copy(), b.deep_closed, b.embed_groups
+                ),
             )
     var max_group = -1
     for pi in range(len(a.pat_labels)):
