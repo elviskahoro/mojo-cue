@@ -34,7 +34,7 @@ from .value import _contains_bottom, _contains_permanent_bottom, _arm_key
 from .value import _unify_structs
 from .value import _name_in
 from .value import _validator_detail
-from .value import collapse_scalar_embed
+from .value import collapse_scalar_embed, collapse_hidden_scalar
 from .value import _closed_allows
 from .ast import F_PATTERN, F_IMPORT, F_PACKAGE
 from .value import Value, K_NULL, K_BOOL, K_INT, K_FLOAT, K_STRING, K_BYTES
@@ -2483,6 +2483,13 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
             return v_bottom("structural cycle detected")
         if _is_self_src_snapshot(r0.copy(), env.copy()):
             return v_bottom("structural cycle detected")
+        # A non-concrete-operand error is a vertex error, not a
+        # temporal gap: it sticks through `&` (issue4251:
+        # true & (x != "c") with abstract x stays an error).
+        if l0.kind == K_BOTTOM and l0.err.startswith("non-concrete value"):
+            return l0.copy()
+        if r0.kind == K_BOTTOM and r0.err.startswith("non-concrete value"):
+            return r0.copy()
         if _is_error_scalar(l0.copy()) and not _is_error_scalar(r0.copy()):
             var esc2 = Dict[String, Value]()
             esc2["__cue_error_scalar__"] = l0.copy()
@@ -2762,8 +2769,8 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
         var ln = _is_nested_marked_disj(e.children[0].copy())
         var rn = _is_nested_marked_disj(e.children[1].copy())
         return _merge_disj(l, r, env.copy(), ln, rn)
-    l = collapse_scalar_embed(_scalar_of_env(l.copy(), env.copy()))
-    r = collapse_scalar_embed(_scalar_of_env(r.copy(), env.copy()))
+    l = collapse_hidden_scalar(collapse_scalar_embed(_scalar_of_env(l.copy(), env.copy())))
+    r = collapse_hidden_scalar(collapse_scalar_embed(_scalar_of_env(r.copy(), env.copy())))
     if l.kind == K_DISJ and l.default_idx < 0:
         var ub1 = v_bottom("unresolved disjunction " + _disj_text(l.copy()))
         ub1.validators.append("__unres_local__")
@@ -6081,6 +6088,11 @@ def _prefer_prev_concrete(prev: Value, next_v: Value) raises -> Value:
         n.kind == K_BOTTOM
         and p.kind != K_BOTTOM
         and _is_temporal_bottom(n.copy())
+        # A non-concrete-operand bottom must stick: the prev concrete
+        # may come from an earlier iteration whose snapshot operand
+        # was not yet typed (issue4251: x=self before the string
+        # embed conjunct landed) and would wrongly win forever.
+        and not n.err.startswith("non-concrete value")
         and "__unres_local__" not in n.validators
         # Tagged guard arcs are materialized permanent errors
         # (references/incomplete: `if a.b` pending-field bottom

@@ -2671,6 +2671,26 @@ def collapse_scalar_embed(v_in: Value) -> Value:
     return v.copy()
 
 
+def collapse_hidden_scalar(v_in: Value) -> Value:
+    # Operand-position collapse (Go vertex kind): a struct whose
+    # only content besides one scalar embed is hidden/definition
+    # fields still has the scalar's kind (issue4251: {string,
+    # _must: ...} self operand is non-concrete string).
+    var v = v_in.copy()
+    if v.kind != K_STRUCT or len(v.embed_vals) != 1:
+        return v.copy()
+    var ev = v.embed_vals[0].copy()
+    if ev.kind == K_STRUCT or ev.kind == K_LIST or ev.kind == K_DISJ:
+        return v.copy()
+    for nm in v.names:
+        if nm.byte_length() == 0:
+            return v.copy()
+        var c0 = String(nm[byte=0:1])
+        if c0 != "_" and c0 != "#":
+            return v.copy()
+    return ev.copy()
+
+
 def _struct_disj_context(st: Value) -> Bool:
     if st.kind != K_STRUCT:
         return False
@@ -3346,9 +3366,9 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
                 def_idx = def_a
             else:
                 def_idx = -1
-        elif def_a >= 0:
+        elif def_a >= 0 and (a_has_def or b_has_def):
             def_idx = def_a
-        elif def_b >= 0:
+        elif def_b >= 0 and (a_has_def or b_has_def):
             def_idx = def_b
         else:
             def_idx = -1
