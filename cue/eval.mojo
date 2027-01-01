@@ -25,7 +25,7 @@ from .regex import Regex
 from .stdlib import stdlib_package, eval_stdlib_func, _cue_cmp
 from .value import K_FUNC
 from .value import _scalar_of
-from .value import _is_temporal_bottom, _hard_bottom_err
+from .value import _is_temporal_bottom, _hard_bottom_err, SrcExpr
 from .value import _is_conflict_bottom
 from .value import v_bigint, int_text, _bi_op, _bound_pairs
 from .value import encode_regular_name, decode_regular_name
@@ -339,7 +339,7 @@ def _error_scalar_concrete(env: Env) raises -> Bool:
 
 def _defer_error_call(e: Expr) -> Value:
     var d = v_func("error")
-    d.src_exprs.append(e.copy())
+    d.src_exprs.append(SrcExpr(e.copy()))
     return d.copy()
 
 
@@ -382,7 +382,7 @@ def _rebuild_disj_errors(d: Value, env: Env) raises -> Value:
             items.append(_rebuild_disj_errors(alt.copy(), env.copy()))
         return v_disj(items.copy(), d.default_idx)
     if d.kind == K_FUNC and d.s == "error" and len(d.src_exprs) > 0:
-        return _materialize_error_call(d.src_exprs[0].copy(), env.copy())
+        return _materialize_error_call(d.src_exprs[0].expr(), env.copy())
     return d.copy()
 
 
@@ -503,7 +503,7 @@ def _field_unify(
                 if fhint.kind == K_STRUCT:
                     fhint_use = fhint.copy()
                 var fre = _reeval_src_with_prev(
-                    fother.src_exprs[0].copy(),
+                    fother.src_exprs[0].expr(),
                     fother.copy(),
                     env_f.copy(),
                     fhint_use.copy(),
@@ -740,7 +740,7 @@ def _reeval_src_with_prev(
             var dsc = Dict[String, Value]()
             dsc["__cue_reval_depth__"] = v_int(depth + 1)
             var re2 = eval_expr(
-                l_ref.src_exprs[0].copy(),
+                l_ref.src_exprs[0].expr(),
                 _env_with(env_ref, dsc.copy()),
             )
             if re2.kind == K_STRUCT:
@@ -999,7 +999,7 @@ def _eval_validator_conjunct(hit: Value, scalar: Value, env: Env) raises -> Valu
     var env_s = _env_with(env, esc.copy())
     var out = v_top()
     if len(hit.src_exprs) > 0:
-        out = eval_expr(hit.src_exprs[0].copy(), env_s.copy()).copy()
+        out = eval_expr(hit.src_exprs[0].expr(), env_s.copy()).copy()
     elif len(hit.embed_exprs) > 0:
         out = _scalar_of_env(hit.copy(), env_s.copy()).copy()
     else:
@@ -1326,7 +1326,7 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
             ):
                 var sc9 = _struct_scope(pv.copy(), Dict[String, Value]())
                 var pv9 = eval_expr(
-                    pv.embed_exprs[0].copy(), _env_with(env_e, sc9.copy())
+                    pv.embed_exprs[0].expr(), _env_with(env_e, sc9.copy())
                 )
                 if pv9.kind != K_STRUCT:
                     pv = pv9.copy()
@@ -1454,7 +1454,7 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
                 return _def_close_if(
                     e.sval.copy(),
                     eval_expr(
-                        hit.src_exprs[0].copy(),
+                        hit.src_exprs[0].expr(),
                         env_ds.copy(),
                     ),
                 )
@@ -1508,17 +1508,17 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
             var foreign_src = False
             if len(sv9.src_exprs) > 0:
                 have_own = (
-                    _expr_identity(sv9.src_exprs[0].copy()) == own_srcid
+                    _expr_identity(sv9.src_exprs[0].expr()) == own_srcid
                 )
                 foreign_src = not have_own
             if foreign_src:
-                var own_src = List[Expr]()
-                own_src.append(e.copy())
+                var own_src = List[SrcExpr]()
+                own_src.append(SrcExpr(e.copy()))
                 if len(sv9.src_exprs) > 0:
                     own_src.append(sv9.src_exprs[0].copy())
                 sv9.src_exprs = own_src.copy()
             elif not have_own and _expr_needs_src(e.copy()):
-                sv9.src_exprs.append(e.copy())
+                sv9.src_exprs.append(SrcExpr(e.copy()))
         return sv9.copy()
     if e.kind == E_DEFAULT:
         var v = eval_expr(e.children[0].copy(), env_e.copy())
@@ -1875,7 +1875,7 @@ def _materialize_value_deferred_errors(v: Value, env: Env) raises -> Value:
             rd3.validators.append(tv3.copy())
         return rd3.copy()
     if v.kind == K_FUNC and v.s == "error" and len(v.src_exprs) > 0:
-        return _materialize_error_call(v.src_exprs[0].copy(), env.copy())
+        return _materialize_error_call(v.src_exprs[0].expr(), env.copy())
     return v.copy()
 
 
@@ -1885,7 +1885,7 @@ def _materialize_disj_deferred_errors(
     var out = List[Value]()
     for o in opts:
         if o.kind == K_FUNC and o.s == "error" and len(o.src_exprs) > 0:
-            out.append(_materialize_error_call(o.src_exprs[0].copy(), env.copy()))
+            out.append(_materialize_error_call(o.src_exprs[0].expr(), env.copy()))
         else:
             out.append(o.copy())
     return out.copy()
@@ -2097,7 +2097,7 @@ def _is_self_src_snapshot(v: Value, env: Env) raises -> Bool:
     var cur = _env_str(env.copy(), "__cue_srcid__")
     if cur.byte_length() == 0:
         return False
-    return _expr_identity(v.src_exprs[0].copy()) == cur
+    return _expr_identity(v.src_exprs[0].expr()) == cur
 
 
 def _scalar_of_env(v_in: Value, env: Env) raises -> Value:
@@ -2121,7 +2121,7 @@ def _scalar_of_env(v_in: Value, env: Env) raises -> Value:
                 acc = unify(acc.copy(), ev.copy())
                 have = True
         for ee in v.embed_exprs:
-            var rv = eval_expr(ee.copy(), env2.copy())
+            var rv = eval_expr(ee.expr(), env2.copy())
             if rv.kind == K_BOTTOM:
                 continue
             if rv.kind == K_STRUCT:
@@ -2219,7 +2219,7 @@ def _scalar_field_conjunct(
         if collapsed.kind != K_STRUCT:
             return collapsed.copy()
     if len(v.src_exprs) > 0:
-        var re = eval_expr(v.src_exprs[0].copy(), env.copy())
+        var re = eval_expr(v.src_exprs[0].expr(), env.copy())
         return _scalar_field_conjunct(re.copy(), env.copy(), prev.copy(), fname.copy())
     return v.copy()
 
@@ -2270,7 +2270,7 @@ def _gated_reval_pair(sv: Value, ov: Value, env: Env) raises -> Value:
     for pe in sv.pat_exprs:
         cand_srcs.append(pe.copy())
     for src_e in cand_srcs:
-        var stx = _expr_text(src_e.copy())
+        var stx = _expr_text(src_e.expr())
         var dupx = False
         for ssx in seen_src:
             if ssx == stx:
@@ -2299,7 +2299,7 @@ def _gated_reval_pair(sv: Value, ov: Value, env: Env) raises -> Value:
                 break
             ei -= 1
         var reval = _reeval_src_with_prev(
-            src_e.copy(), sv.copy(), env.copy(), hint.copy(), String("")
+            src_e.expr(), sv.copy(), env.copy(), hint.copy(), String("")
         )
         if reval.kind == K_STRUCT:
             var cand = _drop_stale_guard_arc(
@@ -2351,7 +2351,7 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
             esc_id["__cue_conjunct__"] = r_ref.copy()
             esc_id["__cue_conjunct_patch__"] = v_bool(True)
             var env_id = _env_with(env, esc_id.copy())
-            var l_ref = eval_expr(hit_ref.src_exprs[0].copy(), env_id.copy())
+            var l_ref = eval_expr(hit_ref.src_exprs[0].expr(), env_id.copy())
             # Re-evaluation loses the snapshot's closedness signature
             # (src may be the open literal behind close(open)):
             # restore it so nested denial survives (issue4589 #C).
@@ -2371,7 +2371,7 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
                 var hint_id = unify(hit_ref.copy(), r_ref.copy())
                 if hint_id.kind == K_STRUCT:
                     l_ref = _reeval_src_with_prev(
-                        hit_ref.src_exprs[0].copy(),
+                        hit_ref.src_exprs[0].expr(),
                         hit_ref.copy(),
                         env_id.copy(),
                         hint_id.copy(),
@@ -2475,7 +2475,7 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
                     if emb9.kind != K_BOTTOM:
                         hint9.embed_vals[0] = emb9.copy()
                         var reval9 = _reeval_src_with_prev(
-                            sv9.src_exprs[0].copy(),
+                            sv9.src_exprs[0].expr(),
                             sv9.copy(),
                             env.copy(),
                             hint9.copy(),
@@ -2498,7 +2498,7 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
                     var hint10 = unify(sv9.copy(), ov9.copy())
                     if hint10.kind == K_STRUCT:
                         var reval10 = _reeval_src_with_prev(
-                            sv9.src_exprs[0].copy(),
+                            sv9.src_exprs[0].expr(),
                             sv9.copy(),
                             env.copy(),
                             hint10.copy(),
@@ -2540,7 +2540,7 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
                         best_arm_srcs.append(pe9.copy())
                     var seen9 = List[String]()
                     for src9 in best_arm_srcs:
-                        var tx9 = _expr_text(src9.copy())
+                        var tx9 = _expr_text(src9.expr())
                         var dup9 = False
                         for ss9 in seen9:
                             if ss9 == tx9:
@@ -2549,7 +2549,7 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
                         if dup9:
                             continue
                         seen9.append(tx9.copy())
-                        var re_arm = eval_expr(src9.copy(), env_dj.copy())
+                        var re_arm = eval_expr(src9.expr(), env_dj.copy())
                         if re_arm.kind == K_STRUCT:
                             var u9 = unify(re_arm.copy(), other_side.copy())
                             if u9.kind == K_BOTTOM:
@@ -2599,7 +2599,7 @@ def _eval_binary(e: Expr, env: Env) raises -> Value:
                     if hint_a.kind == K_STRUCT:
                         hint_use = hint_a.copy()
                     var re_o = _reeval_src_with_prev(
-                        other_side.src_exprs[0].copy(),
+                        other_side.src_exprs[0].expr(),
                         other_side.copy(),
                         env.copy(),
                         hint_use.copy(),
@@ -3667,7 +3667,7 @@ def _eval_list_sort(e: Expr, env: Env) raises -> Value:
         if cmp_val.kind == K_BOTTOM:
             return _cycle_wrap(cmp_val.copy(), env.copy())
         if cmp_val.kind == K_STRUCT and len(cmp_val.src_exprs) > 0:
-            less_e = _find_less_expr(cmp_val.src_exprs[0].copy())
+            less_e = _find_less_expr(cmp_val.src_exprs[0].expr())
     if less_e.kind == E_NULL:
         return v_bottom("error in call to list.Sort: comparator has no less field")
     var items = lv.items.copy()
@@ -3926,7 +3926,7 @@ def _eval_call(e: Expr, env: Env) raises -> Value:
             return v_disj(opts2.copy(), av2.default_idx)
         var ca_out = _close_deep(av2.copy(), True)
         if ca_out.kind == K_STRUCT and len(ca_out.src_exprs) == 0:
-            ca_out.src_exprs.append(e.copy())
+            ca_out.src_exprs.append(SrcExpr(e.copy()))
         return ca_out.copy()
     if name == "close":
         if len(e.args) != 1:
@@ -3955,7 +3955,7 @@ def _eval_call(e: Expr, env: Env) raises -> Value:
             return v_disj(opts.copy(), cv_raw.default_idx)
         var ct_out = _close_top(cv_raw.copy())
         if ct_out.kind == K_STRUCT and len(ct_out.src_exprs) == 0:
-            ct_out.src_exprs.append(e.copy())
+            ct_out.src_exprs.append(SrcExpr(e.copy()))
         return ct_out.copy()
     if name == "and":
         if len(e.args) != 1:
@@ -4634,7 +4634,7 @@ def _apply_patterns_eval(
         if a1.byte_length() == 0 and a2.byte_length() == 0 and not include_plain:
             continue
         var label = st.pat_labels[pi].copy()
-        var pexpr = st.pat_exprs[pi].copy()
+        var pexpr = st.pat_exprs[pi].expr()
         # Snapshot matching fields: fields added by this pattern must
         # not be re-matched by the same pattern (fulleval/008 nested
         # templates would otherwise recurse into their own output).
@@ -4695,7 +4695,7 @@ def _apply_patterns_eval(
                         ):
                             u = u2.copy()
                             if len(pv.src_exprs) > 0:
-                                u.src_exprs = List[Expr]()
+                                u.src_exprs = List[SrcExpr]()
                                 u.src_exprs.append(pv.src_exprs[0].copy())
                     if patre_done not in u.validators:
                         u.validators.append(patre_done.copy())
@@ -5004,7 +5004,7 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
         )
         var scalar_kind = val.kind != K_STRUCT and val.kind != K_FUNC and not conj_expr
         if scalar_kind:
-            st.embed_exprs.append(f.value.copy())
+            st.embed_exprs.append(SrcExpr(f.value.copy()))
             return True
         var was_closed = val.kind == K_STRUCT and val.closed
         var embed_val = val.copy()
@@ -5023,7 +5023,7 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
                 if hint_e.kind != K_STRUCT:
                     hint_e = self_hint.copy()
                 var re_embed = _reeval_src_with_prev(
-                    val.src_exprs[0].copy(),
+                    val.src_exprs[0].expr(),
                     val.copy(),
                     env.copy(),
                     hint_e.copy(),
@@ -5483,8 +5483,8 @@ def _resolve_inner(
                         if (
                             len(memb0.src_exprs) > 0
                             and len(out.src_exprs) > 0
-                            and _expr_identity(memb0.src_exprs[0].copy())
-                            == _expr_identity(out.src_exprs[0].copy())
+                            and _expr_identity(memb0.src_exprs[0].expr())
+                            == _expr_identity(out.src_exprs[0].expr())
                         ):
                             drop0 = True
                     if memb0.kind == K_STRUCT:
@@ -5692,7 +5692,7 @@ def _refresh_embeds(mut v: Value, env: Env) raises:
                 have = True
             for ee in v.embed_exprs:
                 var rv = collapse_scalar_embed(
-                    _scalar_of_env(eval_expr(ee.copy(), env2.copy()), env2.copy())
+                    _scalar_of_env(eval_expr(ee.expr(), env2.copy()), env2.copy())
                 )
                 if rv.kind == K_BOTTOM or rv.kind == K_STRUCT:
                     continue
@@ -5783,7 +5783,7 @@ def _refresh_template_from_embed_hit(
 ) raises:
     if hit.kind != K_STRUCT or len(hit.src_exprs) == 0:
         return
-    var src = hit.src_exprs[0].copy()
+    var src = hit.src_exprs[0].expr()
     if src.kind != E_STRUCT:
         return
     for fi in range(len(src.fields)):
@@ -5901,7 +5901,7 @@ def _refresh_ident_conjunct_fields(mut st: Value, fields: List[Field], env: Env)
             continue
         var src_e = expr_null()
         if len(hit_ref.src_exprs) > 0:
-            src_e = hit_ref.src_exprs[0].copy()
+            src_e = hit_ref.src_exprs[0].expr()
         else:
             for f2 in fields:
                 if (
@@ -6586,7 +6586,7 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
                                 if hint_e2.kind != K_STRUCT:
                                     hint_e2 = self_hint2.copy()
                                 var re_c = _reeval_src_with_prev(
-                                    carried_ev.src_exprs[0].copy(),
+                                    carried_ev.src_exprs[0].expr(),
                                     carried_ev.copy(),
                                     local.copy(),
                                     hint_e2.copy(),
@@ -7225,7 +7225,7 @@ def _distribute_spread_embed_disjuncts(
                 # the arm literal: arm src_exprs would make
                 # _resolve_inner mistake the arm for an ancestor
                 # snapshot of the survivor (disjunctions/embed).
-                u.src_exprs = List[Expr]()
+                u.src_exprs = List[SrcExpr]()
                 if len(base.src_exprs) > 0:
                     u.src_exprs.append(base.src_exprs[0].copy())
                 u.gated_srcs = base.gated_srcs.copy()
@@ -7238,7 +7238,7 @@ def _distribute_spread_embed_disjuncts(
                     if first_err.byte_length() == 0:
                         first_err = u.err.copy()
                     continue
-                u.src_exprs = List[Expr]()
+                u.src_exprs = List[SrcExpr]()
                 if len(base.src_exprs) > 0:
                     u.src_exprs.append(base.src_exprs[0].copy())
                 u.gated_srcs = base.gated_srcs.copy()
@@ -7382,8 +7382,9 @@ def _apply_mutual_cycle_errors(
     var decls = List[Field]()
     for f in fields:
         decls.append(f.copy())
-    if len(st.src_exprs) > 0 and st.src_exprs[0].kind == E_STRUCT:
-        for f in st.src_exprs[0].fields:
+    if len(st.src_exprs) > 0 and st.src_exprs[0].expr().kind == E_STRUCT:
+        var st_src0 = st.src_exprs[0].expr()
+        for f in st_src0.fields:
             decls.append(f.copy())
     var decl_names = List[String]()
     for f in decls:
@@ -7394,10 +7395,11 @@ def _apply_mutual_cycle_errors(
     var pat_decls = List[Field]()
     if len(st.pat_exprs) > 0:
         for pe in st.pat_exprs:
-            var pvdecl = eval_expr(pe.copy(), env_pre.copy())
+            var pvdecl = eval_expr(pe.expr(), env_pre.copy())
             if pvdecl.kind == K_STRUCT and len(pvdecl.src_exprs) > 0:
-                if pvdecl.src_exprs[0].kind == E_STRUCT:
-                    for f in pvdecl.src_exprs[0].fields:
+                if pvdecl.src_exprs[0].expr().kind == E_STRUCT:
+                    var pv_src0 = pvdecl.src_exprs[0].expr()
+                    for f in pv_src0.fields:
                         pat_decls.append(f.copy())
     var has_uncovered = False
     for nm_u in st.names:

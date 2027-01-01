@@ -6,6 +6,7 @@
 
 from .regex import Regex
 from .ast import Expr, expr_null
+from std.memory import alloc, Layout, Pointer, Allocation, ThinAllocation, dealloc
 
 comptime K_NULL: Int = 0
 comptime K_BOOL: Int = 1
@@ -21,6 +22,38 @@ comptime K_KIND: Int = 10
 comptime K_TOP: Int = 11
 comptime K_BOUND: Int = 12
 comptime K_FUNC: Int = 13
+
+
+struct SrcExpr(Copyable, Movable):
+    # Heap Expr shared by Value copies: copying a Value copies the
+    # pointer only, never the tree. Allocations are process-lifetime
+    # (test.sh runs per-file processes; attach volume is bounded by
+    # literal evaluations per file). Placement is zero + field
+    # assign: raw copy-assign would destroy garbage in reused slots.
+    var p: Pointer[Expr, MutUnsafeUntrackedOrigin]
+
+    def __init__(out self, e: Expr):
+        var a = alloc[Expr](Layout[Expr](length=1))
+        var ptr = a^.unsafe_leak()
+        var dst = Pointer[UInt8, MutUnsafeUntrackedOrigin](
+            unsafe_from_address=Int(ptr)
+        )
+        for b in range(176):
+            dst.unsafe_offset(b)[] = 0
+        ptr[].kind = e.kind
+        ptr[].file_exp = e.file_exp.copy()
+        ptr[].sval = e.sval.copy()
+        ptr[].ival = e.ival
+        ptr[].fval = e.fval
+        ptr[].bval = e.bval
+        ptr[].children = e.children.copy()
+        ptr[].args = e.args.copy()
+        ptr[].elems = e.elems.copy()
+        ptr[].fields = e.fields.copy()
+        self.p = ptr
+
+    def expr(self) -> Expr:
+        return self.p[].copy()
 
 
 struct Value(Copyable, Movable):
@@ -45,7 +78,7 @@ struct Value(Copyable, Movable):
     var pat_vals: List[Value]
     var pat_groups: List[Int]
     var pat_closed: List[Bool]
-    var pat_exprs: List[Expr]
+    var pat_exprs: List[SrcExpr]
     var pat_a1: List[String]
     var pat_a2: List[String]
     var open_tail: Bool
@@ -53,10 +86,10 @@ struct Value(Copyable, Movable):
     var bounds: List[Value]  # deferred bound pairs (e.g. len>= on open lists)
     var tail_vals: List[Value]
     var embed_vals: List[Value]  # embedded scalar conjuncts (structs)
-    var embed_exprs: List[Expr]  # embedded scalar exprs, re-evaled per fixpoint
+    var embed_exprs: List[SrcExpr]  # embedded scalar exprs, re-evaled per fixpoint
     var closed_names: List[String]  # fields allowed by closed embeds (origins)
-    var src_exprs: List[Expr]  # struct-literal exprs producing this value
-    var gated_srcs: List[Expr]  # both-sides sources from struct unify; gated re-eval only
+    var src_exprs: List[SrcExpr]  # struct-literal exprs producing this value
+    var gated_srcs: List[SrcExpr]  # both-sides sources from struct unify; gated re-eval only
     var embed_groups: List[Int]  # embed evidence group IDs (deep-close evidence)
     var shadow_def: Bool  # provenance: arm flattened from a marked nested disjunction
 
@@ -82,7 +115,7 @@ struct Value(Copyable, Movable):
         self.pat_vals = List[Value]()
         self.pat_groups = List[Int]()
         self.pat_closed = List[Bool]()
-        self.pat_exprs = List[Expr]()
+        self.pat_exprs = List[SrcExpr]()
         self.pat_a1 = List[String]()
         self.pat_a2 = List[String]()
         self.open_tail = False
@@ -90,10 +123,10 @@ struct Value(Copyable, Movable):
         self.bounds = List[Value]()
         self.tail_vals = List[Value]()  # empty means top; see tail_value()
         self.embed_vals = List[Value]()
-        self.embed_exprs = List[Expr]()
+        self.embed_exprs = List[SrcExpr]()
         self.closed_names = List[String]()
-        self.src_exprs = List[Expr]()
-        self.gated_srcs = List[Expr]()
+        self.src_exprs = List[SrcExpr]()
+        self.gated_srcs = List[SrcExpr]()
         self.embed_groups = List[Int]()
         self.shadow_def = False
 
@@ -1596,7 +1629,7 @@ def struct_add_pattern(
     st.pat_vals.append(val.copy())
     st.pat_groups.append(0)
     st.pat_closed.append(st.closed)
-    st.pat_exprs.append(expr.copy())
+    st.pat_exprs.append(SrcExpr(expr.copy()))
     st.pat_a1.append(a1.copy())
     st.pat_a2.append(a2.copy())
 
@@ -1921,7 +1954,7 @@ def _unify_structs(a: Value, b: Value, partial: Bool = False) raises -> Value:
             out,
             a.pat_labels[pi].copy(),
             a.pat_vals[pi].copy(),
-            a.pat_exprs[pi].copy(),
+            a.pat_exprs[pi].expr(),
             a.pat_a1[pi].copy(),
             a.pat_a2[pi].copy(),
         )
@@ -1934,7 +1967,7 @@ def _unify_structs(a: Value, b: Value, partial: Bool = False) raises -> Value:
             out,
             b.pat_labels[pi].copy(),
             b.pat_vals[pi].copy(),
-            b.pat_exprs[pi].copy(),
+            b.pat_exprs[pi].expr(),
             b.pat_a1[pi].copy(),
             b.pat_a2[pi].copy(),
         )
@@ -1995,7 +2028,7 @@ def _unify_structs(a: Value, b: Value, partial: Bool = False) raises -> Value:
     if len(keep_pat) < len(out.pat_labels):
         var nl = List[Value]()
         var nv2 = List[Value]()
-        var ne = List[Expr]()
+        var ne = List[SrcExpr]()
         var ng = List[Int]()
         var nc = List[Bool]()
         var na1 = List[String]()
@@ -2055,7 +2088,7 @@ def _unify_structs(a: Value, b: Value, partial: Bool = False) raises -> Value:
                     merged,
                     alt.pat_labels[pi3].copy(),
                     alt.pat_vals[pi3].copy(),
-                    alt.pat_exprs[pi3].copy(),
+                    alt.pat_exprs[pi3].expr(),
                     alt.pat_a1[pi3].copy(),
                     alt.pat_a2[pi3].copy(),
                 )
