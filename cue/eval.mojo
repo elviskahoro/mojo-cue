@@ -5161,41 +5161,54 @@ def _expr_needs_src(e0: Expr) -> Bool:
     return _expr_needs_src_rec(e0.copy())
 
 
+def _expr_identity_rec(ref e: Expr, mut out_s: String):
+    out_s += "#" + String(e.kind) + ":" + e.sval.copy()
+    out_s += "@" + String(e.ival) + ";" + String(e.bval)
+    if e.kind == E_STRUCT:
+        out_s += "["
+        for f in e.fields:
+            out_s += "<" + String(f.kind) + ":" + f.name.copy()
+            if f.optional:
+                out_s += "?"
+            if f.required:
+                out_s += "!"
+            if f.is_let:
+                out_s += "L"
+            out_s += ">"
+        # Stack order in the previous iterative walk: per field
+        # cond, value, label pushed in that order, fields reversed.
+        var fi = len(e.fields) - 1
+        while fi >= 0:
+            var ref f = e.fields[fi]
+            _expr_identity_rec(f.cond, out_s)
+            _expr_identity_rec(f.value, out_s)
+            _expr_identity_rec(f.label_expr, out_s)
+            fi -= 1
+        out_s += "]"
+    else:
+        var ci = len(e.elems) - 1
+        while ci >= 0:
+            _expr_identity_rec(e.elems[ci], out_s)
+            ci -= 1
+        var ai = len(e.args) - 1
+        while ai >= 0:
+            _expr_identity_rec(e.args[ai], out_s)
+            ai -= 1
+        var chi = len(e.children) - 1
+        while chi >= 0:
+            _expr_identity_rec(e.children[chi], out_s)
+            chi -= 1
+
+
 def _expr_identity(e0: Expr) -> String:
     # Structural serialization of an expression tree, used as a
     # source-identity key: two snapshots of the same struct literal
     # (e.g. an ancestor reference inside its own definition) carry
     # equal identities even after their values were resolved apart.
-    var stack = List[Expr]()
+    # Borrowed traversal: the previous stack walk deep-copied every
+    # subtree on each literal evaluation.
     var out_s = String("")
-    stack.append(e0.copy())
-    while len(stack) > 0:
-        var e = stack[len(stack) - 1].copy()
-        _ = stack.pop()
-        out_s += "#" + String(e.kind) + ":" + e.sval.copy()
-        out_s += "@" + String(e.ival) + ";" + String(e.bval)
-        if e.kind == E_STRUCT:
-            out_s += "["
-            for f in e.fields:
-                out_s += "<" + String(f.kind) + ":" + f.name.copy()
-                if f.optional:
-                    out_s += "?"
-                if f.required:
-                    out_s += "!"
-                if f.is_let:
-                    out_s += "L"
-                out_s += ">"
-                stack.append(f.label_expr.copy())
-                stack.append(f.value.copy())
-                stack.append(f.cond.copy())
-            out_s += "]"
-        else:
-            for c in e.children:
-                stack.append(c.copy())
-            for c in e.args:
-                stack.append(c.copy())
-            for c in e.elems:
-                stack.append(c.copy())
+    _expr_identity_rec(e0.copy(), out_s)
     return out_s.copy()
 
 
