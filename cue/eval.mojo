@@ -6635,14 +6635,17 @@ def _collect_all_idents(e: Expr, mut out: List[String]):
 
 
 def _skip_clean_expr(e0: Expr) -> Bool:
-    # True when a subtree contains no dynamic labels. Plain
-    # fields (including lets), comprehensions, and embeds are
-    # allowed: their guards/conditions/values contribute idents
-    # to field_deps, and the subtree fixpoint (including embed
+    # True when a subtree contains no dynamic labels and no
+    # comprehensions. Plain fields (including lets) and embeds
+    # are allowed: their values contribute idents to field_deps,
+    # and the subtree fixpoint (including embed
     # respecialization against its own self snapshot and let
     # recomputation) resolves them deterministically from the
-    # same env_in plus the tracked sibling scopes. Such subtrees
-    # are eligible for dep-based dirty-skip in eval_struct.
+    # same env_in plus the tracked sibling scopes. Comprehension
+    # subtrees stay ineligible: their guards can commit answers
+    # that only the finish-pass stale-conditional scan may judge
+    # against the finalized configuration. Such subtrees are
+    # eligible for dep-based dirty-skip in eval_struct.
     var stack = List[Expr]()
     stack.append(e0.copy())
     while len(stack) > 0:
@@ -6651,9 +6654,7 @@ def _skip_clean_expr(e0: Expr) -> Bool:
         if e.kind == E_STRUCT:
             for f in e.fields:
                 if f.kind == F_IF or f.kind == F_FOR:
-                    stack.append(f.value.copy())
-                    stack.append(f.cond.copy())
-                    stack.append(f.guard_expr.copy())
+                    return False
                 elif (
                     f.kind != F_FIELD
                     and f.kind != F_EMBED
@@ -7261,21 +7262,6 @@ def eval_struct(fields: List[Field], mut env: Env) raises -> Value:
                     env_in = local^
                     _merge_conjunct_fields(next_st, env_in, patch_here)
                     local = _env_with(env_in, _scp)
-                    # Gauss-Seidel: publish this field's merged value
-                    # into the scope layer so later fields this
-                    # iteration read it fresh instead of the previous
-                    # iteration snapshot (Go evaluates vertices with
-                    # notifications, not Jacobi snapshots). The
-                    # convergence fingerprint below still decides
-                    # termination, so this only accelerates it.
-                    if (
-                        f.kind == F_FIELD
-                        and not f.is_let
-                        and f.label_expr.kind == E_NULL
-                        and f.name in next_st.vals
-                    ):
-                        var ref _top_sc = local[len(local) - 1]
-                        _top_sc[f.name.copy()] = next_st.vals[f.name.copy()].copy()
                     if (
                         f.kind == F_FIELD
                         and f.label_expr.kind != E_NULL
