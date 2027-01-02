@@ -1657,10 +1657,13 @@ def _eval_stdlib_inner(name: String, args: List[Value]) raises -> Value:
             out += String(s[byte = i : i + 1])
         return v_string(out.copy())
     # ---- encoding/json ----
+    # Go pkg/encoding/json: Marshal/MarshalIndent Result is StringKind
+    # (manual.go Marshal returns string), not bytes. Returning bytes
+    # conflicts with string conjuncts (cycle/issue2627).
     if name == "encoding/json.Marshal":
         var v = _arg(args.copy(), 0, name.copy())
         try:
-            return v_bytes(to_json(v.copy()))
+            return v_string(to_json(v.copy()))
         except e:
             var em = String(e)
             if "non-concrete" in em and "string" in em:
@@ -1677,7 +1680,7 @@ def _eval_stdlib_inner(name: String, args: List[Value]) raises -> Value:
     if name == "encoding/json.MarshalIndent":
         var v = _arg(args.copy(), 0, name.copy())
         try:
-            return v_bytes(to_json(v.copy()))
+            return v_string(to_json(v.copy()))
         except e:
             return v_bottom(String(e))
     if name == "encoding/json.Unmarshal":
@@ -1702,7 +1705,7 @@ def _eval_stdlib_inner(name: String, args: List[Value]) raises -> Value:
             )
         try:
             _yaml_check_concrete(v.copy())
-            return v_bytes(_yaml_block(v.copy(), ""))
+            return v_string(_yaml_block(v.copy(), ""))
         except e:
             var em2 = String(e)
             if "incomplete value string" in em2:
