@@ -7902,6 +7902,13 @@ def _check_stale_conditionals(
 ) raises:
     if st.kind != K_STRUCT:
         return
+    var has_if = False
+    for fchk in fields:
+        if fchk.kind == F_IF:
+            has_if = True
+            break
+    if not has_if:
+        return
     var scope = _struct_scope(st.copy(), lets.copy())
     var _evo = env.copy()
     var env2 = _env_with(_evo, scope)
