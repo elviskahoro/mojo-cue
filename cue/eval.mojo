@@ -6394,6 +6394,38 @@ def _cut_fp_cycles(v: Value, depth: Int) raises -> Value:
     return v.copy()
 
 
+def _cut_snapshot_repeats(cur: Value, prev: Value) raises -> Value:
+    # A child whose fingerprint equals the parent's previous-iteration
+    # fingerprint is a snapshot re-expansion of the parent itself
+    # (structural cycle through a sibling reference, e.g.
+    # _schema: close({foo?: _schema}) embedded under {{_schema}}):
+    # each Jacobi iteration copies the parent snapshot one level
+    # deeper instead of bottoming at the arc. Go detectCycle: a
+    # reference to a vertex still being evaluated is a structural
+    # cycle at that arc, not a new expansion.
+    if cur.kind == K_STRUCT and prev.kind == K_STRUCT:
+        var out = cur.copy()
+        var prev_fp = _fingerprint(prev)
+        for nm in out.names:
+            var child = out.vals[nm].copy()
+            if child.kind == K_STRUCT and _fingerprint(child) == prev_fp:
+                out.vals[nm] = v_bottom("structural cycle detected")
+            elif nm in prev.vals:
+                out.vals[nm] = _cut_snapshot_repeats(
+                    child.copy(), prev.vals[nm].copy()
+                )
+        return out.copy()
+    if cur.kind == K_LIST or cur.kind == K_DISJ:
+        if prev.kind == cur.kind and len(prev.items) == len(cur.items):
+            var out2 = cur.copy()
+            for ii in range(len(cur.items)):
+                out2.items[ii] = _cut_snapshot_repeats(
+                    cur.items[ii].copy(), prev.items[ii].copy()
+                )
+            return out2.copy()
+    return cur.copy()
+
+
 def _break_repeated_paths(
     v: Value, names: List[String], fps: List[String]
 ) raises -> Value:
@@ -7122,6 +7154,8 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
         next_st = _prefer_prev_concrete(st.copy(), next_st.copy())
         if _struct_depth_go(next_st, 0, 6) > 5:
             next_st = _cut_fp_cycles(next_st.copy(), 0)
+        if iter_no >= 1:
+            next_st = _cut_snapshot_repeats(next_st.copy(), st.copy())
         # Patterns from sibling conjuncts (a: b: [string]~... merged with
         # a: b: c: ...) must be visible in scope snapshots during the
         # fixpoint, not only at the final result (fulleval/020).
