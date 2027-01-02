@@ -135,7 +135,7 @@ def _env_cycle_frame(env: Env, rf: String, rp: String) raises -> Env:
     return _env_with(env_o, layer)
 
 
-def _env_with_sibling_conjuncts(ref fields: List[Field], env: Env) raises -> Env:
+def _env_with_sibling_conjuncts(fields: List[Field], env: Env) raises -> Env:
     var layer = Dict[String, Value]()
     layer["__cue_rf__"] = v_string("")
     layer["__cue_rp__"] = v_string("")
@@ -6523,7 +6523,7 @@ def _eval_struct_fast(fields: List[Field], env: Env) raises -> Value:
     # per-field conjunct merge, end-of-iteration passes) minus the
     # machinery iterations >= 1 would repeat unchanged.
     var _evo = env.copy()
-    var env_in = _env_with_sibling_conjuncts(fields, _evo)
+    var env_in = _env_with_sibling_conjuncts(fields.copy(), _evo)
     var st = v_struct()
     var lets = Dict[String, Value]()
     var _sc0 = _struct_scope(st.copy(), lets.copy())
@@ -6562,7 +6562,7 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
     var prev_st = v_struct()
     var prev_field_name = String("")
     var _evo = env.copy()
-    var env_in = _env_with_sibling_conjuncts(fields, _evo)
+    var env_in = _env_with_sibling_conjuncts(fields.copy(), _evo)
     for i in range(len(env_in) - 1, -1, -1):
         if "__cue_prev__" in env_in[i]:
             var pv0 = env_in[i]["__cue_prev__"].copy()
