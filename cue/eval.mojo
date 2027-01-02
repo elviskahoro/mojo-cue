@@ -1355,22 +1355,16 @@ def _is_kind_name(name: String) -> Bool:
     return False
 
 
-def _env_bump_eval_depth(ref env: Env) raises -> Env:
-    var d = _env_int(env, "__eval_depth__", 0)
-    var out = Env()
-    for li in range(len(env)):
-        out.append(env[li].copy())
-    var layer = Dict[String, Value]()
-    layer["__eval_depth__"] = v_int(d + 1)
-    out.append(layer^)
-    return out^
-
-
 def eval_expr(e: Expr, env: Env) raises -> Value:
     var depth0 = _env_int(env, "__eval_depth__", 0)
     if depth0 >= 512:
         return v_bottom("structural cycle detected")
-    var env_e = _env_bump_eval_depth(env)
+    # One move-append for depth (perf commit regressed by copying every
+    # env layer here and using ref env, which segfaults on deep stacks).
+    var depth_layer = Dict[String, Value]()
+    depth_layer["__eval_depth__"] = v_int(depth0 + 1)
+    var env_o = env.copy()
+    var env_e = _env_with(env_o, depth_layer)
     if e.kind == E_INT:
         if e.sval.byte_length() > 0:
             return v_bigint(e.sval.copy())
@@ -3813,7 +3807,6 @@ def _eval_list_sort(e: Expr, env: Env) raises -> Value:
     if less_e.kind == E_NULL:
         return v_bottom("error in call to list.Sort: comparator has no less field")
     var items = lv.items.copy()
-    print("DBGSORT items=", len(items))
     for i in range(len(items)):
         for j in range(i + 1, len(items)):
             var sc = Dict[String, Value]()
