@@ -135,7 +135,7 @@ def _env_cycle_frame(env: Env, rf: String, rp: String) raises -> Env:
     return _env_with(env_o, layer)
 
 
-def _env_with_sibling_conjuncts(ref fields: List[Field], env: Env) raises -> Env:
+def _env_with_sibling_conjuncts(fields: List[Field], env: Env) raises -> Env:
     var layer = Dict[String, Value]()
     layer["__cue_rf__"] = v_string("")
     layer["__cue_rp__"] = v_string("")
@@ -1355,22 +1355,16 @@ def _is_kind_name(name: String) -> Bool:
     return False
 
 
-def _env_bump_eval_depth(ref env: Env) raises -> Env:
-    var d = _env_int(env, "__eval_depth__", 0)
-    var out = Env()
-    for li in range(len(env)):
-        out.append(env[li].copy())
-    var layer = Dict[String, Value]()
-    layer["__eval_depth__"] = v_int(d + 1)
-    out.append(layer^)
-    return out^
-
-
 def eval_expr(e: Expr, env: Env) raises -> Value:
     var depth0 = _env_int(env, "__eval_depth__", 0)
     if depth0 >= 512:
         return v_bottom("structural cycle detected")
-    var env_e = _env_bump_eval_depth(env)
+    # One move-append for depth (perf commit regressed by copying every
+    # env layer here and using ref env, which segfaults on deep stacks).
+    var depth_layer = Dict[String, Value]()
+    depth_layer["__eval_depth__"] = v_int(depth0 + 1)
+    var env_o = env.copy()
+    var env_e = _env_with(env_o, depth_layer)
     if e.kind == E_INT:
         if e.sval.byte_length() > 0:
             return v_bigint(e.sval.copy())
@@ -3813,7 +3807,6 @@ def _eval_list_sort(e: Expr, env: Env) raises -> Value:
     if less_e.kind == E_NULL:
         return v_bottom("error in call to list.Sort: comparator has no less field")
     var items = lv.items.copy()
-    print("DBGSORT items=", len(items))
     for i in range(len(items)):
         for j in range(i + 1, len(items)):
             var sc = Dict[String, Value]()
@@ -6530,7 +6523,7 @@ def _eval_struct_fast(fields: List[Field], env: Env) raises -> Value:
     # per-field conjunct merge, end-of-iteration passes) minus the
     # machinery iterations >= 1 would repeat unchanged.
     var _evo = env.copy()
-    var env_in = _env_with_sibling_conjuncts(fields, _evo)
+    var env_in = _env_with_sibling_conjuncts(fields.copy(), _evo)
     var st = v_struct()
     var lets = Dict[String, Value]()
     var _sc0 = _struct_scope(st.copy(), lets.copy())
@@ -6569,7 +6562,7 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
     var prev_st = v_struct()
     var prev_field_name = String("")
     var _evo = env.copy()
-    var env_in = _env_with_sibling_conjuncts(fields, _evo)
+    var env_in = _env_with_sibling_conjuncts(fields.copy(), _evo)
     for i in range(len(env_in) - 1, -1, -1):
         if "__cue_prev__" in env_in[i]:
             var pv0 = env_in[i]["__cue_prev__"].copy()
