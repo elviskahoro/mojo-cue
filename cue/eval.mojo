@@ -2,6 +2,17 @@
 # evaluation does not throw; validation reports collected bottoms.
 # Structs evaluate with a small fixpoint so fields may reference fields
 # declared later in the same struct.
+#
+# Env/Value passing rule (issue #8 audit): never use `ref` parameters or
+# `var ref` element aliases in this file. `ref` aliases caller storage;
+# forwarding a borrowed env (or a `.copy()` temporary) into a `ref`
+# parameter segfaulted with `%_REMOVED_ARG` on deep eval stacks
+# (perf commits 3e08d77/37d3f19; fixes in PR #5). Read-only helpers take
+# plain borrowed params (`env: Env`, `v: Value`) — no copy, no aliasing
+# requirement, safe to call on vars, temporaries, and list/dict elements
+# alike. Copy only where ownership actually moves: `_env_with` takes an
+# owned env + scope and appends by move, so callers pass one `.copy()`
+# into it or move a local in. Mutating helpers keep `mut` params.
 
 from .ast import Expr, Field, E_INT, E_FLOAT, E_STRING, E_BOOL, E_NULL
 from .ast import E_IDENT, E_STRUCT, E_LIST, E_BINARY, E_UNARY, E_SELECT
@@ -957,12 +968,11 @@ def _prev_from_env(env: Env) raises -> Value:
     return v_top().copy()
 
 
-def _conjunct_partner(ref env: Env) raises -> Value:
+def _conjunct_partner(env: Env) raises -> Value:
     var i = len(env) - 1
     while i >= 0:
-        var ref scope = env[i]
-        if "__cue_conjunct__" in scope:
-            return scope["__cue_conjunct__"].copy()
+        if "__cue_conjunct__" in env[i]:
+            return env[i]["__cue_conjunct__"].copy()
         i -= 1
     return v_top().copy()
 
@@ -995,19 +1005,18 @@ def _def_rhs_field_check(idn: String, hit: Value, rhs: Value) raises -> Value:
     return v_top().copy()
 
 
-def _conjunct_patch(ref env: Env) raises -> Bool:
+def _conjunct_patch(env: Env) raises -> Bool:
     var i = len(env) - 1
     while i >= 0:
-        var ref scope = env[i]
-        if "__cue_conjunct_patch__" in scope:
-            var fv = scope["__cue_conjunct_patch__"].copy()
+        if "__cue_conjunct_patch__" in env[i]:
+            var fv = env[i]["__cue_conjunct_patch__"].copy()
             return fv.kind == K_BOOL and fv.b
         i -= 1
     return False
 
 
 def _merge_conjunct_fields(
-    mut st: Value, ref env: Env, patch_here: Bool = True
+    mut st: Value, env: Env, patch_here: Bool = True
 ) raises:
     var p = _conjunct_partner(env)
     if st.kind != K_STRUCT or p.kind != K_STRUCT:
@@ -1050,12 +1059,11 @@ def _merge_conjunct_fields(
             st.present_fields.append(pn.copy())
 
 
-def _error_scalar_from_env(ref env: Env) raises -> Value:
+def _error_scalar_from_env(env: Env) raises -> Value:
     var i = len(env) - 1
     while i >= 0:
-        var ref scope = env[i]
-        if "__cue_error_scalar__" in scope:
-            return scope["__cue_error_scalar__"].copy()
+        if "__cue_error_scalar__" in env[i]:
+            return env[i]["__cue_error_scalar__"].copy()
         i -= 1
     return v_top().copy()
 
@@ -1269,9 +1277,8 @@ def lookup(name: String, env: Env) raises -> Value:
     var kind_hit = v_top().copy()
     var saw_top = False
     while i >= 0:
-        var ref scope = env[i]
-        if name in scope:
-            var hitv = scope[name].copy()
+        if name in env[i]:
+            var hitv = env[i][name].copy()
             if hitv.kind != K_KIND and hitv.kind != K_TOP and hitv.kind != K_BOUND:
                 return hitv.copy()
             if hitv.kind == K_TOP:
@@ -1593,9 +1600,15 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
     if e.kind == E_ALIAS:
         return eval_expr(e.children[0].copy(), env_e.copy())
     if e.kind == E_STRUCT:
-        var srcid_sc = Dict[String, Value]()
-        srcid_sc["__cue_srcid__"] = v_string(_expr_identity(e.copy()))
         var own_srcid = _expr_identity(e.copy())
+        var srcid_stack = _srcid_stack(env_e)
+        for sid in srcid_stack:
+            if sid.s == own_srcid:
+                return v_bottom("structural cycle detected")
+        srcid_stack.append(v_string(own_srcid.copy()))
+        var srcid_sc = Dict[String, Value]()
+        srcid_sc["__cue_srcid__"] = v_string(own_srcid.copy())
+        srcid_sc["__cue_srcid_stack__"] = v_list(srcid_stack.copy())
         var _evo = env_e.copy()
         var sv9 = _collapse_error_struct(
             eval_struct(e.fields.copy(), _env_with(_evo, srcid_sc))
@@ -2175,18 +2188,30 @@ def _merge_disj(lhs: Value, rhs: Value, env: Env, lhs_nested: Bool = False, rhs_
     return v_disj(opts, def_idx)
 
 
-def _env_int(ref env: Env, key: String, default: Int) raises -> Int:
+def _env_int(env: Env, key: String, default: Int) raises -> Int:
     for i in range(len(env) - 1, -1, -1):
         if key in env[i]:
             return env[i][key].i
     return default
 
 
-def _env_str(ref env: Env, key: String) raises -> String:
+def _env_str(env: Env, key: String) raises -> String:
     for i in range(len(env) - 1, -1, -1):
         if key in env[i] and env[i][key].kind == K_STRING:
             return env[i][key].s.copy()
     return String("")
+
+
+def _srcid_stack(env: Env) raises -> List[Value]:
+    # Ancestor struct-literal identities (__cue_srcid_stack__ layer):
+    # Go cuts a vertex re-entered while still being evaluated as a
+    # structural cycle; the srcid stack is the same check for literal
+    # re-evaluation (fib/fibRec alternation), which otherwise recurses
+    # until the depth guard or the native stack runs out (issue #8).
+    for i in range(len(env) - 1, -1, -1):
+        if "__cue_srcid_stack__" in env[i]:
+            return env[i]["__cue_srcid_stack__"].items.copy()
+    return List[Value]()
 
 
 def _is_self_src_snapshot(v: Value, env: Env) raises -> Bool:
@@ -3616,9 +3641,8 @@ def _eval_exists(
             i2 -= 1
         if found_scope < 0:
             return v_bottom("undefined identifier: " + nm0.copy())
-        var ref sc = env[found_scope]
-        if "self" in sc and sc["self"].kind == K_STRUCT:
-            var selfv = sc["self"].copy()
+        if "self" in env[found_scope] and env[found_scope]["self"].kind == K_STRUCT:
+            var selfv = env[found_scope]["self"].copy()
             if nm0 in selfv.names or nm0 in selfv.optional or nm0 in selfv.required:
                 step_names.insert(0, nm0.copy())
                 step_is_idx.insert(0, False)
@@ -3626,7 +3650,7 @@ def _eval_exists(
                 cur = selfv.copy()
                 self_ctx = True
         if not self_ctx:
-            cur = sc[nm0].copy()
+            cur = env[found_scope][nm0].copy()
     elif cur_e.kind == E_CALL or cur_e.kind == E_BINARY or cur_e.kind == E_INTERP:
         return v_bottom(err_arg)
     else:
@@ -4366,7 +4390,7 @@ def _eval_call(e: Expr, env: Env) raises -> Value:
     return v_bottom("unsupported call " + name)
 
 
-def _nc_rec(ref v: Value, mut holder: List[Int]) raises:
+def _nc_rec(v: Value, mut holder: List[Int]) raises:
     if holder[0] > holder[1]:
         return
     holder[0] += 1
@@ -4391,7 +4415,7 @@ def _nc_rec(ref v: Value, mut holder: List[Int]) raises:
             _nc_rec(tv, holder)
 
 
-def _node_count(ref v: Value, cap: Int) raises -> Int:
+def _node_count(v: Value, cap: Int) raises -> Int:
     # Node count, stopping at cap+1 (values above cap report cap+1).
     var holder = List[Int]()
     holder.append(0)
@@ -4400,7 +4424,7 @@ def _node_count(ref v: Value, cap: Int) raises -> Int:
     return holder[0]
 
 
-def _node_count_over(ref v: Value, budget: Int) raises -> Bool:
+def _node_count_over(v: Value, budget: Int) raises -> Bool:
     # True if the value tree has more than `budget` nodes (bounded walk).
     # Structural cycles (a: a) double the snapshot size every fixpoint
     # iteration; callers replace such values with a bottom.
@@ -4699,7 +4723,7 @@ def _has_patterns(v: Value, depth: Int = 0) raises -> Bool:
 
 
 def _apply_alias_deep(
-    mut v: Value, ref env: Env, depth: Int = 0, shallow: Bool = False, include_plain: Bool = False
+    mut v: Value, env: Env, depth: Int = 0, shallow: Bool = False, include_plain: Bool = False
 ) raises:
     if depth > 8:
         return
@@ -4762,7 +4786,7 @@ def _has_undefined_field(v: Value, depth: Int) raises -> Bool:
 
 
 def _apply_patterns_eval(
-    mut st: Value, ref env: Env, skip_nested: Bool = False, include_plain: Bool = False
+    mut st: Value, env: Env, skip_nested: Bool = False, include_plain: Bool = False
 ) raises:
     for pi in range(len(st.pat_labels)):
         var a1 = st.pat_a1[pi].copy()
@@ -4913,7 +4937,7 @@ def _apply_body_fields(mut st: Value, body: List[Field], env: Env) raises -> Boo
     return changed
 
 
-def _apply_field(mut st: Value, f: Field, ref env: Env) raises -> Bool:
+def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
     if f.kind == F_IMPORT or f.kind == F_PACKAGE:
         return False
     if f.kind == F_FIELD and f.is_let:
@@ -5326,7 +5350,7 @@ def _stamp_embed_group(mut v: Value, gid: Int, depth: Int) raises:
             v.items[i9] = iv9.copy()
 
 
-def _expr_needs_src_rec(ref e: Expr) -> Bool:
+def _expr_needs_src_rec(e: Expr) -> Bool:
     if e.kind == E_IDENT:
         return e.sval != "_" and not _is_kind_name(e.sval.copy())
     if e.kind == E_SELECT or e.kind == E_INDEX or e.kind == E_CALL:
@@ -5365,7 +5389,7 @@ def _expr_needs_src(e0: Expr) -> Bool:
     return _expr_needs_src_rec(e0.copy())
 
 
-def _expr_identity_rec(ref e: Expr, mut out_s: String):
+def _expr_identity_rec(e: Expr, mut out_s: String):
     out_s += "#" + String(e.kind) + ":" + e.sval.copy()
     out_s += "@" + String(e.ival) + ";" + String(e.bval)
     if e.kind == E_STRUCT:
@@ -5383,10 +5407,9 @@ def _expr_identity_rec(ref e: Expr, mut out_s: String):
         # cond, value, label pushed in that order, fields reversed.
         var fi = len(e.fields) - 1
         while fi >= 0:
-            var ref f = e.fields[fi]
-            _expr_identity_rec(f.cond, out_s)
-            _expr_identity_rec(f.value, out_s)
-            _expr_identity_rec(f.label_expr, out_s)
+            _expr_identity_rec(e.fields[fi].cond, out_s)
+            _expr_identity_rec(e.fields[fi].value, out_s)
+            _expr_identity_rec(e.fields[fi].label_expr, out_s)
             fi -= 1
         out_s += "]"
     else:
@@ -5730,13 +5753,13 @@ def _resolve_inner(
     return out.copy()
 
 
-def _fingerprint(ref v: Value) raises -> String:
+def _fingerprint(v: Value) raises -> String:
     var budget = List[Int]()
     budget.append(4096)
     return _fingerprint_rec(v, budget)
 
 
-def _fingerprint_rec(ref v: Value, mut budget: List[Int]) raises -> String:
+def _fingerprint_rec(v: Value, mut budget: List[Int]) raises -> String:
     if len(budget) == 0 or budget[0] <= 0:
         return "~"
     budget[0] -= 1
@@ -5813,7 +5836,7 @@ def _fingerprint_rec(ref v: Value, mut budget: List[Int]) raises -> String:
     return "k" + v.s.copy() + ":" + String(v.kind)
 
 
-def _has_embed_exprs(ref v: Value) raises -> Bool:
+def _has_embed_exprs(v: Value) raises -> Bool:
     if v.kind == K_STRUCT:
         if len(v.embed_exprs) > 0:
             return True
@@ -5828,7 +5851,7 @@ def _has_embed_exprs(ref v: Value) raises -> Bool:
     return False
 
 
-def _refresh_embeds(mut v: Value, ref env: Env) raises:
+def _refresh_embeds(mut v: Value, env: Env) raises:
     if not _has_embed_exprs(v):
         return
     if _node_count_over(v, 500):
@@ -5866,7 +5889,7 @@ def _refresh_embeds(mut v: Value, ref env: Env) raises:
             v.items[i] = ch2.copy()
 
 
-def _refresh_duplicate_field_defs(mut st: Value, fields: List[Field], ref env: Env) raises:
+def _refresh_duplicate_field_defs(mut st: Value, fields: List[Field], env: Env) raises:
     if st.kind != K_STRUCT:
         return
     var indices = Dict[String, List[Int]]()
@@ -6022,7 +6045,7 @@ def _refresh_embed_defs_on_instance(
         _refresh_template_from_embed_hit(st, hit.copy(), env0.copy(), prim.copy())
 
 
-def _refresh_embed_defs_tree(mut st: Value, fields: List[Field], ref env: Env) raises:
+def _refresh_embed_defs_tree(mut st: Value, fields: List[Field], env: Env) raises:
     _refresh_embed_defs_on_instance(st, fields, env.copy())
     for f in fields:
         if f.kind != F_FIELD or f.label_expr.kind != E_NULL:
@@ -6041,7 +6064,7 @@ def _refresh_embed_defs_tree(mut st: Value, fields: List[Field], ref env: Env) r
             )
 
 
-def _refresh_ident_conjunct_fields(mut st: Value, fields: List[Field], ref env: Env) raises:
+def _refresh_ident_conjunct_fields(mut st: Value, fields: List[Field], env: Env) raises:
     if st.kind != K_STRUCT:
         return
     for f in fields:
@@ -6319,7 +6342,7 @@ def _propagate_req_tag(dst: Value, src: Value) -> Value:
     return out.copy()
 
 
-def _struct_depth_go(ref v: Value, cur: Int, cap: Int) raises -> Int:
+def _struct_depth_go(v: Value, cur: Int, cap: Int) raises -> Int:
     if cur > cap:
         return cur
     if v.kind == K_STRUCT:
