@@ -7304,7 +7304,8 @@ def _eval_struct_finish(
     _refresh_embed_defs_tree(result, fields, final_env)
     _ = apply_patterns(result)
     _apply_patterns_eval(result, final_env, False, True)
-    _apply_alias_deep(result, final_env, 0, False, True)
+    if _has_patterns(result.copy()):
+        _apply_alias_deep(result, final_env, 0, False, True)
     result = _resolve_undefined(result.copy(), known.copy())
     if result.kind == K_STRUCT:
         # Closedness boundary must include fields an if-comprehension
