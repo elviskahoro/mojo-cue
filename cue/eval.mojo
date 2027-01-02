@@ -812,6 +812,30 @@ def _reeval_eligible_form(e0: Expr) -> Bool:
     return False
 
 
+def _expr_has_if_for(e0: Expr) -> Bool:
+    var stack = List[Expr]()
+    stack.append(e0.copy())
+    while len(stack) > 0:
+        var e = stack[len(stack) - 1].copy()
+        _ = stack.pop()
+        if e.kind == E_STRUCT:
+            for f in e.fields:
+                if f.kind == F_IF or f.kind == F_FOR:
+                    return True
+                stack.append(f.value.copy())
+                stack.append(f.cond.copy())
+                stack.append(f.guard_expr.copy())
+                stack.append(f.label_expr.copy())
+        else:
+            for c in e.children:
+                stack.append(c.copy())
+            for c in e.args:
+                stack.append(c.copy())
+            for c in e.elems:
+                stack.append(c.copy())
+    return False
+
+
 def _reeval_src_with_prev(
     src_e: Expr, hit_ref: Value, env: Env, hint: Value, ident: String
 ) raises -> Value:
@@ -824,6 +848,27 @@ def _reeval_src_with_prev(
         if len(inner.args) == 0:
             break
         inner = inner.args[0].copy()
+    # Snapshot shortcut: a plain struct source that cannot read
+    # beyond the hint's fields (no guards, aliases, or self)
+    # re-evaluates seeded with hint to the snapshot itself; the
+    # caller unifies any partner conjuncts. Skipping avoids a
+    # full re-evaluation cascade per embed application.
+    if inner.kind == E_STRUCT and not _expr_has_alias(src_e.copy()):
+        var ids_r = List[String]()
+        _collect_all_idents(inner.copy(), ids_r)
+        var readable_r = True
+        for idr0 in ids_r:
+            if idr0 == ident:
+                continue
+            if idr0 == "self":
+                readable_r = False
+                break
+            if hint.kind == K_STRUCT and idr0 in hint.names:
+                continue
+            readable_r = False
+            break
+        if readable_r and not _expr_has_if_for(inner.copy()):
+            return hit_ref.copy()
     var _pss = _prev_seed_scope(hint.copy(), ident.copy())
     var _evo = env.copy()
     var env_ref = _env_with(_evo, _pss)
@@ -5946,6 +5991,17 @@ def _refresh_duplicate_field_defs(mut st: Value, fields: List[Field], env: Env) 
         if len(indices[name]) < 2:
             continue
         if name not in st.vals:
+            continue
+        # Clean accumulated value: the fixpoint already unified
+        # every declaration (GS seeding publishes fresh siblings
+        # within the iteration); re-evaluating each declaration
+        # seeded with acc can only reproduce it. Temporal or
+        # bottomed accumulators still refresh.
+        var acc0 = st.vals[name].copy()
+        if (
+            _temporal_bottom_count(acc0.copy()) == 0
+            and not _contains_bottom(acc0.copy())
+        ):
             continue
         var scope = _struct_scope(st.copy(), Dict[String, Value]())
         var _evo = env.copy()
