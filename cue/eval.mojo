@@ -6371,6 +6371,10 @@ def _struct_depth_go(v: Value, cur: Int, cap: Int) raises -> Int:
                 mx2 = d2
             if mx2 > cap:
                 return mx2
+        if v.kind == K_LIST and v.open_tail:
+            var d3 = _struct_depth_go(tail_value(v.copy()), cur + 1, cap)
+            if d3 > mx2:
+                mx2 = d3
         return mx2
     return cur
 
@@ -6383,22 +6387,50 @@ def _cut_fp_cycles(v: Value, depth: Int) raises -> Value:
     # stabilize instead of growing one level per iteration (Go:
     # a reference to a vertex currently being evaluated is a
     # structural cycle at that arc, not a new expansion).
+    return _cut_fp_cycles_a(v.copy(), depth, List[String]())
+
+
+def _cut_fp_cycles_a(
+    v: Value, depth: Int, anc: List[String]
+) raises -> Value:
     if depth > 12:
         return v.copy()
     if v.kind == K_STRUCT:
+        var my_pre = _fp_prefix(v.copy(), 5)
+        if my_pre in anc:
+            return v_bottom("structural cycle detected")
         var out = v.copy()
-        var my_pre = _fp_prefix(out.copy(), 5)
+        var child_anc = anc.copy()
+        child_anc.append(my_pre.copy())
         for nm in out.names:
             var child = out.vals[nm].copy()
             if child.kind == K_STRUCT and _fp_prefix(child.copy(), 5) == my_pre:
                 out.vals[nm] = v_bottom("structural cycle detected")
             else:
-                out.vals[nm] = _cut_fp_cycles(child.copy(), depth + 1)
+                out.vals[nm] = _cut_fp_cycles_a(
+                    child.copy(), depth + 1, child_anc.copy()
+                )
         return out.copy()
     if v.kind == K_LIST or v.kind == K_DISJ:
         var out2 = v.copy()
         for ii in range(len(v.items)):
-            out2.items[ii] = _cut_fp_cycles(v.items[ii].copy(), depth + 1)
+            out2.items[ii] = _cut_fp_cycles_a(
+                v.items[ii].copy(), depth + 1, anc.copy()
+            )
+        if v.kind == K_LIST and v.open_tail and len(v.tail_vals) > 0:
+            # Tail re-expansion ([...#AnyA] tails): a tail struct whose
+            # prefix repeats an ancestor struct's is the same vertex
+            # unfolding through the list tail (issue599). The in-loop
+            # result keeps the tail symbolic (top) rather than a
+            # bottom: Go leaves the tail vertex shared, unexpanded.
+            var tv = tail_value(v.copy())
+            if tv.kind == K_STRUCT and _fp_prefix(tv.copy(), 5) in anc:
+                set_tail(out2, v_top())
+            else:
+                set_tail(
+                    out2,
+                    _cut_fp_cycles_a(tv.copy(), depth + 1, anc.copy()),
+                )
         return out2.copy()
     return v.copy()
 
@@ -6430,6 +6462,19 @@ def _cut_snapshot_repeats(cur: Value, prev: Value) raises -> Value:
             for ii in range(len(cur.items)):
                 out2.items[ii] = _cut_snapshot_repeats(
                     cur.items[ii].copy(), prev.items[ii].copy()
+                )
+            if (
+                cur.kind == K_LIST
+                and cur.open_tail
+                and prev.open_tail
+                and len(cur.tail_vals) > 0
+                and len(prev.tail_vals) > 0
+            ):
+                set_tail(
+                    out2,
+                    _cut_snapshot_repeats(
+                        tail_value(cur.copy()), tail_value(prev.copy())
+                    ),
                 )
             return out2.copy()
     return cur.copy()

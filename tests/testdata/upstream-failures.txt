@@ -7,5 +7,4 @@ disjunctions/issue2209.txtar
 eval/bulk.txtar
 eval/closedness_old.txtar
 eval/disjunctioncross.txtar
-eval/issue599.txtar
 eval/notify.txtar
