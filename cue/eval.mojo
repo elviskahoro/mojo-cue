@@ -5994,15 +5994,57 @@ def _refresh_duplicate_field_defs(mut st: Value, fields: List[Field], env: Env) 
             continue
         if name not in st.vals:
             continue
-        # No temporal bottoms: the fixpoint already unified
-        # every declaration (GS seeding publishes fresh siblings
-        # within the iteration); re-evaluating each declaration
-        # seeded with acc can only reproduce it, permanent
-        # bottoms included. Temporal accumulators still refresh
-        # (a guard may resolve against acc-seeded scope).
+        # No temporal bottoms and no declaration reads the
+        # sibling scope: seeded re-evaluation can only reproduce
+        # acc (the fixpoint already unified every declaration).
+        # Declarations reading a sibling (or self/the field
+        # itself) must still refresh: their fixpoint reads used
+        # iteration snapshots, and _prefer_prev_concrete may have
+        # discarded the conflict bottom their seeded re-eval
+        # produces (cycle/049); seeded re-eval also completes
+        # values unified from partner conjuncts (issue599).
+        # Go unifies every conjunct of a vertex; a seeded
+        # re-eval that disagrees with acc is a real conflict,
+        # not a stale snapshot. Structs with embeds/patterns
+        # stay conservative (refresh).
         var acc0 = st.vals[name].copy()
         if _temporal_bottom_count(acc0.copy()) == 0:
-            continue
+            var refs_scope = False
+            for fi_d in range(len(fields)):
+                var fd_av = fields[fi_d].copy()
+                if fd_av.kind != F_FIELD:
+                    refs_scope = True
+                    break
+            if not refs_scope:
+                for idx_d in indices[name]:
+                    var ids_d = List[String]()
+                    _collect_all_idents(
+                        fields[idx_d].value.copy(), ids_d
+                    )
+                    for idd in ids_d:
+                        if idd == "self" or idd == name:
+                            refs_scope = True
+                            break
+                        if acc0.kind == K_STRUCT and idd in acc0.names:
+                            # Nested decls read acc's own fields
+                            # through the seeded scope (duplicate
+                            # `a` at root; x/y inside it: 049).
+                            refs_scope = True
+                            break
+                        for fi_s in range(len(fields)):
+                            var fs_av = fields[fi_s].copy()
+                            if (
+                                fs_av.kind == F_FIELD
+                                and fs_av.name == idd
+                            ):
+                                refs_scope = True
+                                break
+                        if refs_scope:
+                            break
+                    if refs_scope:
+                        break
+            if not refs_scope:
+                continue
         var scope = _struct_scope(st.copy(), Dict[String, Value]())
         var _evo = env.copy()
         var env0 = _env_with(_evo, scope)
@@ -6999,7 +7041,9 @@ def eval_struct(fields: List[Field], mut env: Env) raises -> Value:
                     name_clean[f2.name.copy()] = False
                     continue
                 if field_eligible_struct[fi2] and not field_eligible[fi2]:
-                    if f2.name not in st.vals:
+                    if f2.name not in st.vals or _contains_bottom(
+                        st.vals[f2.name.copy()]
+                    ):
                         name_clean[f2.name.copy()] = False
                         continue
                 if f2.name in st.vals and _temporal_bottom_count(
