@@ -85,8 +85,10 @@ fi
 
 budget=$((PER_CASE * ${#CASES[@]}))
 
-if ! timeout "$budget" "$BIN" >"$out" 2>&1; then
-    code=$?
+htimeout=0
+timeout "$budget" "$BIN" >"$out" 2>&1 || htimeout=$?
+if [ "$htimeout" -ne 0 ]; then
+    code=$htimeout
     if [ "$code" -eq 124 ]; then
         echo "TIMEOUT after ${budget}s ($# case(s), ${PER_CASE}s each)"
         tail -20 "$out" || true
