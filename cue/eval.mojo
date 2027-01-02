@@ -2439,8 +2439,17 @@ def _gated_reval_pair(sv: Value, ov: Value, env: Env) raises -> Value:
                 _useful = True
                 break
             if hint.kind == K_STRUCT and _idn in hint.names:
-                _useful = True
-                break
+                # Seeding changes nothing when every hint field the
+                # source reads already holds the plain value: the
+                # seeded scope resolves those idents identically.
+                if _idn not in plain.names:
+                    _useful = True
+                    break
+                if _fingerprint(hint.vals[_idn]) != _fingerprint(
+                    plain.vals[_idn]
+                ):
+                    _useful = True
+                    break
         if not _useful:
             continue
         var reval = _reeval_src_with_prev(
