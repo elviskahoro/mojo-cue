@@ -1,9 +1,11 @@
-builtins/closed.txtar
 builtins/exists.txtar
 comprehensions/issue1732.txtar
+comprehensions/optional_ref_yield.txtar
+cycle/049_self-reference_cycles_conflicts_with_strings.txtar
 cycle/chain.txtar
 cycle/constraints.txtar
 disjunctions/issue2209.txtar
 eval/bulk.txtar
 eval/closedness_old.txtar
+eval/issue599.txtar
 eval/notify.txtar

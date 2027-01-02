@@ -849,19 +849,26 @@ def _reeval_src_with_prev(
             break
         inner = inner.args[0].copy()
     # Snapshot shortcut: a plain struct source with no guards,
-    # aliases, or self reads re-evaluates seeded with hint to the
-    # snapshot itself (seed scope only binds hint fields and the
-    # defining ident, both already reflected in the snapshot);
-    # the caller unifies any partner conjuncts. Skipping avoids
-    # a full re-evaluation cascade per embed application.
+    # aliases, or self reads, whose idents all resolve inside the
+    # hint (or to the defining ident), re-evaluates seeded with
+    # hint to the snapshot itself; the caller unifies any partner
+    # conjuncts. Sources reading embedder-scope siblings beyond
+    # the hint must still re-evaluate (cycle/issue4203). Skipping
+    # avoids a full re-evaluation cascade per embed application.
     if inner.kind == E_STRUCT and not _expr_has_alias(src_e.copy()):
         var ids_r = List[String]()
         _collect_all_idents(inner.copy(), ids_r)
         var readable_r = True
         for idr0 in ids_r:
+            if idr0 == ident:
+                continue
             if idr0 == "self":
                 readable_r = False
                 break
+            if hint.kind == K_STRUCT and idr0 in hint.names:
+                continue
+            readable_r = False
+            break
         if readable_r and not _expr_has_if_for(inner.copy()):
             return hit_ref.copy()
     var _pss = _prev_seed_scope(hint.copy(), ident.copy())
