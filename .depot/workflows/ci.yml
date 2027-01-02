@@ -1,0 +1,252 @@
+# Depot CI for elviskahoro/mojo-cue.
+#   depot ci run --workflow .depot/workflows/ci.yml [--job closed] [-f]
+# Perf-attribution variant jobs (issue #7): --job probe-<variant>
+name: mojo-cue-ci
+
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  closed:
+    name: builtins/closed.txtar (issue #7 timeout probe)
+    runs-on: depot-ubuntu-24.04-16
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Install pinned pixi + deps, time closed.txtar
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq build-essential git python3
+          case "$(uname -m)" in
+            x86_64) pa=x86_64; ph=6d2a576bde0a7b26533a068fec0aea6e4ee21c36668efc1dc73fce90110906ae ;;
+            aarch64) pa=aarch64; ph=0957b6352d077bb3ffcce913f90b1e6cfbc6b98888a45d59ee2910e8c4811110 ;;
+          esac
+          curl -fsSL --retry 3 -o /tmp/pixi.tgz "https://github.com/prefix-dev/pixi/releases/download/v0.84.2/pixi-$pa-unknown-linux-musl.tar.gz"
+          echo "$ph  /tmp/pixi.tgz" | sha256sum -c -
+          mkdir -p "$HOME/.pixi/bin" && tar xzf /tmp/pixi.tgz -C "$HOME/.pixi/bin" pixi
+          export PATH="$HOME/.pixi/bin:$PATH"
+          pixi install --locked
+          echo "nproc: $(nproc)"; uname -a
+          time UPSTREAM_TIMEOUT=900 pixi run upstream-case -- builtins/closed.txtar
+
+  probe-base:
+    name: probe base (issue #7 attribution)
+    runs-on: depot-ubuntu-24.04-16
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Install pinned pixi + deps, apply variant base, time closed.txtar
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq build-essential git python3
+          case "$(uname -m)" in
+            x86_64) pa=x86_64; ph=6d2a576bde0a7b26533a068fec0aea6e4ee21c36668efc1dc73fce90110906ae ;;
+            aarch64) pa=aarch64; ph=0957b6352d077bb3ffcce913f90b1e6cfbc6b98888a45d59ee2910e8c4811110 ;;
+          esac
+          curl -fsSL --retry 3 -o /tmp/pixi.tgz "https://github.com/prefix-dev/pixi/releases/download/v0.84.2/pixi-$pa-unknown-linux-musl.tar.gz"
+          echo "$ph  /tmp/pixi.tgz" | sha256sum -c -
+          mkdir -p "$HOME/.pixi/bin" && tar xzf /tmp/pixi.tgz -C "$HOME/.pixi/bin" pixi
+          export PATH="$HOME/.pixi/bin:$PATH"
+          pixi install --locked
+          python3 scripts/probe_disable.py base
+          set +e
+          time UPSTREAM_TIMEOUT=600 pixi run upstream-case -- builtins/closed.txtar
+          echo "PROBE_RC=$?"
+
+  probe-norefident:
+    name: probe norefident (issue #7 attribution)
+    runs-on: depot-ubuntu-24.04-16
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Install pinned pixi + deps, apply variant norefident, time closed.txtar
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq build-essential git python3
+          case "$(uname -m)" in
+            x86_64) pa=x86_64; ph=6d2a576bde0a7b26533a068fec0aea6e4ee21c36668efc1dc73fce90110906ae ;;
+            aarch64) pa=aarch64; ph=0957b6352d077bb3ffcce913f90b1e6cfbc6b98888a45d59ee2910e8c4811110 ;;
+          esac
+          curl -fsSL --retry 3 -o /tmp/pixi.tgz "https://github.com/prefix-dev/pixi/releases/download/v0.84.2/pixi-$pa-unknown-linux-musl.tar.gz"
+          echo "$ph  /tmp/pixi.tgz" | sha256sum -c -
+          mkdir -p "$HOME/.pixi/bin" && tar xzf /tmp/pixi.tgz -C "$HOME/.pixi/bin" pixi
+          export PATH="$HOME/.pixi/bin:$PATH"
+          pixi install --locked
+          python3 scripts/probe_disable.py norefident
+          set +e
+          time UPSTREAM_TIMEOUT=600 pixi run upstream-case -- builtins/closed.txtar
+          echo "PROBE_RC=$?"
+
+  probe-nodup:
+    name: probe nodup (issue #7 attribution)
+    runs-on: depot-ubuntu-24.04-16
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Install pinned pixi + deps, apply variant nodup, time closed.txtar
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq build-essential git python3
+          case "$(uname -m)" in
+            x86_64) pa=x86_64; ph=6d2a576bde0a7b26533a068fec0aea6e4ee21c36668efc1dc73fce90110906ae ;;
+            aarch64) pa=aarch64; ph=0957b6352d077bb3ffcce913f90b1e6cfbc6b98888a45d59ee2910e8c4811110 ;;
+          esac
+          curl -fsSL --retry 3 -o /tmp/pixi.tgz "https://github.com/prefix-dev/pixi/releases/download/v0.84.2/pixi-$pa-unknown-linux-musl.tar.gz"
+          echo "$ph  /tmp/pixi.tgz" | sha256sum -c -
+          mkdir -p "$HOME/.pixi/bin" && tar xzf /tmp/pixi.tgz -C "$HOME/.pixi/bin" pixi
+          export PATH="$HOME/.pixi/bin:$PATH"
+          pixi install --locked
+          python3 scripts/probe_disable.py nodup
+          set +e
+          time UPSTREAM_TIMEOUT=600 pixi run upstream-case -- builtins/closed.txtar
+          echo "PROBE_RC=$?"
+
+  probe-nopateval:
+    name: probe nopateval (issue #7 attribution)
+    runs-on: depot-ubuntu-24.04-16
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Install pinned pixi + deps, apply variant nopateval, time closed.txtar
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq build-essential git python3
+          case "$(uname -m)" in
+            x86_64) pa=x86_64; ph=6d2a576bde0a7b26533a068fec0aea6e4ee21c36668efc1dc73fce90110906ae ;;
+            aarch64) pa=aarch64; ph=0957b6352d077bb3ffcce913f90b1e6cfbc6b98888a45d59ee2910e8c4811110 ;;
+          esac
+          curl -fsSL --retry 3 -o /tmp/pixi.tgz "https://github.com/prefix-dev/pixi/releases/download/v0.84.2/pixi-$pa-unknown-linux-musl.tar.gz"
+          echo "$ph  /tmp/pixi.tgz" | sha256sum -c -
+          mkdir -p "$HOME/.pixi/bin" && tar xzf /tmp/pixi.tgz -C "$HOME/.pixi/bin" pixi
+          export PATH="$HOME/.pixi/bin:$PATH"
+          pixi install --locked
+          python3 scripts/probe_disable.py nopateval
+          set +e
+          time UPSTREAM_TIMEOUT=600 pixi run upstream-case -- builtins/closed.txtar
+          echo "PROBE_RC=$?"
+
+  probe-nomutual:
+    name: probe nomutual (issue #7 attribution)
+    runs-on: depot-ubuntu-24.04-16
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Install pinned pixi + deps, apply variant nomutual, time closed.txtar
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq build-essential git python3
+          case "$(uname -m)" in
+            x86_64) pa=x86_64; ph=6d2a576bde0a7b26533a068fec0aea6e4ee21c36668efc1dc73fce90110906ae ;;
+            aarch64) pa=aarch64; ph=0957b6352d077bb3ffcce913f90b1e6cfbc6b98888a45d59ee2910e8c4811110 ;;
+          esac
+          curl -fsSL --retry 3 -o /tmp/pixi.tgz "https://github.com/prefix-dev/pixi/releases/download/v0.84.2/pixi-$pa-unknown-linux-musl.tar.gz"
+          echo "$ph  /tmp/pixi.tgz" | sha256sum -c -
+          mkdir -p "$HOME/.pixi/bin" && tar xzf /tmp/pixi.tgz -C "$HOME/.pixi/bin" pixi
+          export PATH="$HOME/.pixi/bin:$PATH"
+          pixi install --locked
+          python3 scripts/probe_disable.py nomutual
+          set +e
+          time UPSTREAM_TIMEOUT=600 pixi run upstream-case -- builtins/closed.txtar
+          echo "PROBE_RC=$?"
+
+  probe-norefembtree:
+    name: probe norefembtree (issue #7 attribution)
+    runs-on: depot-ubuntu-24.04-16
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Install pinned pixi + deps, apply variant norefembtree, time closed.txtar
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq build-essential git python3
+          case "$(uname -m)" in
+            x86_64) pa=x86_64; ph=6d2a576bde0a7b26533a068fec0aea6e4ee21c36668efc1dc73fce90110906ae ;;
+            aarch64) pa=aarch64; ph=0957b6352d077bb3ffcce913f90b1e6cfbc6b98888a45d59ee2910e8c4811110 ;;
+          esac
+          curl -fsSL --retry 3 -o /tmp/pixi.tgz "https://github.com/prefix-dev/pixi/releases/download/v0.84.2/pixi-$pa-unknown-linux-musl.tar.gz"
+          echo "$ph  /tmp/pixi.tgz" | sha256sum -c -
+          mkdir -p "$HOME/.pixi/bin" && tar xzf /tmp/pixi.tgz -C "$HOME/.pixi/bin" pixi
+          export PATH="$HOME/.pixi/bin:$PATH"
+          pixi install --locked
+          python3 scripts/probe_disable.py norefembtree
+          set +e
+          time UPSTREAM_TIMEOUT=600 pixi run upstream-case -- builtins/closed.txtar
+          echo "PROBE_RC=$?"
+
+  probe-noreeval:
+    name: probe noreeval (issue #7 attribution)
+    runs-on: depot-ubuntu-24.04-16
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Install pinned pixi + deps, apply variant noreeval, time closed.txtar
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq build-essential git python3
+          case "$(uname -m)" in
+            x86_64) pa=x86_64; ph=6d2a576bde0a7b26533a068fec0aea6e4ee21c36668efc1dc73fce90110906ae ;;
+            aarch64) pa=aarch64; ph=0957b6352d077bb3ffcce913f90b1e6cfbc6b98888a45d59ee2910e8c4811110 ;;
+          esac
+          curl -fsSL --retry 3 -o /tmp/pixi.tgz "https://github.com/prefix-dev/pixi/releases/download/v0.84.2/pixi-$pa-unknown-linux-musl.tar.gz"
+          echo "$ph  /tmp/pixi.tgz" | sha256sum -c -
+          mkdir -p "$HOME/.pixi/bin" && tar xzf /tmp/pixi.tgz -C "$HOME/.pixi/bin" pixi
+          export PATH="$HOME/.pixi/bin:$PATH"
+          pixi install --locked
+          python3 scripts/probe_disable.py noreeval
+          set +e
+          time UPSTREAM_TIMEOUT=600 pixi run upstream-case -- builtins/closed.txtar
+          echo "PROBE_RC=$?"
+
+  regress:
+    name: passing-sample regression (issue #7 gates)
+    runs-on: depot-ubuntu-24.04-16
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Sample passing cases (every 3rd of manifest minus failures), run them
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq build-essential git python3
+          case "$(uname -m)" in
+            x86_64) pa=x86_64; ph=6d2a576bde0a7b26533a068fec0aea6e4ee21c36668efc1dc73fce90110906ae ;;
+            aarch64) pa=aarch64; ph=0957b6352d077bb3ffcce913f90b1e6cfbc6b98888a45d59ee2910e8c4811110 ;;
+          esac
+          curl -fsSL --retry 3 -o /tmp/pixi.tgz "https://github.com/prefix-dev/pixi/releases/download/v0.84.2/pixi-$pa-unknown-linux-musl.tar.gz"
+          echo "$ph  /tmp/pixi.tgz" | sha256sum -c -
+          mkdir -p "$HOME/.pixi/bin" && tar xzf /tmp/pixi.tgz -C "$HOME/.pixi/bin" pixi
+          export PATH="$HOME/.pixi/bin:$PATH"
+          pixi install --locked
+          grep -v -x -f tests/testdata/upstream-failures.txt tests/testdata/upstream/manifest.txt | awk 'NR % 3 == 1' > /tmp/sample.txt
+          wc -l /tmp/sample.txt
+          set +e
+          time UPSTREAM_TIMEOUT=120 scripts/upstream-case.sh -f /tmp/sample.txt
+          echo "REGRESS_RC=$?"
+
+  ratchet:
+    name: ratchet failures still fail (issue #7 gates)
+    runs-on: depot-ubuntu-24.04-16
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Run failures list, expect fail verdicts (closed may pass)
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq && sudo apt-get install -y -qq build-essential git python3
+          case "$(uname -m)" in
+            x86_64) pa=x86_64; ph=6d2a576bde0a7b26533a068fec0aea6e4ee21c36668efc1dc73fce90110906ae ;;
+            aarch64) pa=aarch64; ph=0957b6352d077bb3ffcce913f90b1e6cfbc6b98888a45d59ee2910e8c4811110 ;;
+          esac
+          curl -fsSL --retry 3 -o /tmp/pixi.tgz "https://github.com/prefix-dev/pixi/releases/download/v0.84.2/pixi-$pa-unknown-linux-musl.tar.gz"
+          echo "$ph  /tmp/pixi.tgz" | sha256sum -c -
+          mkdir -p "$HOME/.pixi/bin" && tar xzf /tmp/pixi.tgz -C "$HOME/.pixi/bin" pixi
+          export PATH="$HOME/.pixi/bin:$PATH"
+          pixi install --locked
+          set +e
+          time UPSTREAM_TIMEOUT=90 scripts/upstream-case.sh -f tests/testdata/upstream-failures.txt
+          echo "RATCHET_RC=$?"
