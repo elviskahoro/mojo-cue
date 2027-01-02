@@ -6465,37 +6465,6 @@ def _struct_depth_go(v: Value, cur: Int, cap: Int) raises -> Int:
     return cur
 
 
-def _fp_prefix_norm(v: Value, depth: Int) raises -> String:
-    # _fp_prefix with bottoms normalized to the truncation marker,
-    # so a snapshot chain and its one-level-shorter child suffix
-    # compare equal while any scalar leaf still distinguishes them.
-    var p = _fp_prefix(v.copy(), depth)
-    var out = String("")
-    var i = 0
-    while i < p.byte_length():
-        if (
-            i + 3 <= p.byte_length()
-            and String(p[byte = i : i + 3]) == "_|_"
-        ):
-            out += "{...}"
-            i += 3
-        else:
-            out += String(p[byte = i : i + 1])
-            i += 1
-    return out.copy()
-
-
-def _src_identity(v: Value) raises -> String:
-    if len(v.src_exprs) == 0:
-        return String("")
-    var e = v.src_exprs[0].expr()
-    while e.kind == E_CALL and (e.sval == "close" or e.sval == "__closeAll"):
-        if len(e.args) == 0:
-            break
-        e = e.args[0].copy()
-    return _expr_identity(e.copy())
-
-
 def _cut_fp_cycles(v: Value, depth: Int) raises -> Value:
     # Loop-internal form of the repeated-prefix cut in _resolve_inner:
     # a child struct whose depth-5 fingerprint prefix equals its
