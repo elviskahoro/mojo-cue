@@ -836,6 +836,37 @@ def _expr_has_if_for(e0: Expr) -> Bool:
     return False
 
 
+def _incomplete_bound_bottom(e0: Expr, env: Env) raises -> Value:
+    # First E_BOUND subexpression whose operand is non-concrete
+    # (e.g. `>n` with n: int), evaluated: its temporal bottom.
+    # Unify absorbs that bottom into partner conjuncts (`int &
+    # >n` reads as plain int), but Go validates matchN/matchIf
+    # patterns as written: an incomplete bound pattern cannot
+    # match (Validate(..., Final) is incomplete).
+    var stack = List[Expr]()
+    stack.append(e0.copy())
+    while len(stack) > 0:
+        var e = stack[len(stack) - 1].copy()
+        _ = stack.pop()
+        if e.kind == E_BOUND:
+            var bv = eval_expr(e.copy(), env.copy())
+            if bv.kind == K_BOTTOM:
+                return bv.copy()
+            continue
+        for f in e.fields:
+            stack.append(f.value.copy())
+            stack.append(f.label_expr.copy())
+            stack.append(f.cond.copy())
+            stack.append(f.guard_expr.copy())
+        for c in e.children:
+            stack.append(c.copy())
+        for c in e.args:
+            stack.append(c.copy())
+        for c in e.elems:
+            stack.append(c.copy())
+    return v_top()
+
+
 def _reeval_src_with_prev(
     src_e: Expr, hit_ref: Value, env: Env, hint: Value, ident: String
 ) raises -> Value:
@@ -3711,15 +3742,24 @@ def _eval_exists(
                 self_ctx = True
         if not self_ctx:
             cur = env[found_scope][nm0].copy()
-    elif cur_e.kind == E_CALL or cur_e.kind == E_BINARY or cur_e.kind == E_INTERP:
-        return v_bottom(err_arg)
+            if len(step_names) == 0:
+                # Bare value variable (let/comprehension clause):
+                # not a field reference (Go checkExists).
+                return v_bottom(err_arg)
     else:
+        # Non-ident subject (close({...}), s & t, ...): evaluate
+        # it and navigate the steps over the value; with no
+        # steps the argument is not a field reference.
         cur = eval_expr(cur_e.copy(), env)
         if cur.kind == K_BOTTOM:
             return cur.copy()
         if len(step_names) == 0:
             return v_bottom(err_arg)
     if cur.kind == K_DISJ:
+        if cur.default_idx < 0:
+            # Undefaulted disjunction: the field set is
+            # undetermined (Go checkExists: incomplete error).
+            return v_bottom(name.copy() + ": unresolved disjunction")
         cur = _barg_from(cur.copy())
     for si in range(len(step_names)):
         var final = si == len(step_names) - 1
@@ -3727,6 +3767,8 @@ def _eval_exists(
         var is_idx = step_is_idx[si]
         var ival = step_ints[si]
         if cur.kind == K_DISJ:
+            if cur.default_idx < 0:
+                return v_bottom(name.copy() + ": unresolved disjunction")
             cur = _barg_from(cur.copy())
         if cur.kind == K_BOTTOM:
             # Unresolved intermediate (fixpoint temporal or real error):
@@ -3742,12 +3784,42 @@ def _eval_exists(
                 return v_bottom(
                     name.copy() + ": index " + String(ival) + " out of range"
                 )
+            if cur.kind == K_STRUCT:
+                return v_bottom(
+                    name.copy()
+                    + ": invalid index "
+                    + String(ival)
+                    + " (found struct, want list)"
+                )
             return v_bottom(name.copy() + ": cannot index non-struct/list value")
         # field step
         if cur.kind == K_TOP:
             return v_bool(False)
         if cur.kind == K_KIND and cur.s == "struct":
             return v_bool(False)
+        if cur.kind == K_LIST:
+            # Hidden/definition labels are members of a list;
+            # a regular label on a list is an invalid field (Go
+            # ResolveExists kind taxonomy).
+            if _is_present_field(cur.copy(), sname):
+                cur = cur.vals[sname].copy()
+                continue
+            if (
+                sname.byte_length() > 0
+                and (
+                    String(sname[byte=0:1]) == "_"
+                    or String(sname[byte=0:1]) == "#"
+                )
+            ):
+                if final:
+                    return v_bool(False)
+                return v_bottom("undefined field: " + sname.copy())
+            return v_bottom(
+                name.copy()
+                + ": invalid field "
+                + sname.copy()
+                + " (found list, want struct)"
+            )
         if cur.kind != K_STRUCT:
             return v_bottom(
                 name.copy()
@@ -3976,6 +4048,12 @@ def _count_check(boundv: Value, cnt: Int, fname: String) -> Value:
                 okc = cnt < tv
             elif boundv.s == "==":
                 okc = cnt == tv
+    elif boundv.kind == K_DISJ:
+        # Compound bound (1 | 2): satisfied iff some arm is.
+        for arm_b in boundv.items:
+            if _count_check(arm_b.copy(), cnt, fname.copy()).kind != K_BOTTOM:
+                okc = True
+                break
     else:
         return v_bottom(
             "cannot use "
@@ -4310,14 +4388,28 @@ def _eval_call(e: Expr, env: Env) raises -> Value:
         var listv = eval_expr(e.args[1].copy(), env.copy())
         if listv.kind == K_BOTTOM:
             return listv.copy()
+        if listv.kind == K_DISJ:
+            # Defaulted list disjunction reads as its default;
+            # undefaulted is an unformed (incomplete) list (Go
+            # countN: ConcreteDefault).
+            if listv.default_idx < 0:
+                return v_bottom(
+                    "countN: second argument is not a resolved list"
+                )
+            listv = _barg_from(listv.copy())
         if listv.kind != K_LIST:
-            return v_bottom("countN expects a list of predicates")
+            return v_bottom(
+                "countN: second argument must be a list, found "
+                + kind_name(listv.kind)
+            )
         var cnt = 0
+        var elem_bools = List[Value]()
         for ei in range(len(listv.items)):
             var itv = _barg_from(listv.items[ei].copy())
             if itv.kind == K_BOTTOM:
                 return itv.copy()
             if itv.kind == K_BOOL:
+                elem_bools.append(itv.copy())
                 if itv.b:
                     cnt += 1
                 continue
@@ -4331,19 +4423,59 @@ def _eval_call(e: Expr, env: Env) raises -> Value:
                 "countN: element must be a boolean, found "
                 + kind_name(itv.kind)
             )
-        return _count_check(boundv.copy(), cnt, "countN")
+        # Self-less validator (Go compile/reflect countN): the
+        # satisfied form is a validator conjunct, not boolean
+        # true, so `countN(...) & 5` validates 5 instead of
+        # conflicting true and 5. Bound-type errors stay eager.
+        if boundv.kind == K_BOTTOM:
+            return boundv.copy()
+        if boundv.kind == K_DISJ:
+            var disj_ok = True
+            for arm_d in boundv.items:
+                if arm_d.kind != K_INT and arm_d.kind != K_BOUND:
+                    disj_ok = False
+                    break
+            if not disj_ok:
+                return _count_check(boundv.copy(), cnt, "countN")
+        elif boundv.kind != K_INT and boundv.kind != K_BOUND:
+            return _count_check(boundv.copy(), cnt, "countN")
+        var cnf = v_func("countN")
+        cnf.items.append(boundv.copy())
+        for eb in elem_bools:
+            cnf.items.append(eb.copy())
+        return cnf.copy()
     if name == "existsN":
         if len(e.args) < 1:
             return v_bottom("existsN expects at least 1 argument")
         var boundv3 = eval_expr(e.args[0].copy(), env)
-        var cnt3 = 0
+        var ref_bools = List[Value]()
         for ri3 in range(1, len(e.args)):
             var rv3 = _eval_exists(e.args[ri3].copy(), env, "existsN")
             if rv3.kind == K_BOTTOM:
                 return rv3.copy()
-            if rv3.kind == K_BOOL and rv3.b:
-                cnt3 += 1
-        return _count_check(boundv3.copy(), cnt3, "existsN")
+            ref_bools.append(
+                v_bool(rv3.kind == K_BOOL and rv3.b)
+            )
+        # Self-less validator (Go compile/reflect existsN), like
+        # countN above: satisfied form validates its conjunct
+        # partner instead of conflicting `true & 5`.
+        if boundv3.kind == K_BOTTOM:
+            return boundv3.copy()
+        if boundv3.kind == K_DISJ:
+            var disj_ok3 = True
+            for arm_d3 in boundv3.items:
+                if arm_d3.kind != K_INT and arm_d3.kind != K_BOUND:
+                    disj_ok3 = False
+                    break
+            if not disj_ok3:
+                return _count_check(boundv3.copy(), 0, "existsN")
+        elif boundv3.kind != K_INT and boundv3.kind != K_BOUND:
+            return _count_check(boundv3.copy(), 0, "existsN")
+        var enf = v_func("existsN")
+        enf.items.append(boundv3.copy())
+        for rb in ref_bools:
+            enf.items.append(rb.copy())
+        return enf.copy()
     if name == "matchIf":
         if len(e.args) < 2:
             return v_bottom("matchIf expects at least 2 arguments")
@@ -4352,6 +4484,13 @@ def _eval_call(e: Expr, env: Env) raises -> Value:
             var av5 = eval_expr(e.args[ai].copy(), env.copy())
             if av5.kind == K_BOTTOM:
                 return av5.copy()
+            # Incomplete-bound patterns keep their bottom (see
+            # matchN construction above).
+            var ibb5 = _incomplete_bound_bottom(
+                e.args[ai].copy(), env.copy()
+            )
+            if ibb5.kind == K_BOTTOM:
+                av5 = ibb5.copy()
             mif.items.append(av5.copy())
         return mif.copy()
     if name == "matchN":
@@ -4367,6 +4506,17 @@ def _eval_call(e: Expr, env: Env) raises -> Value:
             return v_bottom(
                 "invalid argument (does not satisfy matchN): matchN expects (int, list)"
             )
+        # Patterns containing bounds over non-concrete operands
+        # keep their temporal bottom (see _incomplete_bound_bottom).
+        if e.args[1].kind == E_LIST and len(e.args[1].elems) == len(
+            schemas.items
+        ):
+            for si4 in range(len(schemas.items)):
+                var ibb = _incomplete_bound_bottom(
+                    e.args[1].elems[si4].copy(), env.copy()
+                )
+                if ibb.kind == K_BOTTOM:
+                    schemas.items[si4] = ibb.copy()
         var mf = v_func("matchN")
         if nv4.kind == K_INT:
             mf.i = nv4.i
@@ -4411,6 +4561,44 @@ def _eval_call(e: Expr, env: Env) raises -> Value:
         if len(e.args) != 1:
             return v_bool(False)
         var vv = eval_expr(e.args[0].copy(), env.copy())
+        # Validator adapter: a satisfied countN/existsN is now a
+        # validator func, not boolean true; run its count check
+        # (against top: self-less validators ignore the value).
+        if vv.kind == K_FUNC and (
+            vv.s == "existsN" or vv.s == "countN"
+        ):
+            if len(vv.items) == 0:
+                return v_bool(True)
+            var cntv = 0
+            for ivi in range(1, len(vv.items)):
+                var itv2 = vv.items[ivi].copy()
+                if itv2.kind == K_BOOL and itv2.b:
+                    cntv += 1
+            var chkv = _count_check(
+                vv.items[0].copy(), cntv, vv.s.copy()
+            )
+            return v_bool(chkv.kind != K_BOTTOM)
+        if vv.kind == K_FUNC and vv.s == "__validators__":
+            for subv in vv.items:
+                var sv2 = subv.copy()
+                if sv2.kind == K_FUNC and (
+                    sv2.s == "existsN" or sv2.s == "countN"
+                ):
+                    if len(sv2.items) == 0:
+                        continue
+                    var cntv2 = 0
+                    for ivi2 in range(1, len(sv2.items)):
+                        var itv3 = sv2.items[ivi2].copy()
+                        if itv3.kind == K_BOOL and itv3.b:
+                            cntv2 += 1
+                    var chkv2 = _count_check(
+                        sv2.items[0].copy(), cntv2, sv2.s.copy()
+                    )
+                    if chkv2.kind == K_BOTTOM:
+                        return v_bool(False)
+                elif unify(sv2.copy(), v_top()).kind == K_BOTTOM:
+                    return v_bool(False)
+            return v_bool(True)
         return v_bool(vv.kind != K_BOTTOM)
     if name == "isConcrete":
         if len(e.args) != 1:
@@ -5207,6 +5395,63 @@ def _apply_field(mut st: Value, f: Field, env: Env) raises -> Bool:
             # a validator conjunct (collapse_scalar_embed then yields
             # the FUNC itself for field-only structs, and
             # _unify_structs unifies it via embed_vals).
+            # Self-less validators (existsN/countN) over a struct
+            # with real fields never reach a collapse, so validate
+            # against the current struct now (re-applied every
+            # fixpoint iteration, so the final iteration sees the
+            # final presence counts); failure lands at "_" like an
+            # eager embed bottom.
+            var is_selfless_val = (
+                val.s == "existsN"
+                or val.s == "countN"
+                or val.s == "__validators__"
+                or val.s == "matchIf"
+                or val.s == "matchN"
+                or (
+                    val.s.byte_length() > 7
+                    and String(val.s[byte=0:7]) == "matchN:"
+                )
+            )
+            if is_selfless_val:
+                # Self-less count validators ignore the value, so
+                # the count check is the whole validation; run it
+                # directly (unify against a still-empty struct
+                # would short-circuit to the func itself).
+                var subs_e = List[Value]()
+                if val.s == "__validators__":
+                    for sv_e in val.items:
+                        subs_e.append(sv_e.copy())
+                else:
+                    subs_e.append(val.copy())
+                var fail_e = v_top()
+                for sv_e in subs_e:
+                    if sv_e.s == "existsN" or sv_e.s == "countN":
+                        if len(sv_e.items) == 0:
+                            continue
+                        var cnt_e = 0
+                        for ivi_e in range(1, len(sv_e.items)):
+                            var it_e = sv_e.items[ivi_e].copy()
+                            if it_e.kind == K_BOOL and it_e.b:
+                                cnt_e += 1
+                        var chk_e = _count_check(
+                            sv_e.items[0].copy(), cnt_e, sv_e.s.copy()
+                        )
+                        if chk_e.kind == K_BOTTOM:
+                            fail_e = chk_e.copy()
+                            break
+                    elif len(st.names) > 0:
+                        var vu_e = unify(sv_e.copy(), st.copy())
+                        if vu_e.kind == K_BOTTOM:
+                            fail_e = vu_e.copy()
+                            break
+                        if _contains_bottom(vu_e.copy()) and struct_has(
+                            vu_e.copy(), "_"
+                        ):
+                            fail_e = struct_get(vu_e.copy(), "_")
+                            break
+                if fail_e.kind == K_BOTTOM:
+                    struct_set(st, "_", fail_e.copy())
+                    return True
             st.embed_vals.append(val.copy())
             return True
         if st.kind == K_STRUCT and val.kind == K_LIST:
@@ -7632,6 +7877,55 @@ def _collect_exists_args(
         _collect_exists_args(el2.copy(), out, out_conc)
 
 
+def _exists_arg_final_declared(
+    fields: List[Field], arg: Expr
+) -> Bool:
+    # Whether the final step of an exists() selector path is
+    # declared in the literal field declarations (b?: int in
+    # s: {b?: int} for exists(s.b)). Go registers a stability
+    # post-check for declared fields ("changed after
+    # evaluation"); an undeclared-but-possible field added by
+    # the guard body cycles at lookup instead ("cyclic
+    # reference to field c", guardedDisjunct.noDisjunction).
+    var steps = List[String]()
+    var cur_e = arg.copy()
+    var ok_path = True
+    while cur_e.kind == E_SELECT or cur_e.kind == E_INDEX:
+        if cur_e.kind == E_SELECT:
+            steps.insert(0, cur_e.sval.copy())
+        else:
+            var idx_e = cur_e.children[1].copy()
+            if idx_e.kind == E_STRING:
+                steps.insert(0, idx_e.sval.copy())
+            else:
+                return True
+        cur_e = cur_e.children[0].copy()
+    if cur_e.kind != E_IDENT or len(steps) == 0:
+        return True
+    var cur_fields = fields.copy()
+    var all_steps = List[String]()
+    all_steps.append(cur_e.sval.copy())
+    for stp in steps:
+        all_steps.append(stp.copy())
+    for si_d in range(len(all_steps)):
+        var want = all_steps[si_d].copy()
+        var found_decl = False
+        var decl_is_final = si_d == len(all_steps) - 1
+        for f_d in cur_fields:
+            if f_d.kind == F_FIELD and f_d.name == want:
+                found_decl = True
+                if decl_is_final:
+                    return True
+                if f_d.value.kind == E_STRUCT:
+                    cur_fields = f_d.value.fields.copy()
+                else:
+                    return True
+                break
+        if not found_decl:
+            return False if decl_is_final else True
+    return True
+
+
 def _postcheck_exists_guards(
     mut st: Value, fields: List[Field], env: Env
 ) raises:
@@ -7670,11 +7964,23 @@ def _postcheck_exists_guards(
                 var nowv = _eval_exists(arg_pc.copy(), env.copy())
                 changed_pc = nowv.kind == K_BOOL and nowv.b
             if changed_pc:
-                var msg = (
-                    "circular dependency in evaluation of conditionals: "
-                    + _expr_text(arg_pc.copy())
-                    + " changed after evaluation"
-                )
+                var msg = String("")
+                if _exists_arg_final_declared(fields.copy(), arg_pc.copy()):
+                    msg = (
+                        "circular dependency in evaluation of conditionals: "
+                        + _expr_text(arg_pc.copy())
+                        + " changed after evaluation"
+                    )
+                else:
+                    var fin_pc = String("")
+                    var walk_pc = arg_pc.copy()
+                    if walk_pc.kind == E_SELECT:
+                        fin_pc = walk_pc.sval.copy()
+                    elif walk_pc.kind == E_INDEX:
+                        var idx_pc = walk_pc.children[1].copy()
+                        if idx_pc.kind == E_STRING:
+                            fin_pc = idx_pc.sval.copy()
+                    msg = "cyclic reference to field " + fin_pc.copy()
                 if struct_has(st.copy(), "_"):
                     var oldb = struct_get(st.copy(), "_")
                     if oldb.kind == K_BOTTOM:

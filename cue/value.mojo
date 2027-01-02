@@ -1215,6 +1215,35 @@ def _bound_satisfied(bound: Value, v: Value) -> Bool:
     return True
 
 
+def _has_abstract_bound(v: Value) raises -> Bool:
+    # A bound whose operand is not a concrete scalar (`>n` with
+    # n: int abstract) cannot be validated: Go's
+    # Validate(..., Final) on the unified pattern is incomplete,
+    # so matchN/matchIf must not count it as a match (the numeric
+    # path in _bound_satisfied would read the operand as 0).
+    if v.kind == K_BOUND:
+        for b in _bound_pairs(v.copy()):
+            if b.kind == K_BOUND and len(b.items) > 0:
+                var operand = b.items[0].copy()
+                if (
+                    operand.kind != K_INT
+                    and operand.kind != K_FLOAT
+                    and operand.kind != K_STRING
+                    and operand.kind != K_BYTES
+                ):
+                    return True
+        return False
+    if v.kind == K_STRUCT:
+        for nm in v.names:
+            if _has_abstract_bound(v.vals[nm].copy()):
+                return True
+    elif v.kind == K_LIST or v.kind == K_DISJ:
+        for it in v.items:
+            if _has_abstract_bound(it.copy()):
+                return True
+    return False
+
+
 def _unify_bound(a: Value, b: Value) raises -> Value:
     var bound = a.copy()
     var other = b.copy()
@@ -2937,6 +2966,45 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
         if a.kind == K_FUNC and b.kind == K_FUNC:
             if a.s == b.s:
                 return a.copy()
+            # Validator conjuncts accumulate (Go: checks list):
+            # `matchN(...) & existsN(...)` merges into a chain
+            # applied to the eventual value conjunct, instead of
+            # conflicting func and func.
+            var a_is_val = (
+                a.s == "matchIf"
+                or a.s == "existsN"
+                or a.s == "countN"
+                or a.s == "__validators__"
+                or a.s == "matchN"
+                or (
+                    a.s.byte_length() > 7
+                    and String(a.s[byte=0:7]) == "matchN:"
+                )
+            )
+            var b_is_val = (
+                b.s == "matchIf"
+                or b.s == "existsN"
+                or b.s == "countN"
+                or b.s == "__validators__"
+                or b.s == "matchN"
+                or (
+                    b.s.byte_length() > 7
+                    and String(b.s[byte=0:7]) == "matchN:"
+                )
+            )
+            if a_is_val and b_is_val:
+                var merged_v = v_func("__validators__")
+                if a.s == "__validators__":
+                    for mi in a.items:
+                        merged_v.items.append(mi.copy())
+                else:
+                    merged_v.items.append(a.copy())
+                if b.s == "__validators__":
+                    for mi in b.items:
+                        merged_v.items.append(mi.copy())
+                else:
+                    merged_v.items.append(b.copy())
+                return merged_v.copy()
             return v_bottom(
                 "conflicting values "
                 + describe(a.copy())
@@ -2948,6 +3016,93 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
         if b.kind == K_FUNC:
             fname = b.s.copy()
             other = a.copy()
+        if fname == "__validators__":
+            var fvalv = a.copy() if a.kind == K_FUNC else b.copy()
+            var accv = other.copy()
+            for sub_v in fvalv.items:
+                accv = unify(sub_v.copy(), accv.copy())
+                if accv.kind == K_BOTTOM:
+                    return accv.copy()
+            return accv.copy()
+        if fname == "existsN" or fname == "countN":
+            # Self-less count validator: items[0] is the bound,
+            # items[1:] the evaluated boolean results. Pass =
+            # return other untouched; fail = Go-worded bottom
+            # (struct child for struct values, like matchN).
+            var fvalc = a.copy() if a.kind == K_FUNC else b.copy()
+            if len(fvalc.items) == 0:
+                return other.copy()
+            var boundc = fvalc.items[0].copy()
+            if boundc.kind == K_BOTTOM:
+                return boundc.copy()
+            var cntc = 0
+            for ici in range(1, len(fvalc.items)):
+                var itc = fvalc.items[ici].copy()
+                if itc.kind == K_BOOL and itc.b:
+                    cntc += 1
+            var okc2 = False
+            var expc = describe(boundc.copy())
+            if boundc.kind == K_DISJ:
+                # Compound bound (1 | 2): some arm must admit cnt.
+                for arm_c in boundc.items:
+                    if arm_c.kind == K_INT and cntc == arm_c.i:
+                        okc2 = True
+                        break
+                    if arm_c.kind == K_BOUND and _bound_satisfied(
+                        arm_c.copy(), v_int(cntc)
+                    ):
+                        okc2 = True
+                        break
+            elif boundc.kind == K_INT:
+                okc2 = cntc == boundc.i
+                expc = String(boundc.i)
+            elif boundc.kind == K_BOUND and len(boundc.items) > 0:
+                if boundc.s == "&":
+                    okc2 = True
+                    for sub_c in boundc.items:
+                        var st_c = sub_c.items[0].copy()
+                        var tv_c = (
+                            st_c.i if st_c.kind == K_INT else Int(st_c.f)
+                        )
+                        if sub_c.s == ">=":
+                            okc2 = okc2 and cntc >= tv_c
+                        elif sub_c.s == "<=":
+                            okc2 = okc2 and cntc <= tv_c
+                        elif sub_c.s == ">":
+                            okc2 = okc2 and cntc > tv_c
+                        elif sub_c.s == "<":
+                            okc2 = okc2 and cntc < tv_c
+                        elif sub_c.s == "==":
+                            okc2 = okc2 and cntc == tv_c
+                else:
+                    var tgtc = boundc.items[0].copy()
+                    var tvc = (
+                        tgtc.i if tgtc.kind == K_INT else Int(tgtc.f)
+                    )
+                    if boundc.s == ">=":
+                        okc2 = cntc >= tvc
+                    elif boundc.s == "<=":
+                        okc2 = cntc <= tvc
+                    elif boundc.s == ">":
+                        okc2 = cntc > tvc
+                    elif boundc.s == "<":
+                        okc2 = cntc < tvc
+                    elif boundc.s == "==":
+                        okc2 = cntc == tvc
+            if okc2:
+                return other.copy()
+            var failc = (
+                fname.copy()
+                + ": "
+                + String(cntc)
+                + " matched, expected "
+                + expc.copy()
+            )
+            if other.kind == K_STRUCT:
+                var out_c = other.copy()
+                struct_set(out_c, "_", v_bottom(failc.copy()))
+                return out_c.copy()
+            return v_bottom(failc.copy())
         if fname == "matchIf":
             var fval2 = a.copy() if a.kind == K_FUNC else b.copy()
             if len(fval2.items) < 2:
@@ -2972,7 +3127,7 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
                             continue
                         var cschema = cond.vals[cn].copy()
                         if cschema.kind == K_BOUND:
-                            if not _bound_satisfied(cschema.copy(), cu.vals[cn].copy()):
+                            if _has_abstract_bound(cschema.copy()) or not _bound_satisfied(cschema.copy(), cu.vals[cn].copy()):
                                 cmatch = False
                                 break
                 # Go matchIf: condition holds iff Validate(Unify(self,
@@ -2998,6 +3153,12 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
             var matched = 0
             var self_fin = _finalize_self_defaults(other.copy())
             for sch in fval.items:
+                if sch.kind == K_BOTTOM:
+                    # Bottom pattern (e.g. incomplete bound over
+                    # an abstract operand): unify would absorb a
+                    # temporal bottom into the candidate, but a
+                    # pattern that cannot validate never matches.
+                    continue
                 var u2 = unify(self_fin.copy(), sch.copy())
                 if u2.kind == K_BOTTOM:
                     continue
@@ -3016,6 +3177,14 @@ def _unify_main(a_in: Value, b_in: Value) raises -> Value:
                 # the unified value (e.g. {bar!: string} & {bar: 2})
                 # means the pattern does not match.
                 if req_ok and _contains_bottom(u2.copy()):
+                    req_ok = False
+                if req_ok and _has_abstract_bound(u2.copy()):
+                    req_ok = False
+                # The unified value may have consumed the bound
+                # (5 & >n with abstract n reads n as 0 in
+                # _bound_satisfied); the pattern itself is what
+                # Go validates, so check sch too.
+                if req_ok and _has_abstract_bound(sch.copy()):
                     req_ok = False
                 if req_ok:
                     matched += 1

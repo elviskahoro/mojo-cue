@@ -1,4 +1,3 @@
-builtins/exists.txtar
 comprehensions/issue1732.txtar
 cycle/chain.txtar
 cycle/constraints.txtar

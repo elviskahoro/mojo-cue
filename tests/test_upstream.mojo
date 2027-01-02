@@ -363,11 +363,52 @@ def _get_path(v: Value, path: String) raises -> Tuple[Bool, Value]:
     return (True, cur.copy())
 
 
+def _err_text_matches(e: String, contains: String) -> Bool:
+    if contains.byte_length() == 0 or contains in e:
+        return True
+    # Go cuetdtest matches contains= against the error's Msg()
+    # format string (inline_err.go containsMatch): a pattern
+    # with %s/%d/%v verbs and no args= matches when every literal
+    # segment appears in order in the rendered message.
+    if "%s" in contains or "%d" in contains or "%v" in contains:
+        var segs = List[String]()
+        var cur_seg = String("")
+        var ci = 0
+        while ci < contains.byte_length():
+            if (
+                ci + 1 < contains.byte_length()
+                and String(contains[byte=ci : ci + 1]) == "%"
+                and (
+                    String(contains[byte=ci + 1 : ci + 2]) == "s"
+                    or String(contains[byte=ci + 1 : ci + 2]) == "d"
+                    or String(contains[byte=ci + 1 : ci + 2]) == "v"
+                )
+            ):
+                segs.append(cur_seg.copy())
+                cur_seg = String("")
+                ci += 2
+            else:
+                cur_seg += String(contains[byte=ci : ci + 1])
+                ci += 1
+        segs.append(cur_seg.copy())
+        var at = 0
+        for seg in segs:
+            if seg.byte_length() == 0:
+                continue
+            var suffix = String(e[byte=at : e.byte_length()])
+            var fp = suffix.find(seg)
+            if fp is None:
+                return False
+            at = at + fp.value() + seg.byte_length()
+        return True
+    return False
+
+
 def _err_matches(vals: List[Value], contains: String) raises -> Bool:
     for v in vals:
         var e = v.value_error()
         if e.byte_length() > 0:
-            if contains.byte_length() == 0 or contains in e:
+            if _err_text_matches(e.copy(), contains.copy()):
                 return True
             var cp = String("conflicting values ")
             if (
@@ -1140,7 +1181,7 @@ def _run_case(rel: String) raises -> String:
                     ok = _err_matches(vals.copy(), contains.copy())
                 if not ok and contains.byte_length() > 0:
                     for e in root_errs:
-                        if contains in e:
+                        if _err_text_matches(e.copy(), contains.copy()):
                             ok = True
                             break
             if not ok:
