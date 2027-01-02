@@ -146,7 +146,7 @@ def _env_cycle_frame(env: Env, rf: String, rp: String) raises -> Env:
     return _env_with(env_o, layer)
 
 
-def _env_with_sibling_conjuncts(fields: List[Field], env: Env) raises -> Env:
+def _env_with_sibling_conjuncts(fields: List[Field], mut env: Env) raises -> Env:
     var layer = Dict[String, Value]()
     layer["__cue_rf__"] = v_string("")
     layer["__cue_rp__"] = v_string("")
@@ -194,8 +194,11 @@ def _env_with_sibling_conjuncts(fields: List[Field], env: Env) raises -> Env:
             if b in deps and a in deps[b]:
                 layer["__cue_mut__" + a + "__" + b] = v_bool(True)
                 layer["__cue_mut__" + b + "__" + a] = v_bool(True)
-    var env_o = env.copy()
-    return _env_with(env_o, layer)
+    var out_sib = env^
+    out_sib.append(layer^)
+    layer = Dict[String, Value]()
+    env = Env()
+    return out_sib^
 
 
 def _sibling_conjunct_count(name: String, env: Env) raises -> Int:
@@ -1610,8 +1613,9 @@ def eval_expr(e: Expr, env: Env) raises -> Value:
         srcid_sc["__cue_srcid__"] = v_string(own_srcid.copy())
         srcid_sc["__cue_srcid_stack__"] = v_list(srcid_stack.copy())
         var _evo = env_e.copy()
+        var _ev_src = _env_with(_evo, srcid_sc)
         var sv9 = _collapse_error_struct(
-            eval_struct(e.fields.copy(), _env_with(_evo, srcid_sc))
+            eval_struct(e.fields.copy(), _ev_src)
         )
         if sv9.kind == K_STRUCT:
             # The literal is this vertex's own source: embed unifies
@@ -5866,10 +5870,32 @@ def _has_embed_exprs(v: Value) raises -> Bool:
 
 
 def _refresh_embeds(mut v: Value, env: Env) raises:
+    var anc_srcs = List[String]()
+    _refresh_embeds_rec(v, env, anc_srcs)
+
+
+def _refresh_embeds_rec(
+    mut v: Value, env: Env, mut anc_srcs: List[String]
+) raises:
+    # Ancestor src-identity guard (Go: a reference to a vertex
+    # currently being evaluated is a structural-cycle arc, not a
+    # new expansion): a descendant snapshot carrying the same
+    # source identity as an ancestor struct is a re-expansion of
+    # that ancestor; refreshing its embed exprs re-evaluates the
+    # source cascade per level. Skip the subtree; the cycle cuts
+    # in _resolve_inner/_cut_fp_cycles bottom the arc.
+    var my_src = String("")
+    if v.kind == K_STRUCT and len(v.src_exprs) > 0:
+        my_src = _expr_identity(v.src_exprs[0].expr())
+        if my_src.byte_length() > 0 and my_src in anc_srcs:
+            return
     if not _has_embed_exprs(v):
         return
     if _node_count_over(v, 500):
         return
+    var child_anc = anc_srcs.copy()
+    if my_src.byte_length() > 0:
+        child_anc.append(my_src.copy())
     if v.kind == K_STRUCT:
         if len(v.embed_exprs) > 0 and len(v.names) + len(v.embed_vals) < 64:
             var lets0 = Dict[String, Value]()
@@ -5894,12 +5920,12 @@ def _refresh_embeds(mut v: Value, env: Env) raises:
                 v.embed_vals.append(acc.copy())
         for nm in v.names:
             var ch = v.vals[nm].copy()
-            _refresh_embeds(ch, env)
+            _refresh_embeds_rec(ch, env, child_anc)
             v.vals[nm] = ch.copy()
     elif v.kind == K_LIST or v.kind == K_DISJ:
         for i in range(len(v.items)):
             var ch2 = v.items[i].copy()
-            _refresh_embeds(ch2, env)
+            _refresh_embeds_rec(ch2, env, child_anc)
             v.items[i] = ch2.copy()
 
 
@@ -6390,6 +6416,37 @@ def _struct_depth_go(v: Value, cur: Int, cap: Int) raises -> Int:
     return cur
 
 
+def _fp_prefix_norm(v: Value, depth: Int) raises -> String:
+    # _fp_prefix with bottoms normalized to the truncation marker,
+    # so a snapshot chain and its one-level-shorter child suffix
+    # compare equal while any scalar leaf still distinguishes them.
+    var p = _fp_prefix(v.copy(), depth)
+    var out = String("")
+    var i = 0
+    while i < p.byte_length():
+        if (
+            i + 3 <= p.byte_length()
+            and String(p[byte = i : i + 3]) == "_|_"
+        ):
+            out += "{...}"
+            i += 3
+        else:
+            out += String(p[byte = i : i + 1])
+            i += 1
+    return out.copy()
+
+
+def _src_identity(v: Value) raises -> String:
+    if len(v.src_exprs) == 0:
+        return String("")
+    var e = v.src_exprs[0].expr()
+    while e.kind == E_CALL and (e.sval == "close" or e.sval == "__closeAll"):
+        if len(e.args) == 0:
+            break
+        e = e.args[0].copy()
+    return _expr_identity(e.copy())
+
+
 def _cut_fp_cycles(v: Value, depth: Int) raises -> Value:
     # Loop-internal form of the repeated-prefix cut in _resolve_inner:
     # a child struct whose depth-5 fingerprint prefix equals its
@@ -6560,10 +6617,14 @@ def _collect_all_idents(e: Expr, mut out: List[String]):
 
 
 def _skip_clean_expr(e0: Expr) -> Bool:
-    # True when a struct-literal subtree contains only plain fields:
-    # no embeds, comprehensions, patterns, lets, or dynamic labels.
-    # Such literals are eligible for dep-based dirty-skip in
-    # eval_struct (their result depends only on referenced scopes).
+    # True when a subtree contains no dynamic labels. Plain
+    # fields (including lets), comprehensions, and embeds are
+    # allowed: their guards/conditions/values contribute idents
+    # to field_deps, and the subtree fixpoint (including embed
+    # respecialization against its own self snapshot and let
+    # recomputation) resolves them deterministically from the
+    # same env_in plus the tracked sibling scopes. Such subtrees
+    # are eligible for dep-based dirty-skip in eval_struct.
     var stack = List[Expr]()
     stack.append(e0.copy())
     while len(stack) > 0:
@@ -6571,13 +6632,18 @@ def _skip_clean_expr(e0: Expr) -> Bool:
         _ = stack.pop()
         if e.kind == E_STRUCT:
             for f in e.fields:
-                if (
+                if f.kind == F_IF or f.kind == F_FOR:
+                    stack.append(f.value.copy())
+                    stack.append(f.cond.copy())
+                    stack.append(f.guard_expr.copy())
+                elif (
                     f.kind != F_FIELD
-                    or f.is_let
+                    and f.kind != F_EMBED
                     or f.label_expr.kind != E_NULL
                 ):
                     return False
-                stack.append(f.value.copy())
+                else:
+                    stack.append(f.value.copy())
         else:
             for c in e.children:
                 stack.append(c.copy())
@@ -6650,12 +6716,11 @@ def _struct_fast_ok(fields: List[Field], env: Env) raises -> Bool:
     return True
 
 
-def _eval_struct_fast(fields: List[Field], env: Env) raises -> Value:
+def _eval_struct_fast(fields: List[Field], mut env: Env) raises -> Value:
     # Mirrors fixpoint iteration 0 exactly (empty snapshot scope,
     # per-field conjunct merge, end-of-iteration passes) minus the
     # machinery iterations >= 1 would repeat unchanged.
-    var _evo = env.copy()
-    var env_in = _env_with_sibling_conjuncts(fields.copy(), _evo)
+    var env_in = _env_with_sibling_conjuncts(fields.copy(), env)
     var st = v_struct()
     var lets = Dict[String, Value]()
     var _sc0 = _struct_scope(st.copy(), lets.copy())
@@ -6676,7 +6741,7 @@ def _eval_struct_fast(fields: List[Field], env: Env) raises -> Value:
     )
 
 
-def eval_struct(fields: List[Field], env: Env) raises -> Value:
+def eval_struct(fields: List[Field], mut env: Env) raises -> Value:
     if _struct_fast_ok(fields, env):
         return _eval_struct_fast(fields, env)
     # Fresh struct per iteration: a bottom produced by an early iteration
@@ -6693,8 +6758,7 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
     var have_prev = False
     var prev_st = v_struct()
     var prev_field_name = String("")
-    var _evo = env.copy()
-    var env_in = _env_with_sibling_conjuncts(fields.copy(), _evo)
+    var env_in = _env_with_sibling_conjuncts(fields.copy(), env)
     for i in range(len(env_in) - 1, -1, -1):
         if "__cue_prev__" in env_in[i]:
             var pv0 = env_in[i]["__cue_prev__"].copy()
@@ -6734,9 +6798,12 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
         if f0.kind == F_IF:
             struct_has_if = True
     var sibling_names = List[String]()
+    var let_names = List[String]()
     for f0 in fields:
         if f0.kind == F_FIELD and f0.name not in sibling_names:
             sibling_names.append(f0.name.copy())
+        if f0.kind == F_FIELD and f0.is_let and f0.name not in let_names:
+            let_names.append(f0.name.copy())
     var field_deps = List[List[String]]()
     var field_eligible = List[Bool]()
     var field_eligible_struct = List[Bool]()
@@ -6784,20 +6851,29 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
             )
         ) and len(ids0) == 0
         field_eligible.append(elig0)
-        # Nested struct literals may also dirty-skip: their result
-        # depends only on referenced sibling/let/self scopes (tracked
-        # in field_deps), provided the previous value is bottom-free
-        # (checked per iteration in name_clean) and snapshot seedings
-        # cannot reach it (single declaration, no self-name reference,
-        # no comprehensions/patterns/embeds in the subtree).
+        # Fields with tracked sibling/self deps may also dirty-skip
+        # (not only struct literals): the result is a deterministic
+        # function of the referenced scope fingerprints in
+        # field_deps, provided the previous value is bottom-free
+        # (checked per iteration in name_clean) and snapshot
+        # seedings cannot reach it (single declaration, no
+        # self-name reference, no lets/aliases/patterns/embeds in
+        # the subtree, no reference to a same-struct let, whose
+        # value is not fingerprint-tracked).
+        var refs_let0 = False
+        for idl0 in ids0:
+            if idl0 in let_names:
+                refs_let0 = True
+                break
         var elig_s0 = (
             f0.kind == F_FIELD
             and not f0.is_let
             and f0.label_expr.kind == E_NULL
             and f0.name not in yielded_names
-            and f0.value.kind == E_STRUCT
             and decl_counts[f0.name.copy()] == 1
             and f0.name not in ids0
+            and not refs_let0
+            and not _expr_has_alias(f0.value.copy())
             and _skip_clean_expr(f0.value.copy())
         )
         field_eligible_struct.append(elig_s0)
@@ -6897,9 +6973,7 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
                     name_clean[f2.name.copy()] = False
                     continue
                 if field_eligible_struct[fi2] and not field_eligible[fi2]:
-                    if f2.name not in st.vals or _contains_bottom(
-                        st.vals[f2.name.copy()]
-                    ):
+                    if f2.name not in st.vals:
                         name_clean[f2.name.copy()] = False
                         continue
                 if f2.name in st.vals and _temporal_bottom_count(
@@ -6934,6 +7008,11 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
             if f.kind == F_FIELD and f.is_let:
                 var nv = eval_expr(f.value.copy(), local.copy())
                 next_lets[f.name] = nv.copy()
+                # Gauss-Seidel: later fields this iteration read the
+                # fresh let value from the scope layer, not the
+                # previous iteration snapshot.
+                var ref _top_let = local[len(local) - 1]
+                _top_let[f.name.copy()] = nv.copy()
             elif f.kind == F_EMBED and f.value.kind != E_ELLIPSIS:
                 var emb_deps = field_deps[fi].copy()
                 var emb_joined_r = String("")
@@ -7164,6 +7243,21 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
                     env_in = local^
                     _merge_conjunct_fields(next_st, env_in, patch_here)
                     local = _env_with(env_in, _scp)
+                    # Gauss-Seidel: publish this field's merged value
+                    # into the scope layer so later fields this
+                    # iteration read it fresh instead of the previous
+                    # iteration snapshot (Go evaluates vertices with
+                    # notifications, not Jacobi snapshots). The
+                    # convergence fingerprint below still decides
+                    # termination, so this only accelerates it.
+                    if (
+                        f.kind == F_FIELD
+                        and not f.is_let
+                        and f.label_expr.kind == E_NULL
+                        and f.name in next_st.vals
+                    ):
+                        var ref _top_sc = local[len(local) - 1]
+                        _top_sc[f.name.copy()] = next_st.vals[f.name.copy()].copy()
                     if (
                         f.kind == F_FIELD
                         and f.label_expr.kind != E_NULL
@@ -7229,7 +7323,7 @@ def eval_struct(fields: List[Field], env: Env) raises -> Value:
             env_in = local^
             break
         next_st = _prefer_prev_concrete(st.copy(), next_st.copy())
-        if _struct_depth_go(next_st, 0, 6) > 5:
+        if _struct_depth_go(next_st, 0, 6) > 3:
             next_st = _cut_fp_cycles(next_st.copy(), 0)
         if iter_no >= 1:
             next_st = _cut_snapshot_repeats(next_st.copy(), st.copy())
