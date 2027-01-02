@@ -848,25 +848,20 @@ def _reeval_src_with_prev(
         if len(inner.args) == 0:
             break
         inner = inner.args[0].copy()
-    # Snapshot shortcut: a plain struct source that cannot read
-    # beyond the hint's fields (no guards, aliases, or self)
-    # re-evaluates seeded with hint to the snapshot itself; the
-    # caller unifies any partner conjuncts. Skipping avoids a
-    # full re-evaluation cascade per embed application.
+    # Snapshot shortcut: a plain struct source with no guards,
+    # aliases, or self reads re-evaluates seeded with hint to the
+    # snapshot itself (seed scope only binds hint fields and the
+    # defining ident, both already reflected in the snapshot);
+    # the caller unifies any partner conjuncts. Skipping avoids
+    # a full re-evaluation cascade per embed application.
     if inner.kind == E_STRUCT and not _expr_has_alias(src_e.copy()):
         var ids_r = List[String]()
         _collect_all_idents(inner.copy(), ids_r)
         var readable_r = True
         for idr0 in ids_r:
-            if idr0 == ident:
-                continue
             if idr0 == "self":
                 readable_r = False
                 break
-            if hint.kind == K_STRUCT and idr0 in hint.names:
-                continue
-            readable_r = False
-            break
         if readable_r and not _expr_has_if_for(inner.copy()):
             return hit_ref.copy()
     var _pss = _prev_seed_scope(hint.copy(), ident.copy())
@@ -5992,16 +5987,14 @@ def _refresh_duplicate_field_defs(mut st: Value, fields: List[Field], env: Env) 
             continue
         if name not in st.vals:
             continue
-        # Clean accumulated value: the fixpoint already unified
+        # No temporal bottoms: the fixpoint already unified
         # every declaration (GS seeding publishes fresh siblings
         # within the iteration); re-evaluating each declaration
-        # seeded with acc can only reproduce it. Temporal or
-        # bottomed accumulators still refresh.
+        # seeded with acc can only reproduce it, permanent
+        # bottoms included. Temporal accumulators still refresh
+        # (a guard may resolve against acc-seeded scope).
         var acc0 = st.vals[name].copy()
-        if (
-            _temporal_bottom_count(acc0.copy()) == 0
-            and not _contains_bottom(acc0.copy())
-        ):
+        if _temporal_bottom_count(acc0.copy()) == 0:
             continue
         var scope = _struct_scope(st.copy(), Dict[String, Value]())
         var _evo = env.copy()
