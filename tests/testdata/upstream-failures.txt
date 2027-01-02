@@ -6,5 +6,4 @@ cycle/constraints.txtar
 disjunctions/issue2209.txtar
 eval/bulk.txtar
 eval/closedness_old.txtar
-eval/disjunctioncross.txtar
 eval/notify.txtar
