@@ -5455,6 +5455,11 @@ def _fp_prefix(v: Value, depth: Int) raises -> String:
         var parts = List[String]()
         for nm in v.names:
             parts.append(nm.copy() + ":" + _fp_prefix(v.vals[nm].copy(), depth - 1))
+        # Pattern values included: recursive pattern defs expand
+        # through pat_vals (y: [string]: b: c: y), invisible to the
+        # prefix otherwise (cycle/constraints balloon).
+        for pv in v.pat_vals:
+            parts.append("@p:" + _fp_prefix(pv.copy(), depth - 1))
         var joined = String("")
         for pi in range(len(parts)):
             if pi > 0:
@@ -6362,6 +6367,12 @@ def _struct_depth_go(v: Value, cur: Int, cap: Int) raises -> Int:
                 mx = d
             if mx > cap:
                 return mx
+        for pv in v.pat_vals:
+            var dp = _struct_depth_go(pv.copy(), cur + 1, cap)
+            if dp > mx:
+                mx = dp
+            if mx > cap:
+                return mx
         return mx
     if v.kind == K_LIST or v.kind == K_DISJ:
         var mx2 = cur
@@ -6398,6 +6409,11 @@ def _cut_fp_cycles_a(
     if v.kind == K_STRUCT:
         var my_pre = _fp_prefix(v.copy(), 5)
         if my_pre in anc:
+            # Pattern-only repeats stay symbolic-empty (the pattern
+            # instance vertex is shared in Go, not a cycle error);
+            # named-struct repeats are structural cycles.
+            if len(v.names) == 0 and len(v.pat_vals) > 0:
+                return v_struct()
             return v_bottom("structural cycle detected")
         var out = v.copy()
         var child_anc = anc.copy()
@@ -6405,11 +6421,18 @@ def _cut_fp_cycles_a(
         for nm in out.names:
             var child = out.vals[nm].copy()
             if child.kind == K_STRUCT and _fp_prefix(child.copy(), 5) == my_pre:
-                out.vals[nm] = v_bottom("structural cycle detected")
+                if len(child.names) == 0 and len(child.pat_vals) > 0:
+                    out.vals[nm] = v_struct()
+                else:
+                    out.vals[nm] = v_bottom("structural cycle detected")
             else:
                 out.vals[nm] = _cut_fp_cycles_a(
                     child.copy(), depth + 1, child_anc.copy()
                 )
+        for pi_p in range(len(out.pat_vals)):
+            out.pat_vals[pi_p] = _cut_fp_cycles_a(
+                out.pat_vals[pi_p].copy(), depth + 1, child_anc.copy()
+            )
         return out.copy()
     if v.kind == K_LIST or v.kind == K_DISJ:
         var out2 = v.copy()
